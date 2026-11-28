@@ -33,6 +33,9 @@ public partial class MonitorPanelView
         public CompositionSurfaceVisual? Visual { get; init; }
         public bool Failed { get; set; }
         public DateTime? NotReadySince { get; set; }
+        public bool Speculative { get; set; }
+        public long CacheBytes => Gpu?.PreviewCacheBytes ??
+            (Mgt is { } mgt ? PreviewCacheBudget.MgtBytes(mgt.Width, mgt.Height) : 0);
 
         public void Fit(ClipVisualState state)
         {
@@ -91,6 +94,11 @@ public partial class MonitorPanelView
     private void RetainLayerSource(NestedLayer layer)
     {
         if (layer.Failed || File.GetLastWriteTimeUtc(layer.Path) != layer.SourceWriteTimeUtc) return;
+        if (layer.CacheBytes > _previewCacheLimit)
+        {
+            _transport?.Diagnostics.Current?.Count("cache_oversized_skipped");
+            return;
+        }
         var key = new SourceKey(layer.AssetId, layer.Path, layer.PreviewEdge, layer.FrameLocked, layer.SourceWriteTimeUtc);
         if (layer.Mgt is { } mgt)
         {
@@ -103,9 +111,11 @@ public partial class MonitorPanelView
                 _idleMgtScenes.RemoveAt(previous);
             }
             _idleMgtScenes.Add((layer.ClipId, key, mgt));
-            if (_idleMgtScenes.Count <= 3) return;
-            RetireMgt(_idleMgtScenes[0].Surface);
-            _idleMgtScenes.RemoveAt(0);
+            if (_idleMgtScenes.Count > 3)
+            {
+                RetireMgt(_idleMgtScenes[0].Surface);
+                _idleMgtScenes.RemoveAt(0);
+            }
         }
         else if (layer.Gpu is { } gpu && gpu.PrepareForReuse())
         {
@@ -119,10 +129,13 @@ public partial class MonitorPanelView
                 _idleVideoReaders.RemoveAt(previous);
             }
             _idleVideoReaders.Add((key, gpu));
-            if (_idleVideoReaders.Count <= 3) return;
-            _idleVideoReaders[0].Surface.Dispose();
-            _idleVideoReaders.RemoveAt(0);
+            if (_idleVideoReaders.Count > 3)
+            {
+                _idleVideoReaders[0].Surface.Dispose();
+                _idleVideoReaders.RemoveAt(0);
+            }
         }
+        TrimPreviewCache();
     }
 
     private MgtLiveGpuSurface? TakeMgtScene(string clipId, SourceKey key)

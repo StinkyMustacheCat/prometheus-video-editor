@@ -123,6 +123,7 @@ public partial class MonitorPanelView
         var key = input.Key;
         if (_warmingLayers.ContainsKey(key) || _preparedLayers.Any(item => LayerKey(item) == key)) return;
         if (_warmupFailures.TryGetValue(key, out var until) && DateTime.UtcNow < until) return;
+        if (required == null && (_previewCacheLimit == 0 || PreviewCacheBytes >= _previewCacheLimit)) return;
         if (_preparedLayers.Count + _warmingLayers.Count >= MaxPreparedLayers)
         {
             if (required == null) return;
@@ -158,7 +159,23 @@ public partial class MonitorPanelView
                     prepared.Dispose();
                     NestedLayerHost.Children.Remove(prepared.Host);
                 }
-                else _preparedLayers.Add(prepared);
+                else
+                {
+                    prepared.Speculative = required == null;
+                    if (prepared.Speculative && prepared.CacheBytes > _previewCacheLimit)
+                    {
+                        prepared.Dispose();
+                        NestedLayerHost.Children.Remove(prepared.Host);
+                        // Keep an over-budget lookahead from repeatedly reopening the same reader.
+                        _warmupFailures[key] = DateTime.UtcNow.AddSeconds(5);
+                        _transport?.Diagnostics.Current?.Count("cache_oversized_skipped");
+                    }
+                    else
+                    {
+                        _preparedLayers.Add(prepared);
+                        TrimPreviewCache();
+                    }
+                }
             }
             catch (OperationCanceledException) { }
             catch (Exception ex)

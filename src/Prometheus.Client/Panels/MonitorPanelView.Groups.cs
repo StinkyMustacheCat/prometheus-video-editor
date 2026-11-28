@@ -147,6 +147,7 @@ public partial class MonitorPanelView
             }
         }
         var current = group!;
+        current.Gpu.AllowSpareGroup = _previewCacheLimit >= 16 * PreviewCacheBudget.MiB;
         current.Gpu.TransitionDesignWidth = sequence.Width;
         current.Gpu.TransitionDesignHeight = sequence.Height;
         var tree = NestedRenderTree.Build(layers, sequence);
@@ -168,9 +169,12 @@ public partial class MonitorPanelView
         try
         {
             var updateStarted = Stopwatch.GetTimestamp();
+            var reuseBefore = current.Gpu.ReusedGroupTargets;
             await current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
                 cancellation);
             _lastGroupUpdate = Stopwatch.GetElapsedTime(updateStarted);
+            if (current.Gpu.ReusedGroupTargets > reuseBefore)
+                _transport?.Diagnostics.Current?.Count("group_targets_reused");
         }
         catch
         {

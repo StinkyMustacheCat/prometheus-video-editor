@@ -113,6 +113,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal bool HasReusableMovAlpha => MovAlphaSourceLongEdge > 0;
     internal int MovAlphaSourceLongEdge { get; private set; }
     internal long SoftwareFrameVersion => _uploadedSoftwareFrame;
+    internal long PreviewCacheBytes => PreviewCacheBudget.VideoBytes(Width, Height, _sourceWidth, _sourceHeight,
+        _softwareReader != null);
     public IntPtr SharedHandle { get; private set; }
     public int Width { get; private set; }
     public int Height { get; private set; }

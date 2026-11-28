@@ -461,6 +461,7 @@ public partial class MonitorPanelView : UserControl
                 ResetDynamicPreview();
             }
             _pendingRender = render;
+            UpdatePreviewCacheBudget();
             var previewRevision = _previewRevision;
             var renderStarted = Stopwatch.GetTimestamp();
             NestedLayerHost.IsVisible = true;

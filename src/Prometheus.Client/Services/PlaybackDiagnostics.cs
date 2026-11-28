@@ -41,6 +41,7 @@ internal sealed class PlaybackDiagnostics
         private readonly double _start;
         private double _maxGap, _position, _totalCompositionWorkMs;
         private string? _lastFailure;
+        private long _cacheBytes, _cacheLimit, _cachePeak;
 
         internal Run(double start)
         {
@@ -76,6 +77,17 @@ internal sealed class PlaybackDiagnostics
                 if (_stopped != null) return;
                 var size = $"{width}x{height}";
                 _readerSizes[size] = _readerSizes.GetValueOrDefault(size) + 1;
+            }
+        }
+
+        internal void RecordCache(long bytes, long limit)
+        {
+            lock (_gate)
+            {
+                if (_stopped != null) return;
+                _cacheBytes = bytes;
+                _cacheLimit = limit;
+                _cachePeak = Math.Max(_cachePeak, bytes);
             }
         }
 
@@ -135,6 +147,7 @@ internal sealed class PlaybackDiagnostics
                     mean_composition_work_ms = _frames == 0 ? (double?)null : _totalCompositionWorkMs / _frames,
                     composition_sizes = new Dictionary<string, int>(_compositionSizes),
                     reader_sizes = new Dictionary<string, int>(_readerSizes),
+                    preview_cache = new { bytes = _cacheBytes, limit_bytes = _cacheLimit, peak_bytes = _cachePeak },
                     resolution_changes = _resolutionChanges.ToArray(), last_failure = _lastFailure
                 };
             }

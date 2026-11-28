@@ -123,6 +123,9 @@ public sealed class GpuGroupSurface : IDisposable
     public Func<Clip, ClipVisualState?>? VisualOverrideForClip { get; set; }
     private readonly Dictionary<IntPtr, SharedInput> _inputs = new();
     private readonly Dictionary<string, GroupTargets> _groups = new();
+    private GroupTargets? _spareGroup;
+    internal bool AllowSpareGroup { get; set; }
+    internal int ReusedGroupTargets { get; private set; }
     private ICompositionImportedGpuImage? _imported;
     private CompositionDrawingSurface? _drawingSurface;
     private bool _disposed;
@@ -274,7 +277,19 @@ public sealed class GpuGroupSurface : IDisposable
                 foreach (var key in _inputs.Keys.Where(key => !usedInputs.Contains(key)).ToArray())
                 { _inputs[key].Dispose(); _inputs.Remove(key); }
                 foreach (var key in _groups.Keys.Where(key => !usedGroups.Contains(key)).ToArray())
-                { _groups[key].Dispose(); _groups.Remove(key); }
+                {
+                    var group = _groups[key];
+                    _groups.Remove(key);
+                    if (AllowSpareGroup && _spareGroup == null && (long)Width * Height * 8 <= 8 * PreviewCacheBudget.MiB)
+                        _spareGroup = group;
+                    else
+                        group.Dispose();
+                }
+                if (!AllowSpareGroup && _spareGroup != null)
+                {
+                    _spareGroup.Dispose();
+                    _spareGroup = null;
+                }
                 cancellation.ThrowIfCancellationRequested();
                 rendered = true;
             }
@@ -417,6 +432,13 @@ public sealed class GpuGroupSurface : IDisposable
     private GroupTargets GetGroup(string id)
     {
         if (_groups.TryGetValue(id, out var existing)) return existing;
+        if (AllowSpareGroup && _spareGroup is { } spare)
+        {
+            _spareGroup = null;
+            _groups.Add(id, spare);
+            ReusedGroupTargets++;
+            return spare;
+        }
         ID3D11Texture2D Texture() => _device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm,
             (uint)Width, (uint)Height, 1, 1, BindFlags.RenderTarget | BindFlags.ShaderResource));
         var raw = Texture(); var processed = Texture();
@@ -602,6 +624,7 @@ public sealed class GpuGroupSurface : IDisposable
             else _ = _pendingPresentation.ContinueWith(_ => imported?.Dispose(), TaskScheduler.Default);
             foreach (var input in _inputs.Values) input.Dispose();
             foreach (var group in _groups.Values) group.Dispose();
+            _spareGroup?.Dispose();
             foreach (var pass in _maskPasses.Values) pass.Dispose();
             _blurPass?.Dispose();
             _glowPass?.Dispose();

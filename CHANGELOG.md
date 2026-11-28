@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.25.0 experimental | Memoria del monitor
+
+- La caché inactiva y la preparación anticipada del monitor se ajustan a la memoria física disponible. Los lectores necesarios para el fotograma en curso conservan prioridad.
+- El monitor puede reutilizar un par pequeño de texturas temporales entre escenas y liberarlo si baja el margen de memoria. El diagnóstico de reproducción incluye el presupuesto y las expulsiones de caché.
+
 ## 3.24.0 experimental | Previsualización automática
 
 - Automática mide por separado el trabajo del compositor y del lector de ProRes o QuickTime Animation con alfa en MOV. Puede reducir sólo la etapa que se atrasa y volver a subir la resolución con margen sostenido.

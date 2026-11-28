@@ -40,8 +40,7 @@ internal static class ProcessingHardware
         if (OperatingSystem.IsWindows())
         {
             try { cpu = (Registry.GetValue(@"HKEY_LOCAL_MACHINE\HARDWARE\DESCRIPTION\System\CentralProcessor\0", "ProcessorNameString", null) as string)?.Trim() ?? cpu; } catch { }
-            var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
-            if (GlobalMemoryStatusEx(ref memory)) { usable = memory.TotalPhysical; available = memory.AvailablePhysical; }
+            (usable, available) = ReadPhysicalMemory();
             if (GetPhysicallyInstalledSystemMemory(out var kilobytes)) installed = kilobytes * 1024;
         }
         try
@@ -97,6 +96,13 @@ internal static class ProcessingHardware
             if (ambiguous.Contains(adapters[i].Key)) adapters[i] = adapters[i] with { Key = adapters[i].Key + ":session:" + adapters[i].Luid };
         return new(cpu, Environment.ProcessorCount, installed, usable, available,
             Environment.OSVersion.VersionString, adapters.ToArray(), composition, error);
+    }
+
+    internal static (ulong Usable, ulong Available) ReadPhysicalMemory()
+    {
+        if (!OperatingSystem.IsWindows()) return default;
+        var memory = new MemoryStatus { Length = (uint)Marshal.SizeOf<MemoryStatus>() };
+        return GlobalMemoryStatusEx(ref memory) ? (memory.TotalPhysical, memory.AvailablePhysical) : default;
     }
 
     // D3D12 is queried only for architecture; rendering stays on D3D11/CEF.

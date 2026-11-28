@@ -206,6 +206,31 @@ public class GpuStability37Tests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public void PreviewCanReuseASmallGroupAfterThePreviousSceneLeaves()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var group = new GpuGroupSurface(32, 32) { AllowSpareGroup = true };
+        var track = new Track { Kind = "video" };
+        var leaf = new Clip { Id = "leaf" };
+        void Render(string parent)
+        {
+            var layers = new[] { new NestedRenderLayer(leaf, track, 0, 0, [new Clip { Id = parent }], [0], [0, 0]) };
+            group.RenderOffscreen(NestedRenderTree.Build(layers), _ => null);
+        }
+
+        Render("first");
+        group.RenderOffscreen([], _ => null);
+        Render("second");
+        Assert.Equal(1, group.ReusedGroupTargets);
+        using var afterReuse = group.ReadbackBitmap();
+        Assert.Equal(0, afterReuse.GetPixel(16, 16).Alpha);
+        group.AllowSpareGroup = false;
+        group.RenderOffscreen([], _ => null);
+        Render("third");
+        Assert.Equal(1, group.ReusedGroupTargets);
+    }
+
     private static void Run(params string[] arguments)
     {
         var info = new ProcessStartInfo(LocalMediaService.Tool("ffmpeg")) {
