@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Jint;
+using Jint.Constraints;
 using Jint.Native;
 using Prometheus.Core.Model;
 
@@ -12,32 +13,38 @@ namespace Prometheus.Core.Timeline;
 /// <summary>Runs a bounded script against a recording canvas. Pixel data stays outside JavaScript.</summary>
 public sealed class MgtGpuCanvasProgram
 {
+    private static readonly TimeSpan StartupBudget = TimeSpan.FromMilliseconds(500);
     private static readonly Regex Unsupported = new(
         @"\b(?:eval|Function|constructor|__proto__|prototype|import|Date|performance|globalThis|fetch|WebSocket|XMLHttpRequest|setTimeout|setInterval|requestAnimationFrame|async|await|Promise|Atomics|SharedArrayBuffer|Proxy|Reflect)\b|Math\s*\.\s*random",
         RegexOptions.CultureInvariant);
     private readonly MgtGpuTransition _definition;
+    private readonly TimeSpan _frameBudget;
+    private readonly OperationDeadlineConstraint _deadline = new();
     private readonly Engine _engine;
     private readonly JsValue _invoke;
+    private bool _hasRendered;
 
     public MgtGpuCanvasProgram(MgtGpuTransition definition)
         : this(definition, TimeSpan.FromMilliseconds(160)) { }
 
-    private MgtGpuCanvasProgram(MgtGpuTransition definition, TimeSpan timeout)
+    private MgtGpuCanvasProgram(MgtGpuTransition definition, TimeSpan frameBudget)
     {
         definition.Validate();
         if (Unsupported.IsMatch(definition.Render))
             throw new InvalidOperationException("La transición usa una operación de JavaScript fuera del perfil GPU.");
         _definition = definition;
+        _frameBudget = frameBudget;
         _engine = new Engine(options =>
         {
             options.Strict();
-            options.MaxStatements(50_000).LimitRecursion(48).LimitMemory(24_000_000)
-                .TimeoutInterval(timeout);
+            options.MaxStatements(50_000).LimitRecursion(48).LimitMemory(24_000_000).Constraint(_deadline);
             options.Constraints.MaxArraySize = 32_768;
             options.Constraints.RegexTimeout = TimeSpan.FromMilliseconds(30);
             options.Constraints.PromiseTimeout = TimeSpan.FromMilliseconds(30);
         });
-        _invoke = _engine.Evaluate(Recorder.Replace("/* RENDER */", definition.Render, StringComparison.Ordinal));
+        _deadline.Begin(StartupBudget);
+        try { _invoke = _engine.Evaluate(Recorder.Replace("/* RENDER */", definition.Render, StringComparison.Ordinal)); }
+        finally { _deadline.End(); }
     }
 
     public JsonDocument Run(int width, int height, double fps, int frames, int index,
@@ -49,8 +56,16 @@ public sealed class MgtGpuCanvasProgram
             overrides != null && overrides.TryGetValue(p.Id, out var option) && MgtGpuTransition.Accepts(p, option)
                 ? option : p.Default);
         var json = JsonSerializer.Serialize(values);
-        var commands = _engine.Invoke(_invoke, width, height, fps, frames, index, _definition.Seed,
-            _definition.Recommended.Duration, json).AsString();
+        // The first frame also pays for cold setup in the interpreter and the runtime.
+        _deadline.Begin(_hasRendered ? _frameBudget : StartupBudget);
+        string commands;
+        try
+        {
+            commands = _engine.Invoke(_invoke, width, height, fps, frames, index, _definition.Seed,
+                _definition.Recommended.Duration, json).AsString();
+            _hasRendered = true;
+        }
+        finally { _deadline.End(); }
         if (commands.Length > 512 * 1024)
             throw new InvalidOperationException("El fotograma MGT excede el presupuesto de dibujo.");
         return JsonDocument.Parse(commands);
@@ -59,7 +74,7 @@ public sealed class MgtGpuCanvasProgram
     public static void Check(MgtGpuTransition definition)
     {
         // Import checks include cold interpreter initialization across several seek patterns.
-        var program = new MgtGpuCanvasProgram(definition, TimeSpan.FromMilliseconds(500));
+        var program = new MgtGpuCanvasProgram(definition, StartupBudget);
         // Exercise endpoints and interleaved seeks with both common orientations.
         foreach (var (width, height) in new[] { (1920, 1080), (1080, 1920) })
         {

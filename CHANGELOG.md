@@ -5,6 +5,7 @@
 - El editor, MCP y MgtLive se publican como aplicaciones autónomas Windows x64 con .NET 10.0.15. El SDK de compilación se fija en 10.0.404.
 - Se actualizan los archivos de dependencias, el flujo de compilación y el inventario de licencias.
 - La comprobación del portable valida los tres ejecutables y contempla los runtimes de SAM y Whisper incluidos en la edición unificada.
+- Las transiciones MGT conservan un margen de inicialización al componer el primer fotograma y recuperan el límite habitual en los siguientes.
 
 ## 3.23.8 | Prueba de rendimiento del monitor
 
