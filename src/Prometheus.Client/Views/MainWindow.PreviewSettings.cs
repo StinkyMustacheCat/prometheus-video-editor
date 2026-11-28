@@ -101,10 +101,19 @@ public partial class MainWindow
         var body = new StackPanel { Margin = new Thickness(16), Spacing = 8 };
         body.Children.Add(new TextBlock { Text = "Calidad de la previsualización" });
         body.Children.Add(quality);
-        var dynamicNote = new TextBlock { Text = "Dinámica adapta la resolución durante la reproducción y vuelve al tamaño del lienzo al pausar.",
-            TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = .75,
-            IsVisible = quality.SelectedIndex == PreviewUserSettings.DynamicQualityIndex };
-        quality.SelectionChanged += (_, _) => dynamicNote.IsVisible = quality.SelectedIndex == PreviewUserSettings.DynamicQualityIndex;
+        var dynamicNote = new TextBlock { TextWrapping = Avalonia.Media.TextWrapping.Wrap, Opacity = .75 };
+        void UpdatePreviewNote()
+        {
+            dynamicNote.Text = quality.SelectedIndex switch
+            {
+                PreviewUserSettings.DynamicQualityIndex => "Dinámica adapta la resolución del monitor durante la reproducción.",
+                PreviewUserSettings.AutoQualityIndex => "Automática ajusta la composición al monitor y adapta por separado el lector de MOV con alfa. Al pausar vuelve a la calidad original.",
+                _ => null
+            };
+            dynamicNote.IsVisible = dynamicNote.Text != null;
+        }
+        quality.SelectionChanged += (_, _) => UpdatePreviewNote();
+        UpdatePreviewNote();
         body.Children.Add(dynamicNote);
         body.Children.Add(new TextBlock { Text = "Refresco de la previsualización (independiente de los FPS del montaje)" });
         body.Children.Add(refresh);

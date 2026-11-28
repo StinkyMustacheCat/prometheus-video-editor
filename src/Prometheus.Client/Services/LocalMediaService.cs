@@ -89,6 +89,7 @@ public static class LocalMediaService
             if (kind != "video" && kind != "audio") continue;
             var info = new StreamInfo { Id = Guid.NewGuid().ToString("N"), Ordinal = stream.TryGetProperty("index", out var ix) ? ix.GetInt32() : ordinal, Kind = kind!,
                 Codec = stream.TryGetProperty("codec_name", out var codec) ? codec.GetString() : null,
+                PixelFormat = stream.TryGetProperty("pix_fmt", out var pixels) ? pixels.GetString() : null,
                 Width = stream.TryGetProperty("width", out var w) ? w.GetInt32() : null,
                 Height = stream.TryGetProperty("height", out var h) ? h.GetInt32() : null };
             var streamDuration = formatDuration;

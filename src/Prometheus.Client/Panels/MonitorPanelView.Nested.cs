@@ -151,25 +151,35 @@ public partial class MonitorPanelView
             ProjectController.Instance?.ResourceProjectPath);
     }
 
+    private sealed record PreviewInput(NestedRenderLayer Layer, string Path, int Edge, bool FrameLocked)
+    {
+        internal string Key => LayerKey(Layer.Clip.Id, Path, Edge, FrameLocked);
+    }
+
+    private PreviewInput? DescribePreviewInput(Project project, NestedRenderLayer layer)
+    {
+        var path = TextMediaService.Resolve(project, layer.Clip);
+        return string.IsNullOrWhiteSpace(path) || !File.Exists(path) ? null
+            : new(layer, path, SourcePreviewEdge(project, layer, path), UsesFrameLockedPreview(project, layer));
+    }
+
     private async Task<bool> ShowNestedLayersAsync(Project project, IReadOnlyList<NestedRenderLayer> layers,
         CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
-        var valid = layers.Select(layer => (Layer: layer, Path: TextMediaService.Resolve(project, layer.Clip)))
-            .Where(x => !string.IsNullOrWhiteSpace(x.Path) && File.Exists(x.Path)).ToList();
+        var valid = layers.Select(layer => DescribePreviewInput(project, layer)).OfType<PreviewInput>().ToList();
         if (valid.Count != layers.Count && layers.Any(layer => layer.Transition != null))
         {
             ProjectController.Instance?.ReportPlaybackFailure(project.Id, "transition", "Falta un medio de vídeo para la transición.");
             return false;
         }
-        var edge = PreviewLongEdge;
         var measurement = _transport?.IsPlaying == true ? _transport.Diagnostics.Current : null;
         var renderLayers = valid.Select(item => item.Layer).ToArray();
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         // Publish a complete GPU composition, even when its layer topology changes.
         // Independent Avalonia surfaces can otherwise reveal an incomplete lower layer.
-        var signature = project.Id + ":" + edge + ":" + string.Join("|", valid.Select(x =>
-            x.Layer.Clip.Id + ":" + UsesFrameLockedPreview(project, x.Layer) + ":" + x.Path + ":" + File.GetLastWriteTimeUtc(x.Path!).Ticks +
+        var signature = project.Id + ":" + string.Join("|", valid.Select(x =>
+            x.Key + ":" + File.GetLastWriteTimeUtc(x.Path).Ticks +
             ":" + string.Join(".", x.Layer.OrderPath)));
         if (valid.Any(item => _sourceRetryAfter.TryGetValue(item.Layer.Clip.Id, out var retryAt) && DateTime.UtcNow < retryAt))
         {
@@ -195,19 +205,13 @@ public partial class MonitorPanelView
             // not keep the subsequent sources from opening.
             if (_transport?.IsPlaying == true && valid.Count <= MaxPreparedLayers)
             {
-                var requested = valid.Select(item =>
-                {
-                    var mode = UsesFrameLockedPreview(project, item.Layer);
-                    return (item.Layer, Path: item.Path!, FrameLocked: mode,
-                        Key: LayerKey(item.Layer.Clip.Id, item.Path!, edge, mode));
-                }).ToArray();
-                var required = requested.Select(item => item.Key).ToHashSet();
+                var required = valid.Select(item => item.Key).ToHashSet();
                 var waiting = false;
-                foreach (var item in requested)
+                foreach (var item in valid)
                 {
                     if (_nestedLayers.Any(entry => !entry.Failed && LayerKey(entry) == item.Key) ||
                         _preparedLayers.Any(entry => !entry.Failed && LayerKey(entry) == item.Key)) continue;
-                    StartPrewarm(project, item.Layer, item.Path, edge, item.FrameLocked, required);
+                    StartPrewarm(project, item, required);
                     waiting |= _warmingLayers.ContainsKey(item.Key);
                 }
                 if (waiting)
@@ -225,11 +229,12 @@ public partial class MonitorPanelView
             {
                 for (var sourceIndex = 0; sourceIndex < valid.Count; sourceIndex++)
                 {
-                    var (layer, path) = valid[sourceIndex];
-                    var frameLocked = UsesFrameLockedPreview(project, layer);
+                    var input = valid[sourceIndex];
+                    var (layer, path, edge, frameLocked) = input;
+                    var modified = File.GetLastWriteTimeUtc(path);
                     var existing = _nestedLayers.FirstOrDefault(item => item.ClipId == layer.Clip.Id &&
                         item.Path == path && item.PreviewEdge == edge && item.FrameLocked == frameLocked &&
-                        item.SourceWriteTimeUtc == File.GetLastWriteTimeUtc(path!) &&
+                        item.SourceWriteTimeUtc == modified &&
                         !item.Failed && !reused.Contains(item));
                     if (existing != null)
                     {
@@ -238,9 +243,8 @@ public partial class MonitorPanelView
                         continue;
                     }
 
-                    var key = LayerKey(layer.Clip.Id, path!, edge, frameLocked);
-                    var prepared = _preparedLayers.FirstOrDefault(item => LayerKey(item) == key &&
-                        item.SourceWriteTimeUtc == File.GetLastWriteTimeUtc(path!) && !item.Failed && !reused.Contains(item));
+                    var prepared = _preparedLayers.FirstOrDefault(item => LayerKey(item) == input.Key &&
+                        item.SourceWriteTimeUtc == modified && !item.Failed && !reused.Contains(item));
                     if (prepared != null)
                     {
                         reused.Add(prepared);
@@ -248,7 +252,7 @@ public partial class MonitorPanelView
                         usedPrepared.Add(prepared);
                         continue;
                     }
-                    var creation = CreateLayerAsync(project, layer, path!, edge, sourceIndex, frameLocked, false, cancellation);
+                    var creation = CreateLayerAsync(project, layer, path, edge, sourceIndex, frameLocked, false, cancellation);
                     pending[sourceIndex] = creation;
                     created.Add(creation);
                 }
@@ -270,7 +274,10 @@ public partial class MonitorPanelView
                 foreach (var entry in usedPrepared) _preparedLayers.Remove(entry);
                 foreach (var old in _nestedLayers.Where(item => !next.Contains(item)))
                 {
-                    RetainLayerSource(old);
+                    if (!UsesAutoPreview || (_transport?.IsPlaying != true && old.PreviewEdge > 0) ||
+                        !next.Any(item => item.ClipId == old.ClipId &&
+                            item.Path == old.Path && item.PreviewEdge != old.PreviewEdge))
+                        RetainLayerSource(old);
                     old.Dispose();
                     NestedLayerHost.Children.Remove(old.Host);
                 }
@@ -327,7 +334,7 @@ public partial class MonitorPanelView
                 allReady = false;
                 measurement?.RecordFailure("composition_failed", ex.Message);
                 // A rejected dynamic resolution change leaves the last published surface visible.
-                if (!UsesDynamicPreview) ReleaseGroupLayer();
+                if (!UsesDynamicPreview && !UsesAutoPreview) ReleaseGroupLayer();
                 ProjectController.Instance?.ReportPlaybackFailure(project.Id, "gpu", "Composición GPU · " + ex.Message);
             }
         }
@@ -346,11 +353,18 @@ public partial class MonitorPanelView
                         layer.LocalTimelineSeconds, layer.SourceSeconds, project);
                     if (entry.Mgt != null) entry.Mgt.SubtitleScene = SubtitleRenderPlan.Request(project, layer.Clip);
                     cancellation.ThrowIfCancellationRequested();
+                    var reader = UsesAutoPreview && entry.Gpu?.HasReusableMovAlpha == true ? entry.Gpu : null;
+                    var frameBefore = reader?.SoftwareFrameVersion;
+                    var readStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                     // A cancelled MGT wire request retires its worker. Allow a current
                     // request to finish, then discard this entire preview before composing it.
                     var ready = await PresentLayerAsync(entry, layer, updateVisual: false,
                         entry.Mgt == null ? cancellation : CancellationToken.None);
                     cancellation.ThrowIfCancellationRequested();
+                    if (ready && reader != null && reader.SoftwareFrameVersion != frameBefore)
+                        ObservePreviewReader(entry, reader, System.Diagnostics.Stopwatch.GetElapsedTime(readStarted),
+                            project.ActiveSequence!.Fps.Seconds,
+                            layer.Clip.Speed.Seconds * (_transport?.PreviewSpeed ?? 1), measurement);
                     if (ready) entry.NotReadySince = null;
                     else
                     {
@@ -497,6 +511,7 @@ public partial class MonitorPanelView
 
     private void ReleaseNestedLayers()
     {
+        _autoReaders.Clear();
         ResetPrewarm();
         ResetDynamicPreview();
         ReleaseActiveLayers();

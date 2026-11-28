@@ -1,0 +1,55 @@
+using System;
+using System.Collections.Generic;
+using Avalonia.Controls;
+using Prometheus.Client.Services;
+using Prometheus.Core.Model;
+using Prometheus.Core.Timeline;
+
+namespace Prometheus.Client.Panels;
+
+public partial class MonitorPanelView
+{
+    private readonly Dictionary<(string ClipId, string Path), AutoPreviewReaderBudget> _autoReaders = new();
+
+    private int SourcePreviewEdge(Project project, NestedRenderLayer layer, string path)
+    {
+        if (!UsesAutoPreview || _transport?.IsPlaying != true) return PreviewLongEdge;
+        var key = (layer.Clip.Id, path);
+        if (_autoReaders.TryGetValue(key, out var measured)) return measured.Edge;
+
+        var asset = SubtitleRenderPlan.Asset(project, layer.Clip);
+        var stream = asset?.Streams.Find(item => item.Kind == "video" && item.Id == layer.Clip.StreamId)
+            ?? asset?.Streams.Find(item => item.Kind == "video");
+        return AutoPreviewReaderBudget.InitialEdge(path, stream, VisiblePreviewEdge());
+    }
+
+    private int VisiblePreviewEdge()
+    {
+        var width = Math.Min(NestedLayerHost.Bounds.Width, ViewportHost.Bounds.Width);
+        var height = Math.Min(NestedLayerHost.Bounds.Height, ViewportHost.Bounds.Height);
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        return Math.Max(640, (int)(Math.Ceiling(Math.Max(width, height) * scaling / 64) * 64));
+    }
+
+    private void ResetReaderEvidence()
+    {
+        foreach (var budget in _autoReaders.Values) budget.ResetEvidence();
+    }
+
+    private void ObservePreviewReader(NestedLayer entry, GpuVideoSurface surface, TimeSpan work,
+        double sequenceFps, double playbackRate, PlaybackDiagnostics.Run? measurement)
+    {
+        if (!UsesAutoPreview || _transport?.IsPlaying != true || !surface.HasReusableMovAlpha) return;
+        measurement?.RecordReaderSize(surface.Width, surface.Height);
+        var key = (entry.ClipId, entry.Path);
+        if (!_autoReaders.TryGetValue(key, out var budget))
+            _autoReaders.Add(key, budget = new AutoPreviewReaderBudget(entry.PreviewEdge));
+        if (budget.Edge != entry.PreviewEdge) return;
+        var fps = Math.Min(Math.Min(PreviewFps, sequenceFps),
+            (surface.SourceFrameRate ?? sequenceFps) * playbackRate);
+        budget.Observe(_previewClock.Elapsed, work, fps, surface.MovAlphaSourceLongEdge);
+        if (budget.Edge != entry.PreviewEdge)
+            measurement?.Count(budget.Edge != 0 && (entry.PreviewEdge == 0 || budget.Edge < entry.PreviewEdge)
+                ? "reader_lowered" : "reader_raised");
+    }
+}

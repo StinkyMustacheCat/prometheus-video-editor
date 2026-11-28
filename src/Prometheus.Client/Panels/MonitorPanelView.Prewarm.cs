@@ -63,7 +63,6 @@ public partial class MonitorPanelView
     {
         if (!_attached || project.ActiveSequence == null || _transport?.IsPlaying != true ||
             !ReferenceEquals(ProjectController.Instance?.CurrentProject, project)) return;
-        var edge = PreviewLongEdge;
         if (time >= _lastPrewarmScan && time - _lastPrewarmScan < 0.12) return;
         _lastPrewarmScan = time;
 
@@ -77,13 +76,11 @@ public partial class MonitorPanelView
 
         var candidates = times.SelectMany(future => SubtitleRenderPlan.At(project, future, "video"))
             .DistinctBy(layer => (layer.Clip.Id, UsesFrameLockedPreview(project, layer)))
-            .Select(layer => (Layer: layer, Path: TextMediaService.Resolve(project, layer.Clip), FrameLocked: UsesFrameLockedPreview(project, layer)))
-            .Where(item => !string.IsNullOrWhiteSpace(item.Path) && File.Exists(item.Path)).ToList();
-        var needed = candidates.Select(item => LayerKey(item.Layer.Clip.Id, item.Path!, edge, item.FrameLocked)).ToHashSet();
+            .Select(layer => DescribePreviewInput(project, layer)).OfType<PreviewInput>().ToList();
+        var needed = candidates.Select(item => item.Key).ToHashSet();
         foreach (var layer in active)
         {
-            var path = TextMediaService.Resolve(project, layer.Clip);
-            if (!string.IsNullOrWhiteSpace(path)) needed.Add(LayerKey(layer.Clip.Id, path, edge, UsesFrameLockedPreview(project, layer)));
+            if (DescribePreviewInput(project, layer) is { } input) needed.Add(input.Key);
         }
         foreach (var expired in _warmupFailures.Where(pair => pair.Value <= DateTime.UtcNow).ToArray())
             _warmupFailures.Remove(expired.Key);
@@ -103,27 +100,27 @@ public partial class MonitorPanelView
         {
             // Only the current position can start more than one preparation at a time.
             if (_warmingLayers.Count > 0 || _preparedLayers.Count >= MaxPreparedLayers) break;
-            var key = LayerKey(item.Layer.Clip.Id, item.Path!, edge, item.FrameLocked);
+            var key = item.Key;
             if (_nestedLayers.Any(layer => LayerKey(layer) == key) ||
                 _preparedLayers.Any(layer => LayerKey(layer) == key) || _warmingLayers.ContainsKey(key) ||
                 _warmupFailures.TryGetValue(key, out var until) && DateTime.UtcNow < until) continue;
             // Nonoverlapping uses can borrow a reader after the current clip leaves.
             if ((IsMgt(project, item.Layer.Clip) || _nestedLayers.Any(layer => !layer.Failed &&
-                    layer.Path == item.Path && layer.PreviewEdge == edge && layer.FrameLocked == item.FrameLocked &&
+                    layer.Path == item.Path && layer.PreviewEdge == item.Edge && layer.FrameLocked == item.FrameLocked &&
                     layer.Gpu?.HasReusableMovAlpha == true)) && active.Any(current =>
                     current.Containers.Count == 0 && item.Layer.Containers.Count == 0 &&
                     current.Clip.AssetId == item.Layer.Clip.AssetId &&
                     current.Clip.EndSeconds <= item.Layer.Clip.TimelineStart.Seconds))
                 continue;
-            StartPrewarm(project, item.Layer, item.Path!, edge, item.FrameLocked);
+            StartPrewarm(project, item);
         }
     }
 
-    private void StartPrewarm(Project project, NestedRenderLayer layer, string path, int edge, bool frameLocked,
-        HashSet<string>? required = null)
+    private void StartPrewarm(Project project, PreviewInput input, HashSet<string>? required = null)
     {
+        var (layer, path, edge, frameLocked) = input;
         var projectId = project.Id;
-        var key = LayerKey(layer.Clip.Id, path, edge, frameLocked);
+        var key = input.Key;
         if (_warmingLayers.ContainsKey(key) || _preparedLayers.Any(item => LayerKey(item) == key)) return;
         if (_warmupFailures.TryGetValue(key, out var until) && DateTime.UtcNow < until) return;
         if (_preparedLayers.Count + _warmingLayers.Count >= MaxPreparedLayers)
@@ -156,7 +153,7 @@ public partial class MonitorPanelView
                 var prepared = await CreateLayerAsync(project, layer, path, edge, -1, frameLocked, true, cancellation.Token);
                 _measuredWarmupSeconds = Math.Clamp(_measuredWarmupSeconds * 0.75 + watch.Elapsed.TotalSeconds * 0.25, 0.1, 4);
                 if (cancellation.IsCancellationRequested || !_attached || ProjectController.Instance?.CurrentProject.Id != projectId ||
-                    PreviewLongEdge != edge)
+                    SourcePreviewEdge(project, layer, path) != edge)
                 {
                     prepared.Dispose();
                     NestedLayerHost.Children.Remove(prepared.Host);

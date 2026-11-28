@@ -70,6 +70,18 @@ public class DynamicPreviewBudgetTests
         Assert.Equal(0, budget.Level);
     }
 
+    [Fact]
+    public void AViewportAtTheMinimumDoesNotRescheduleTheCompositor()
+    {
+        var budget = new DynamicPreviewBudget();
+        Feed(budget, 0, 1500, 35);
+        Assert.Equal(2, budget.Level);
+        for (var now = 1520; now <= 5000; now += 20)
+            budget.Observe(TimeSpan.FromMilliseconds(now), TimeSpan.FromMilliseconds(35),
+                TimeSpan.FromMilliseconds(35), 60, maximumLevel: 0);
+        Assert.Equal(0, budget.Level);
+    }
+
     private static void Feed(DynamicPreviewBudget budget, int fromMs, int untilMs, int frameMs,
         double fps = 60, double? compositionMs = null)
     {

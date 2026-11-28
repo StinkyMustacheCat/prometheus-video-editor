@@ -9,7 +9,9 @@ public static class PreviewUserSettings
 {
     internal const int HighQualityIndex = 2;
     internal const int DynamicQualityIndex = 3;
-    internal static IReadOnlyList<string> QualityLabels { get; } = new[] { "Baja (320 px)", "Media (640 px)", "Alta (original)", "Dinámica" };
+    internal const int AutoQualityIndex = 4;
+    internal static IReadOnlyList<string> QualityLabels { get; } =
+        new[] { "Baja (320 px)", "Media (640 px)", "Alta (original)", "Dinámica", "Automática" };
     internal static IReadOnlyList<int> RefreshRates { get; } = new[] { 15, 30, 60 };
 
     private sealed record Preferences(int QualityIndex = HighQualityIndex, int RefreshIndex = 2);

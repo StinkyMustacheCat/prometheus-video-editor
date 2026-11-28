@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -41,7 +42,8 @@ public partial class MonitorPanelView
     private GroupLayer? _groupLayer;
     private readonly PreviewLoadBudget _previewLoad = new();
     private readonly DynamicPreviewBudget _dynamicPreview = new();
-    private (int Width, int Height) _lastReportedResolution;
+    private (int Width, int Height, bool Auto) _lastReportedResolution;
+    private TimeSpan _lastGroupUpdate;
 
     private void ResetDynamicPreview()
     {
@@ -50,28 +52,35 @@ public partial class MonitorPanelView
         _dynamicPreview.Reset();
     }
 
-    private void ObserveDynamicPreview(long renderStarted, double sequenceFps)
+    private void ObserveDynamicPreview(long renderStarted, Sequence sequence)
     {
         var previous = _dynamicPreview.Level;
         if (_groupLayer == null) return;
-        _dynamicPreview.Observe(_previewClock.Elapsed, System.Diagnostics.Stopwatch.GetElapsedTime(renderStarted),
-            _groupLayer.Gpu.LastCompositionWork, Math.Min(PreviewFps, sequenceFps));
+        // In Auto, use only time spent submitting and presenting the group. A slow
+        // reader or CEF scene should not also shrink the compositor.
+        var elapsed = UsesAutoPreview ? _lastGroupUpdate : Stopwatch.GetElapsedTime(renderStarted);
+        var work = UsesAutoPreview ? _lastGroupUpdate : _groupLayer.Gpu.LastCompositionWork;
+        var visibleEdge = Math.Min(Math.Max(sequence.Width, sequence.Height), VisiblePreviewEdge());
+        var maximumLevel = !UsesAutoPreview ? 2 : visibleEdge <= 640 ? 0 : visibleEdge * 2 / 3 <= 640 ? 1 : 2;
+        _dynamicPreview.Observe(_previewClock.Elapsed, elapsed, work,
+            Math.Min(PreviewFps, sequence.Fps.Seconds), maximumLevel);
         if (previous != _dynamicPreview.Level)
             _transport?.Diagnostics.Current?.Count(previous < _dynamicPreview.Level ? "dynamic_lowered" : "dynamic_raised");
     }
 
     private void UpdateDynamicResolutionLabel()
     {
-        if (!UsesDynamicPreview || _groupLayer == null)
+        if ((!UsesDynamicPreview && !UsesAutoPreview) || _groupLayer == null)
         {
             DynamicResolutionLabel.IsVisible = false;
             return;
         }
-        var size = (_groupLayer.Gpu.Width, _groupLayer.Gpu.Height);
+        var size = (_groupLayer.Gpu.Width, _groupLayer.Gpu.Height, UsesAutoPreview);
         if (size != _lastReportedResolution)
         {
             _lastReportedResolution = size;
-            DynamicResolutionLabel.Text = $"Dinámica · {size.Width}×{size.Height}";
+            var mode = UsesAutoPreview ? "Automática" : "Dinámica";
+            DynamicResolutionLabel.Text = $"{mode} · {size.Width}×{size.Height}";
         }
         DynamicResolutionLabel.IsVisible = true;
     }
@@ -82,7 +91,14 @@ public partial class MonitorPanelView
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var longEdge = Math.Max(sequence.Width, sequence.Height);
         var edge = PreviewLongEdge;
-        if (UsesDynamicPreview && _transport?.IsPlaying == true)
+        if (UsesAutoPreview && _transport?.IsPlaying == true)
+        {
+            // Rendering above the visible pixel count wastes work in a docked monitor.
+            var visibleEdge = Math.Min(longEdge, VisiblePreviewEdge());
+            var adaptiveEdge = _dynamicPreview.OutputLongEdge(visibleEdge);
+            edge = adaptiveEdge == 0 ? visibleEdge : Math.Min(visibleEdge, Math.Max(640, adaptiveEdge));
+        }
+        else if (UsesDynamicPreview && _transport?.IsPlaying == true)
             edge = _dynamicPreview.OutputLongEdge(longEdge);
         else if (PreviewUserSettings.QualityIndex == PreviewUserSettings.HighQualityIndex &&
                  _previewLoad.Reduce && _transport?.IsPlaying == true && layers.Count >= 3)
@@ -151,8 +167,10 @@ public partial class MonitorPanelView
                 frames.TryAdd(layer.ClipId, frame);
         try
         {
+            var updateStarted = Stopwatch.GetTimestamp();
             await current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
                 cancellation);
+            _lastGroupUpdate = Stopwatch.GetElapsedTime(updateStarted);
         }
         catch
         {

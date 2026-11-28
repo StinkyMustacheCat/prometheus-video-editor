@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.24.0 experimental | Previsualización automática
+
+- Automática mide por separado el trabajo del compositor y del lector de ProRes o QuickTime Animation con alfa en MOV. Puede reducir sólo la etapa que se atrasa y volver a subir la resolución con margen sostenido.
+- La prioridad de reproducción se aplica al monitor. Las capturas y la exportación usan la calidad original, y los modos manuales conservan sus ajustes.
+
 ## 3.23.7 experimental | Estabilidad del monitor
 
 - La composición del monitor ya no espera a Direct3D en el hilo de interfaz. Si una composición falla o se cancela antes de publicarse, la textura vuelve a quedar disponible para el siguiente fotograma.

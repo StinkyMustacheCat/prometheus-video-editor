@@ -32,6 +32,7 @@ internal sealed class PlaybackDiagnostics
         private readonly List<double> _frameIntervals = new();
         private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _compositionSizes = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _readerSizes = new(StringComparer.Ordinal);
         private readonly List<object> _resolutionChanges = new();
         private (int Width, int Height) _lastSize;
         private double? _audio, _firstFrame, _lastFrame, _stopped;
@@ -65,6 +66,16 @@ internal sealed class PlaybackDiagnostics
                 if (_stopped != null) return;
                 _counts[key] = _counts.GetValueOrDefault(key) + 1;
                 _lastFailure = message;
+            }
+        }
+
+        internal void RecordReaderSize(int width, int height)
+        {
+            lock (_gate)
+            {
+                if (_stopped != null) return;
+                var size = $"{width}x{height}";
+                _readerSizes[size] = _readerSizes.GetValueOrDefault(size) + 1;
             }
         }
 
@@ -123,6 +134,7 @@ internal sealed class PlaybackDiagnostics
                     longest_composition_gap_ms = _maxGap, counts = new Dictionary<string, int>(_counts),
                     mean_composition_work_ms = _frames == 0 ? (double?)null : _totalCompositionWorkMs / _frames,
                     composition_sizes = new Dictionary<string, int>(_compositionSizes),
+                    reader_sizes = new Dictionary<string, int>(_readerSizes),
                     resolution_changes = _resolutionChanges.ToArray(), last_failure = _lastFailure
                 };
             }

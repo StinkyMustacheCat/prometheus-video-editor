@@ -39,10 +39,7 @@ public partial class MonitorPanelView
             var background = !jpeg && _captureSettings.TransparentBackground
                 ? SKColors.Transparent : _captureSettings.OpaqueColor;
             using var frame = await RenderExactFrameAsync(time, requireVisual: true, background);
-            using var image = SKImage.FromBitmap(frame);
-            using var encoded = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png,
-                jpeg ? 95 : 100) ?? throw new InvalidOperationException("No se pudo codificar la captura.");
-            var bytes = encoded.ToArray();
+            var bytes = await EncodeCaptureAsync(frame, jpeg);
             if (action == CaptureAction.Copy)
             {
                 var clipboard = TopLevel.GetTopLevel(this)?.Clipboard
@@ -104,6 +101,10 @@ public partial class MonitorPanelView
             throw new InvalidOperationException("Sitúa el lector sobre un medio visual para capturar.");
         if (plan.Count == 0)
             return GpuCaptureComposer.Compose(sequence.Width, sequence.Height, [], background);
+        // The automatic monitor may still be replacing its readers after a pause.
+        // An exact capture can render directly from the original montage.
+        if (UsesAutoPreview)
+            return await RenderOriginalCaptureAsync(controller, project, sequence, time, background, cancellation);
 
         var tolerance = 0.5 / Math.Max(1, sequence.Fps.Seconds);
         var ready = false;
@@ -125,26 +126,9 @@ public partial class MonitorPanelView
             var layers = new List<GpuCaptureComposer.Layer>();
             if (_groupLayer != null && _groupLayer.Visual.Opacity > 0)
             {
-                SKBitmap source;
                 if (_groupLayer.Gpu.Width != sequence.Width || _groupLayer.Gpu.Height != sequence.Height)
-                {
-                    // A reduced monitor composite cannot recover fine mask edges by
-                    // scaling its bitmap. Render this capture once at montage size.
-                    var snapshot = Prometheus.Core.Storage.ProjectStore.Clone(project);
-                    var resourcePath = controller.ResourceProjectPath;
-                    source = await Task.Run(async () =>
-                    {
-                        using var renderer = new GpuExportFrameRenderer(snapshot, resourcePath);
-                        await renderer.RenderAsync(time, cancellation);
-                        return renderer.Readback();
-                    }, cancellation);
-                    if (!ReferenceEquals(controller.CurrentProject, project))
-                    {
-                        source.Dispose();
-                        throw new InvalidOperationException("El proyecto cambió durante la captura.");
-                    }
-                }
-                else source = _groupLayer.Gpu.ReadbackBitmap();
+                    return await RenderOriginalCaptureAsync(controller, project, sequence, time, background, cancellation);
+                var source = _groupLayer.Gpu.ReadbackBitmap();
                 bitmaps.Add(source);
                 layers.Add(new GpuCaptureComposer.Layer(source, new ClipVisualState()));
             }
@@ -184,6 +168,32 @@ public partial class MonitorPanelView
         finally { foreach (var bitmap in bitmaps) bitmap.Dispose(); }
     }
 
+    private static async Task<SKBitmap> RenderOriginalCaptureAsync(ProjectController controller, Project project,
+        Sequence sequence, double time, SKColor? background, CancellationToken cancellation)
+    {
+        var snapshot = Prometheus.Core.Storage.ProjectStore.Clone(project);
+        var resourcePath = controller.ResourceProjectPath;
+        var bitmap = await Task.Run(async () =>
+        {
+            using var renderer = new GpuExportFrameRenderer(snapshot, resourcePath);
+            await renderer.RenderAsync(time, cancellation);
+            using var source = renderer.Readback();
+            return GpuCaptureComposer.Compose(sequence.Width, sequence.Height,
+                [new GpuCaptureComposer.Layer(source, new ClipVisualState())], background);
+        }, cancellation);
+        if (ReferenceEquals(controller.CurrentProject, project)) return bitmap;
+        bitmap.Dispose();
+        throw new InvalidOperationException("El proyecto cambió durante la captura.");
+    }
+
+    private static Task<byte[]> EncodeCaptureAsync(SKBitmap frame, bool jpeg = false) => Task.Run(() =>
+    {
+        using var image = SKImage.FromBitmap(frame);
+        using var encoded = image.Encode(jpeg ? SKEncodedImageFormat.Jpeg : SKEncodedImageFormat.Png, jpeg ? 95 : 100)
+            ?? throw new InvalidOperationException("No se pudo codificar la captura.");
+        return encoded.ToArray();
+    });
+
     internal async Task<object> CaptureForMcpAsync(string mode, double? atSeconds, string? outputPath)
     {
         if (mode is not ("save_png" or "add_to_media" or "insert" or "overlay"))
@@ -196,10 +206,7 @@ public partial class MonitorPanelView
             throw new ArgumentOutOfRangeException(nameof(atSeconds));
         controller.Transport.Pause();
         using var frame = await RenderExactFrameAsync(time, background: SKColors.Black);
-        using var image = SKImage.FromBitmap(frame);
-        using var encoded = image.Encode(SKEncodedImageFormat.Png, 100)
-            ?? throw new InvalidOperationException("No se pudo codificar la captura");
-        var bytes = encoded.ToArray();
+        var bytes = await EncodeCaptureAsync(frame);
         if (mode == "save_png")
         {
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

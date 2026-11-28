@@ -37,8 +37,14 @@ internal sealed class DynamicPreviewBudget
         ClearWindow();
     }
 
-    public void Observe(TimeSpan now, TimeSpan renderTime, TimeSpan compositionTime, double targetFps)
+    public void Observe(TimeSpan now, TimeSpan renderTime, TimeSpan compositionTime, double targetFps, int maximumLevel = 2)
     {
+        if (Level > maximumLevel)
+        {
+            Level = maximumLevel;
+            ResetEvidence();
+        }
+        if (maximumLevel == 0) return;
         if (_lastSample is { } last && now - last > SampleGap) ResetEvidence();
         _lastSample = now;
         _windowStart ??= now;
@@ -56,7 +62,7 @@ internal sealed class DynamicPreviewBudget
         if (_slow * 3 >= _samples * 2)
         {
             _fastSince = null;
-            if (Level < 2)
+            if (Level < maximumLevel)
             {
                 Level++;
                 // A recent recovery that immediately fell behind needs a longer wait.

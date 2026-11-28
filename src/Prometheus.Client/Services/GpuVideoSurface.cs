@@ -110,7 +110,9 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private string? _renderedMaskStackSignature;
 
     internal double? SourceFrameRate { get; }
-    internal bool HasReusableMovAlpha { get; private set; }
+    internal bool HasReusableMovAlpha => MovAlphaSourceLongEdge > 0;
+    internal int MovAlphaSourceLongEdge { get; private set; }
+    internal long SoftwareFrameVersion => _uploadedSoftwareFrame;
     public IntPtr SharedHandle { get; private set; }
     public int Width { get; private set; }
     public int Height { get; private set; }
@@ -649,7 +651,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         var scale = previewLongEdge > 0 ? Math.Min(1, (double)previewLongEdge / Math.Max(Width, Height)) : 1;
         var width = Math.Max(1, (int)Math.Round(metadata.Width * scale));
         var height = Math.Max(1, (int)Math.Round(metadata.Height * scale));
-        HasReusableMovAlpha = metadata.MovAlphaDecoder != null;
+        if (metadata.MovAlphaDecoder != null)
+            MovAlphaSourceLongEdge = Math.Max(metadata.Width, metadata.Height);
         _softwareReader = new FfmpegVideoReader(path, width, height, metadata.Fps ?? 30,
             alpha: metadata.Alpha, timed: !metadata.Alpha || metadata.Vp9Alpha || HasReusableMovAlpha,
             decoder: metadata.Vp9Alpha ? "libvpx-vp9" : metadata.MovAlphaDecoder,
@@ -1089,6 +1092,15 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         int Width, int Height, double? Fps, bool Vp9Alpha, bool MpegTransportStream,
         string? MovAlphaDecoder, bool Premultiplied);
 
+    private static bool HasAlphaPixelFormat(string? format) =>
+        format?.StartsWith("yuva", StringComparison.Ordinal) == true ||
+        format?.StartsWith("gbrap", StringComparison.Ordinal) == true ||
+        format is "rgba" or "bgra" or "argb" or "abgr" or "ya8" or "ya16le";
+
+    internal static bool IsPackedMovAlpha(string path, string? codec, string? format) =>
+        (codec is "prores" or "qtrle") && HasAlphaPixelFormat(format) &&
+        Path.GetExtension(path).Equals(".mov", StringComparison.OrdinalIgnoreCase);
+
     private static VideoMetadata ReadVideoMetadata(string path)
     {
         using var process = new Process
@@ -1122,11 +1134,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         var vp9Alpha = codecName == "vp9" &&
             stream.TryGetProperty("tags", out var videoTags) && videoTags.TryGetProperty("alpha_mode", out var alphaMode) &&
             alphaMode.GetString() == "1";
-        var alpha = vp9Alpha || pixelFormat.StartsWith("yuva", StringComparison.Ordinal) ||
-            pixelFormat.StartsWith("gbrap", StringComparison.Ordinal) ||
-            pixelFormat is "rgba" or "bgra" or "argb" or "abgr" or "ya8" or "ya16le";
-        var movAlphaDecoder = alpha && (codecName is "prores" or "qtrle") &&
-            Path.GetExtension(path).Equals(".mov", StringComparison.OrdinalIgnoreCase) ? codecName : null;
+        var alpha = vp9Alpha || HasAlphaPixelFormat(pixelFormat);
+        var movAlphaDecoder = IsPackedMovAlpha(path, codecName, pixelFormat) ? codecName : null;
         var premultiplied = stream.TryGetProperty("alpha_mode", out var association) &&
             association.GetString() == "premultiplied";
         var fps = LocalMediaService.ReadVideoRate(stream)?.Seconds;

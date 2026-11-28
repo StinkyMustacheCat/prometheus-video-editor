@@ -45,6 +45,7 @@ public partial class MonitorPanelView : UserControl
     private int PreviewLongEdge => PreviewUserSettings.QualityIndex switch { 0 => 320, 1 => 640, _ => 0 };
     private int PreviewFps => PreviewUserSettings.RefreshRates[PreviewUserSettings.RefreshIndex];
     private bool UsesDynamicPreview => PreviewUserSettings.QualityIndex == PreviewUserSettings.DynamicQualityIndex;
+    private bool UsesAutoPreview => PreviewUserSettings.QualityIndex == PreviewUserSettings.AutoQualityIndex;
     private readonly Stopwatch _previewClock = Stopwatch.StartNew();
     private (string? SequenceId, int Width, int Height, double Fps) _previewCanvas;
     private int _previewRevision;
@@ -87,11 +88,13 @@ public partial class MonitorPanelView : UserControl
                 _pendingRender?.Cancel();
                 _nextPlaybackRefreshTimestamp = 0;
                 _dynamicPreview.ResetEvidence();
+                ResetReaderEvidence();
             };
             _transport.PlayingChanged += playing =>
             {
                 _nextPlaybackRefreshTimestamp = 0;
                 ResetDynamicPreview();
+                ResetReaderEvidence();
                 if (playing) CancelSamPreparation();
                 else if (_attached) ShowTime(_transport.PositionSeconds);
             };
@@ -222,6 +225,7 @@ public partial class MonitorPanelView : UserControl
 
     private void SyncPreviewSettings()
     {
+        _autoReaders.Clear();
         ResetDynamicPreview();
         _previewLoad.Observe(false, false, TimeSpan.Zero, PreviewFps);
         _nextPlaybackRefreshTimestamp = 0;
@@ -453,6 +457,7 @@ public partial class MonitorPanelView : UserControl
             if (_previewCanvas != canvas)
             {
                 _previewCanvas = canvas;
+                _autoReaders.Clear();
                 ResetDynamicPreview();
             }
             _pendingRender = render;
@@ -474,9 +479,9 @@ public partial class MonitorPanelView : UserControl
                 measurement?.Present(time, sequence!.Fps.Seconds, PreviewLongEdge, PreviewFps,
                     _groupLayer?.Gpu.Width ?? 0, _groupLayer?.Gpu.Height ?? 0,
                     _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero);
-                if (UsesDynamicPreview && _transport?.IsPlaying == true && _nestedLayers.Count > 0 &&
+                if ((UsesDynamicPreview || UsesAutoPreview) && _transport?.IsPlaying == true && _nestedLayers.Count > 0 &&
                     previewRevision == _previewRevision)
-                    ObserveDynamicPreview(renderStarted, sequence!.Fps.Seconds);
+                    ObserveDynamicPreview(renderStarted, sequence!);
                 _nestedWarmupRetries = 0;
                 PreviewImage.IsVisible = false;
                 SetImage(null, null);
