@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.25.0 experimental.2 | Proxy con alfa
+
+- Genera un MOV de previsualización con alfa desde el menú del archivo local. La generación es cancelable y valida los tiempos antes de publicar el archivo en la caché.
+- Automática usa el proxy sólo durante la reproducción. Pausa, captura y exportación vuelven al original. Si el original cambia o el proxy falla, la reproducción usa el original.
+
 ## 3.25.0 experimental | Memoria del monitor
 
 - La caché inactiva y la preparación anticipada del monitor se ajustan a la memoria física disponible. Los lectores necesarios para el fotograma en curso conservan prioridad.

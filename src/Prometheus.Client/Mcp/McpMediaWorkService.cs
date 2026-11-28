@@ -26,6 +26,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         public string Path { get; } = path;
         public DateTime LastWrite { get; } = File.GetLastWriteTimeUtc(path);
         public CancellationTokenSource Cancellation { get; } = new();
+        public Task? ProxyCancellation { get; set; }
         public HeavyAnalysisWork.Session? Work { get; set; }
         public CancellationToken Token => Work?.Token ?? Cancellation.Token;
         public string State { get; set; } = "running";
@@ -60,6 +61,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         {
             job.State = "cancelling";
             if (job.Work is { } work) work.Cancel();
+            else if (job.Kind == "alpha_proxy") job.ProxyCancellation = job.Cancellation.CancelAsync();
             else job.Cancellation.Cancel();
         }
         return Describe(job);
@@ -85,7 +87,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
             clip = sequence.Clips.FirstOrDefault(item => group?.ClipIds.Contains(item.Id) == true && IsAudio(sequence, item))
                 ?? throw new ArgumentException("Se necesita un clip de audio o un vídeo con audio vinculado.");
         }
-        if (sequence.Tracks.Single(item => item.Id == clip.TrackId).Locked)
+        if (kind != "alpha_proxy" && sequence.Tracks.Single(item => item.Id == clip.TrackId).Locked)
             throw new InvalidOperationException("Desbloquea la pista para editar este clip.");
         var (asset, path) = Media(project, clip);
         if (_jobs.Values.Any(item => item.ProjectId == project.Id && item.Clip.Id == clip.Id &&
@@ -99,7 +101,8 @@ internal sealed class McpMediaWorkService(ProjectController controller)
             "silence" => PrepareSilence(job, asset, sequence.Fps.Seconds, args),
             "sam_seed" => PrepareSeed(job, project, args),
             "sam_track" => PrepareTracking(job, project, args),
-            _ => throw new ArgumentException("kind debe ser whisper, silence, sam_seed o sam_track.")
+            "alpha_proxy" => PrepareAlphaProxy(job, asset),
+            _ => throw new ArgumentException("kind debe ser whisper, silence, sam_seed, sam_track o alpha_proxy.")
         };
         if (kind == "whisper")
             job.Work = controller.AnalysisWork.Begin("Transcripción Whisper", clip, "Preparando el audio…");
@@ -136,7 +139,28 @@ internal sealed class McpMediaWorkService(ProjectController controller)
             if (controller.CurrentProject.Id == job.ProjectId)
                 controller.ReportNotice("mcp-analysis:" + job.Id, "Error de análisis MCP", job.Kind + " · " + error.Message);
         }
-        finally { job.Work = null; job.Cancellation.Dispose(); }
+        finally
+        {
+            job.Work = null;
+            try { if (job.ProxyCancellation != null) await job.ProxyCancellation; }
+            finally { job.Cancellation.Dispose(); }
+        }
+    }
+
+    private static Func<Task<object>> PrepareAlphaProxy(Job job, Asset asset)
+    {
+        var source = AlphaPreviewProxy.Original(asset) ?? throw new ArgumentException("No hay un MOV original local.");
+        return async () =>
+        {
+            var progress = new Progress<AlphaPreviewProxy.Update>(status =>
+            {
+                if (job.State != "running") return;
+                job.Stage = status.Stage;
+                if (status.Fraction is { } fraction) job.Progress = fraction;
+            });
+            var proxy = await AlphaPreviewProxy.GenerateAsync(source, progress, job.Token);
+            return new { path = proxy.Path, width = proxy.Width, height = proxy.Height, frames = proxy.Frames };
+        };
     }
 
     private Func<Task<object>> PrepareWhisper(Job job, Asset asset, JsonElement args)

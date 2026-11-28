@@ -246,7 +246,7 @@ internal sealed class McpLiveHost : IDisposable
                     "capture_frame", "project_file", "export_sequence", "media_analysis" },
                 dependencies = RuntimeDependencies.Describe(),
                 analysis = new { whisper = WhisperTranscriptionService.IsAvailable, sam_seed = Sam2Bridge.IsAvailable,
-                    sam_track = Sam2VideoBridge.IsAvailable, silence = true } },
+                    sam_track = Sam2VideoBridge.IsAvailable, silence = true, alpha_proxy = true } },
             _ => throw new ArgumentException("Catálogo no disponible: " + kind)
         };
     }

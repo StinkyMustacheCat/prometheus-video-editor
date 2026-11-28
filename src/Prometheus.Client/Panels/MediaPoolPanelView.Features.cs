@@ -764,6 +764,8 @@ public partial class MediaPoolPanelView
         {
             var fileOptions = new List<MenuItem>();
             if (connected) fileOptions.Add(Menu("Abrir ubicación del archivo", () => { var path = asset.EffectiveLocator!.Path; Process.Start(new ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true }); }));
+            if (AlphaPreviewProxy.Original(asset) != null)
+                fileOptions.Add(Menu("Generar proxy con alfa…", async () => await GenerateAlphaProxyAsync(asset)));
             fileOptions.Add(Menu(connected ? "Cambiar archivo…" : "Reconectar archivo…", async () => await RelinkAsync(asset)));
             options.Add(new MenuItem { Header = "Archivo local", ItemsSource = fileOptions });
         }

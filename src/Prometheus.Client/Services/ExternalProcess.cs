@@ -12,7 +12,7 @@ internal static class ExternalProcess
     internal sealed record Result(int ExitCode, string Output, string Error);
 
     public static async Task<Result> RunAsync(ProcessStartInfo start, TimeSpan timeout,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, Action<string>? onOutputLine = null)
     {
         cancellation.ThrowIfCancellationRequested();
         start.UseShellExecute = false;
@@ -23,7 +23,7 @@ internal static class ExternalProcess
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         deadline.CancelAfter(timeout);
         using var stop = deadline.Token.Register(() => Kill(process));
-        var output = ReadOutputAsync(process);
+        var output = onOutputLine == null ? ReadOutputAsync(process) : StreamOutputAsync(process, onOutputLine);
         var error = ReadDiagnosticsAsync(process.StandardError);
         try
         {
@@ -43,6 +43,17 @@ internal static class ExternalProcess
             if (deadline.IsCancellationRequested) throw new TimeoutException("El proceso externo superó el tiempo de espera: " + start.FileName);
             throw;
         }
+    }
+
+    private static async Task<string> StreamOutputAsync(Process process, Action<string> onLine)
+    {
+        try
+        {
+            while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                onLine(line);
+            return string.Empty;
+        }
+        catch { Kill(process); throw; }
     }
 
     private static async Task<string> ReadOutputAsync(Process process)

@@ -34,6 +34,7 @@ public partial class MonitorPanelView
         public bool Failed { get; set; }
         public DateTime? NotReadySince { get; set; }
         public bool Speculative { get; set; }
+        public bool PreviewProxy { get; init; }
         public long CacheBytes => Gpu?.PreviewCacheBytes ??
             (Mgt is { } mgt ? PreviewCacheBudget.MgtBytes(mgt.Width, mgt.Height) : 0);
 
@@ -167,13 +168,16 @@ public partial class MonitorPanelView
     private sealed record PreviewInput(NestedRenderLayer Layer, string Path, int Edge, bool FrameLocked)
     {
         internal string Key => LayerKey(Layer.Clip.Id, Path, Edge, FrameLocked);
+        internal bool Proxy { get; init; }
     }
 
     private PreviewInput? DescribePreviewInput(Project project, NestedRenderLayer layer)
     {
         var path = TextMediaService.Resolve(project, layer.Clip);
-        return string.IsNullOrWhiteSpace(path) || !File.Exists(path) ? null
-            : new(layer, path, SourcePreviewEdge(project, layer, path), UsesFrameLockedPreview(project, layer));
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+        var proxy = FindPreviewProxy(project, layer, path);
+        return new(layer, proxy ?? path, proxy == null ? SourcePreviewEdge(project, layer, path) : 0,
+            UsesFrameLockedPreview(project, layer)) { Proxy = proxy != null };
     }
 
     private async Task<bool> ShowNestedLayersAsync(Project project, IReadOnlyList<NestedRenderLayer> layers,
@@ -265,7 +269,7 @@ public partial class MonitorPanelView
                         usedPrepared.Add(prepared);
                         continue;
                     }
-                    var creation = CreateLayerAsync(project, layer, path, edge, sourceIndex, frameLocked, false, cancellation);
+                    var creation = CreateLayerAsync(project, input, sourceIndex, false, cancellation);
                     pending[sourceIndex] = creation;
                     created.Add(creation);
                 }
@@ -312,11 +316,16 @@ public partial class MonitorPanelView
                     NestedLayerHost.Children.Remove(entry.Host);
                 }
                 cancellation.ThrowIfCancellationRequested();
+                var failedIndex = Array.FindIndex(pending, task => task?.IsFaulted == true);
+                if (failedIndex >= 0 && valid[failedIndex].Proxy)
+                {
+                    RejectPreviewProxy(valid[failedIndex].Path);
+                    return false;
+                }
                 foreach (var item in valid)
                     _sourceRetryAfter[item.Layer.Clip.Id] = DateTime.UtcNow.AddSeconds(1);
                 if (!IsCurrentScene(project, layers)) return false;
                 measurement?.RecordFailure("layer_open_failed", ex.Message);
-                var failedIndex = Array.FindIndex(pending, task => task?.IsFaulted == true);
                 var failed = failedIndex >= 0 ? valid[failedIndex].Layer : null;
                 ProjectController.Instance?.ReportPlaybackFailure(project.Id, failed?.Clip.Id ?? "layer", ex.Message,
                     failed?.Containers.FirstOrDefault()?.Id ?? failed?.Clip.Id);
@@ -340,7 +349,11 @@ public partial class MonitorPanelView
         }
         if (allReady)
         {
-            try { await RenderGroupAsync(project, renderLayers, cancellation); }
+            try
+            {
+                await RenderGroupAsync(project, renderLayers, cancellation);
+                if (valid.Any(item => item.Proxy)) measurement?.Count("alpha_proxy_composed");
+            }
             catch (Exception ex)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -391,10 +404,15 @@ public partial class MonitorPanelView
                 catch (Exception ex)
                 {
                     if (ex is OperationCanceledException) cancellation.ThrowIfCancellationRequested();
-                    measurement?.RecordFailure("source_failed", ex.Message);
                     entry.Failed = true;
-                    _sourceRetryAfter[entry.ClipId] = DateTime.UtcNow.AddSeconds(1);
                     _nestedSignature = null;
+                    if (entry.PreviewProxy)
+                    {
+                        RejectPreviewProxy(entry.Path);
+                        return false;
+                    }
+                    measurement?.RecordFailure("source_failed", ex.Message);
+                    _sourceRetryAfter[entry.ClipId] = DateTime.UtcNow.AddSeconds(1);
                     if (entry.Visual != null) entry.Visual.Opacity = 0;
                     if (IsCurrentScene(project, layers))
                         ProjectController.Instance?.ReportPlaybackFailure(project.Id, layer.Clip.Id, ex.Message,
@@ -415,9 +433,10 @@ public partial class MonitorPanelView
             pair.First.Transition?.Window.Transition.Id == pair.Second.Transition?.Window.Transition.Id);
     }
 
-    private async Task<NestedLayer> CreateLayerAsync(Project project, NestedRenderLayer layer, string path, int edge,
-        int sourceIndex, bool frameLocked, bool warmup, CancellationToken cancellation)
+    private async Task<NestedLayer> CreateLayerAsync(Project project, PreviewInput input,
+        int sourceIndex, bool warmup, CancellationToken cancellation)
     {
+        var (layer, path, edge, frameLocked) = input;
         GpuVideoSurface? gpu = null;
         MgtLiveGpuSurface? mgt = null;
         CompositionDrawingSurface? drawing = null;
@@ -467,7 +486,7 @@ public partial class MonitorPanelView
             else await mgt!.AttachAsync(compositor, drawing);
             if (mgt != null) mgt.SubtitleScene = SubtitleRenderPlan.Request(project, layer.Clip);
             var entry = new NestedLayer { Path = path, AssetId = asset.Id, ClipId = layer.Clip.Id, PreviewEdge = edge, FrameLocked = frameLocked,
-                SourceWriteTimeUtc = sourceWriteTime,
+                SourceWriteTimeUtc = sourceWriteTime, PreviewProxy = input.Proxy,
                 Host = host, SourceIndex = sourceIndex, Gpu = gpu, Mgt = mgt, Drawing = drawing, Visual = visual };
             entry.Fit(DynamicMotionEffect.Evaluate(layer.Clip, layer.LocalTimelineSeconds));
             if (gpu != null) ConfigureLayerEffects(gpu, layer.Clip, layer.LocalTimelineSeconds,
@@ -524,6 +543,7 @@ public partial class MonitorPanelView
 
     private void ReleaseNestedLayers()
     {
+        _rejectedPreviewProxies.Clear();
         _autoReaders.Clear();
         ResetPrewarm();
         ResetDynamicPreview();

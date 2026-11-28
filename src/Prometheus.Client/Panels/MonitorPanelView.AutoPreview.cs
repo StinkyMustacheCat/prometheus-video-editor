@@ -10,6 +10,23 @@ namespace Prometheus.Client.Panels;
 public partial class MonitorPanelView
 {
     private readonly Dictionary<(string ClipId, string Path), AutoPreviewReaderBudget> _autoReaders = new();
+    private readonly Dictionary<string, DateTime> _rejectedPreviewProxies = new(StringComparer.OrdinalIgnoreCase);
+
+    private string? FindPreviewProxy(Project project, NestedRenderLayer layer, string path)
+    {
+        if (!UsesAutoPreview || _transport?.IsPlaying != true || !AlphaPreviewProxy.IsCandidate(path)) return null;
+        var original = AlphaPreviewProxy.Original(SubtitleRenderPlan.Asset(project, layer.Clip));
+        if (!string.Equals(path, original, StringComparison.OrdinalIgnoreCase) ||
+            AlphaPreviewProxy.Find(path) is not { } proxy) return null;
+        return _rejectedPreviewProxies.TryGetValue(proxy, out var rejected) &&
+            rejected == System.IO.File.GetLastWriteTimeUtc(proxy) ? null : proxy;
+    }
+
+    private void RejectPreviewProxy(string path)
+    {
+        _rejectedPreviewProxies[path] = System.IO.File.GetLastWriteTimeUtc(path);
+        _transport?.Diagnostics.Current?.Count("alpha_proxy_fallback");
+    }
 
     private int SourcePreviewEdge(Project project, NestedRenderLayer layer, string path)
     {

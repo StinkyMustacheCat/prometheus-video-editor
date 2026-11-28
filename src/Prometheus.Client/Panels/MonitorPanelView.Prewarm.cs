@@ -118,7 +118,7 @@ public partial class MonitorPanelView
 
     private void StartPrewarm(Project project, PreviewInput input, HashSet<string>? required = null)
     {
-        var (layer, path, edge, frameLocked) = input;
+        var path = input.Path;
         var projectId = project.Id;
         var key = input.Key;
         if (_warmingLayers.ContainsKey(key) || _preparedLayers.Any(item => LayerKey(item) == key)) return;
@@ -151,10 +151,10 @@ public partial class MonitorPanelView
             var watch = Stopwatch.StartNew();
             try
             {
-                var prepared = await CreateLayerAsync(project, layer, path, edge, -1, frameLocked, true, cancellation.Token);
+                var prepared = await CreateLayerAsync(project, input, -1, true, cancellation.Token);
                 _measuredWarmupSeconds = Math.Clamp(_measuredWarmupSeconds * 0.75 + watch.Elapsed.TotalSeconds * 0.25, 0.1, 4);
                 if (cancellation.IsCancellationRequested || !_attached || ProjectController.Instance?.CurrentProject.Id != projectId ||
-                    SourcePreviewEdge(project, layer, path) != edge)
+                    DescribePreviewInput(project, input.Layer)?.Key != key)
                 {
                     prepared.Dispose();
                     NestedLayerHost.Children.Remove(prepared.Host);
@@ -180,7 +180,9 @@ public partial class MonitorPanelView
             catch (OperationCanceledException) { }
             catch (Exception ex)
             {
-                if (!cancellation.IsCancellationRequested)
+                if (!cancellation.IsCancellationRequested && input.Proxy)
+                    RejectPreviewProxy(path);
+                else if (!cancellation.IsCancellationRequested)
                 {
                     _warmupFailures[key] = DateTime.UtcNow.AddSeconds(5);
                     ProjectController.Instance?.ReportStatus("Preparación GPU: " + ex.Message);
