@@ -30,14 +30,18 @@ public partial class MonitorPanelView
 
     private int SourcePreviewEdge(Project project, NestedRenderLayer layer, string path)
     {
-        if (!UsesAutoPreview || _transport?.IsPlaying != true) return PreviewLongEdge;
+        if (_transport?.IsPlaying != true) return PreviewLongEdge;
+        var highReduced = PreviewUserSettings.QualityIndex == PreviewUserSettings.HighQualityIndex && _previewLoad.Reduce;
+        if (!UsesAutoPreview && !highReduced) return PreviewLongEdge;
         var key = (layer.Clip.Id, path);
-        if (_autoReaders.TryGetValue(key, out var measured)) return measured.Edge;
+        if (UsesAutoPreview && _autoReaders.TryGetValue(key, out var measured)) return measured.Edge;
 
         var asset = SubtitleRenderPlan.Asset(project, layer.Clip);
         var stream = asset?.Streams.Find(item => item.Kind == "video" && item.Id == layer.Clip.StreamId)
             ?? asset?.Streams.Find(item => item.Kind == "video");
-        return AutoPreviewReaderBudget.InitialEdge(path, stream, VisiblePreviewEdge());
+        // Alta can already reduce the compositor under sustained load. Keep some
+        // headroom for transformations without transferring the full-size frame.
+        return AutoPreviewReaderBudget.InitialEdge(path, stream, highReduced ? 1280 : VisiblePreviewEdge());
     }
 
     private int VisiblePreviewEdge()

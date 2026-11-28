@@ -4,6 +4,7 @@
 
 - Las esperas de Direct3D se ejecutan fuera del hilo de interfaz. El monitor recupera la textura tras un fallo y prioriza la posición más reciente al saltar, pausar o cambiar de montaje.
 - La calidad Automática ajusta el lector de MOV con alfa y el compositor por separado. Dinámica y los modos manuales siguen disponibles.
+- Si el monitor en calidad Alta activa su reducción por carga, los lectores de MOV con alfa más pesados también pueden reducir temporalmente la transferencia de píxeles.
 - El presupuesto de memoria limita lectores inactivos, preparación de capas y texturas reutilizables. Los fotogramas activos tienen prioridad.
 - El menú del medio local y MCP permiten generar proxies cancelables para ProRes y QuickTime Animation con alfa. Automática puede usarlos durante la reproducción. Al pausar, capturar o exportar, se utiliza el original.
 
