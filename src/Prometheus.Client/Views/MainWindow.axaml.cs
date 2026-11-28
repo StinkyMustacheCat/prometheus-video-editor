@@ -249,7 +249,7 @@ public partial class MainWindow : Window
         MenuProcessingSettings.Click += async (_, _) =>
         {
             await ProcessingService.InitializeAsync();
-            await new ProcessingSettingsDialog().ShowDialog(this);
+            await new ProcessingSettingsDialog(() => _projectController.Transport.IsPlaying).ShowDialog(this);
         };
         MenuAbout.Click += async (_, _) => await new AboutWindow().ShowDialog(this);
     }

@@ -146,6 +146,7 @@ public sealed class GpuGroupSurface : IDisposable
     }
 
     public IntPtr SharedHandle => _resource.SharedHandle;
+    internal IDXGIDevice2 GetCompletionDevice() => _device.QueryInterface<IDXGIDevice2>();
 
     /// <summary>Hands the composed texture to a GPU consumer while holding its keyed mutex.</summary>
     public void WithOutputTexture(Action<ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D> consume)
@@ -160,18 +161,16 @@ public sealed class GpuGroupSurface : IDisposable
         }
     }
 
-    public GpuGroupSurface(int width, int height)
+    public GpuGroupSurface(int width, int height) : this(width, height, observeAdapter: true) { }
+
+    internal GpuGroupSurface(int width, int height, bool observeAdapter)
     {
         Width = Math.Max(1, width);
         Height = Math.Max(1, height);
         D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
             out _device, out _, out _context).CheckError();
-        using (var identity = _device.QueryInterface<IDXGIDevice>())
-        {
-            identity.GetAdapter(out var actual).CheckError();
-            using (actual) ProcessingService.ObserveComposition(actual.Description.Luid);
-        }
+        if (observeAdapter) ProcessingService.ObserveComposition(Adapter.Luid);
         using var multithread = _device.QueryInterface<ID3D11Multithread>();
         multithread.SetMultithreadProtected(true);
         _output = _device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm,

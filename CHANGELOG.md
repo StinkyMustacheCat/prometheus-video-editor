@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.23.8 | Prueba de rendimiento del monitor
+
+- **Ajustes → Procesamiento → Probar rendimiento…** mide la composición sobre la GPU del equipo con varias capas, transparencia y un efecto. Recomienda calidad y refresco de la previsualización, con una aplicación explícita y opción de cancelar.
+
 ## 3.23.7 | Optimización de la previsualización para APU
 
 - Las esperas de Direct3D se ejecutan fuera del hilo de interfaz. El monitor recupera la textura tras un fallo y prioriza la posición más reciente al saltar, pausar o cambiar de montaje.

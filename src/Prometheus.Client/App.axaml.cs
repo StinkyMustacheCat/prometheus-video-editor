@@ -21,7 +21,7 @@ public partial class App : Application
         {
             _ = ProcessingService.InitializeAsync();
             if (desktop.Args?.Contains("--processing-settings") == true)
-                desktop.MainWindow = new ProcessingSettingsDialog();
+                desktop.MainWindow = new ProcessingSettingsDialog(() => false);
             else desktop.MainWindow = new MainWindow
             {
                 DataContext = new MainViewModel(),

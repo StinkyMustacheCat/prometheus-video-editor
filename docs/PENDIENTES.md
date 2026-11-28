@@ -1,4 +1,4 @@
-# Pendientes después de 3.23.7
+# Pendientes después de 3.23.8
 
 ## 3.24.0 · Migración a .NET 10 LTS
 

@@ -26,6 +26,7 @@ Abrir **Ajustes → Procesamiento** permite consultar el inventario sin cargar S
 - **Avanzado → Hilos de CPU**: cero conserva la selección automática; los demás valores se aplican a los nuevos trabajadores que admiten el ajuste.
 - **Restaurar automático** selecciona los valores predeterminados; **Aplicar** los guarda.
 - **Actualizar detección** vuelve a consultar el hardware sin ejecutar inferencia.
+- **Probar rendimiento** está disponible desde 3.23.8. Con el montaje pausado, mide tres capas con transparencia y un efecto en el compositor Direct3D 11 a 1920 × 1080, 640 × 360 y 320 × 180. La recomendación reserva aproximadamente la mitad del tiempo por fotograma para las demás tareas. **Aplicar recomendación** actualiza la calidad y el refresco en el equipo. El resultado es una referencia del compositor. La decodificación, los efectos concretos y el tamaño del montaje influyen en la reproducción real.
 - **Exportar diagnóstico** guarda hardware, componentes instalados, selecciones y resultados. No incluye cookies ni un volcado del entorno.
 
 Las preferencias se guardan en `%LOCALAPPDATA%\Prometheus\processing-v1.json`, fuera del proyecto. El archivo vecino `processing-v1.results.json` conserva comprobaciones informativas con una firma del hardware, controlador y runtime. No almacena fotogramas, texturas ni recorridos MGT. Un cambio del runtime invalida estas comprobaciones; la próxima tarea verifica de nuevo su motor.
@@ -48,7 +49,7 @@ La validación final de la entrega se adjunta en `Validacion/` y en el estado de
 
 ## Después de esta entrega
 
-- **3.22.3:** calibración opcional y perfiles de rendimiento medidos por equipo; no se ejecuta al abrir el programa.
+- **3.23.8:** prueba opcional del compositor por equipo desde los ajustes de procesamiento.
 - **3.22.4:** validación conjunta en NVIDIA, APU y equipos híbridos, y cierre de publicación del paquete unificado.
 
 No se añaden ROCm, Vulkan, un motor nuevo de MGT, prerenderizados ni cachés de recorridos de texturas. Se conserva el formato actual y el flujo vivo.

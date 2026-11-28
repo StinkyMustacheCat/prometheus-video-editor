@@ -21,13 +21,15 @@ internal sealed class ProcessingSettingsDialog : Window
     private readonly StackPanel _body = new() { Spacing = 12 };
     private readonly TextBlock _message = new() { TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Orange };
     private readonly NumericUpDown _threads = new() { Minimum = 0, Maximum = 64, Increment = 1, Width = 100 };
+    private readonly Func<bool> _isPlaying;
     private ProcessingSettings _draft;
 
-    internal ProcessingSettingsDialog()
+    internal ProcessingSettingsDialog(Func<bool> isPlaying)
     {
         Title = "Procesamiento · Prometheus";
         Width = 900; Height = 740; MinWidth = 720; MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        _isPlaying = isPlaying;
         _draft = ProcessingService.GetSettings();
         _threads.Value = _draft.CpuThreads;
         var apply = Button("Aplicar", "ApplyProcessing");
@@ -144,7 +146,22 @@ internal sealed class ProcessingSettingsDialog : Window
             var actual = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Opacity = .8 };
             panel.Children.Add(actual);
             if (function == ProcessingFunction.Graphics)
+            {
                 panel.Children.Add(new TextBlock { Text = "Se conserva la GPU efectiva para compartir texturas con CEF. Un cambio gráfico fuera del programa requiere reiniciar.", FontSize = 12, TextWrapping = TextWrapping.Wrap, Opacity = .7 });
+                var test = Button("Probar rendimiento…", "TestPreviewPerformance");
+                test.HorizontalAlignment = HorizontalAlignment.Left;
+                test.Click += async (_, _) =>
+                {
+                    if (_isPlaying())
+                    {
+                        _message.Text = "Cierra estos ajustes y pausa la reproducción antes de medir.";
+                        return;
+                    }
+                    var applied = await new PreviewPerformanceDialog(hardware.CompositionLuid).ShowDialog<bool>(this);
+                    if (applied) _message.Text = "Se aplicaron la calidad y el refresco recomendados para la previsualización.";
+                };
+                panel.Children.Add(test);
+            }
             _rows.Add(function, new Row(function, provider, device, actual));
             _body.Children.Add(new Border { BorderBrush = new SolidColorBrush(Color.Parse("#373737")), BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(0, 6, 0, 12), Child = panel });
         }
