@@ -1,24 +1,11 @@
 # Cambios
 
-## 3.25.0 experimental.2 | Proxy con alfa
+## 3.23.7 | Optimización de la previsualización para APU
 
-- Genera un MOV de previsualización con alfa desde el menú del archivo local. La generación es cancelable y valida los tiempos antes de publicar el archivo en la caché.
-- Automática usa el proxy sólo durante la reproducción. Pausa, captura y exportación vuelven al original. Si el original cambia o el proxy falla, la reproducción usa el original.
-
-## 3.25.0 experimental | Memoria del monitor
-
-- La caché inactiva y la preparación anticipada del monitor se ajustan a la memoria física disponible. Los lectores necesarios para el fotograma en curso conservan prioridad.
-- El monitor puede reutilizar un par pequeño de texturas temporales entre escenas y liberarlo si baja el margen de memoria. El diagnóstico de reproducción incluye el presupuesto y las expulsiones de caché.
-
-## 3.24.0 experimental | Previsualización automática
-
-- Automática mide por separado el trabajo del compositor y del lector de ProRes o QuickTime Animation con alfa en MOV. Puede reducir sólo la etapa que se atrasa y volver a subir la resolución con margen sostenido.
-- La prioridad de reproducción se aplica al monitor. Las capturas y la exportación usan la calidad original, y los modos manuales conservan sus ajustes.
-
-## 3.23.7 experimental | Estabilidad del monitor
-
-- La composición del monitor ya no espera a Direct3D en el hilo de interfaz. Si una composición falla o se cancela antes de publicarse, la textura vuelve a quedar disponible para el siguiente fotograma.
-- Los saltos del cabezal, las pausas y los cambios de montaje invalidan la previsualización pendiente. El monitor prioriza la solicitud nueva y conserva el último fotograma presentado hasta que pueda actualizarlo.
+- Las esperas de Direct3D se ejecutan fuera del hilo de interfaz. El monitor recupera la textura tras un fallo y prioriza la posición más reciente al saltar, pausar o cambiar de montaje.
+- La calidad Automática ajusta el lector de MOV con alfa y el compositor por separado. Dinámica y los modos manuales siguen disponibles.
+- El presupuesto de memoria limita lectores inactivos, preparación de capas y texturas reutilizables. Los fotogramas activos tienen prioridad.
+- El menú del medio local y MCP permiten generar proxies cancelables para ProRes y QuickTime Animation con alfa. Automática puede usarlos durante la reproducción. Al pausar, capturar o exportar, se utiliza el original.
 
 ## 3.23.6 | MOV con alfa
 
