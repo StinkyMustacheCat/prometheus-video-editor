@@ -1,6 +1,6 @@
 # Compilar las fuentes
 
-Requisitos: Windows x64, PowerShell y SDK .NET 8.0.427, fijado en `global.json` para utilizar la misma versiÃƒÂ³n comprobada y los mismos paquetes de runtime del archivo sin conexiÃƒÂ³n. El SDK necesita red para restaurar paquetes la primera vez si no se usa el archivo de dependencias; sus versiones se fijan en los archivos `packages.lock.json`. El portable publicado no necesita el SDK. Esta fijaciÃƒÂ³n no amplÃƒÂ­a el soporte del proveedor de .NET 8.
+Para compilar en Windows x64, usa PowerShell y el SDK .NET 10.0.404 fijado en `global.json`. La compilación publica el runtime .NET 10.0.15. Las dependencias NuGet están fijadas en `packages.lock.json` y la primera restauración requiere red o un archivo de dependencias preparado para estas versiones. El portable incluye el runtime necesario para ejecutarse.
 
 ```powershell
 ./Build.ps1

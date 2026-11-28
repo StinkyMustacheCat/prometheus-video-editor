@@ -991,10 +991,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:nuget/Tmds.DBus.Protocol@0.20.0",
+      "bom-ref": "pkg:nuget/Tmds.DBus.Protocol@0.21.3",
       "name": "Tmds.DBus.Protocol",
-      "version": "0.20.0",
-      "purl": "pkg:nuget/Tmds.DBus.Protocol@0.20.0",
+      "version": "0.21.3",
+      "purl": "pkg:nuget/Tmds.DBus.Protocol@0.21.3",
       "licenses": [
         {
           "license": {
@@ -1005,7 +1005,7 @@
       "properties": [
         {
           "name": "prometheus:notice-file",
-          "value": "licenses/nuget/Tmds.DBus.Protocol-0.20.0/UPSTREAM-LICENSE.txt"
+          "value": "licenses/nuget/Tmds.DBus.Protocol-0.21.3/UPSTREAM-LICENSE.txt"
         }
       ]
     },
@@ -3999,10 +3999,10 @@
     },
     {
       "type": "library",
-      "bom-ref": "pkg:nuget/microsoft.netcore.app.runtime.win-x64@8.0.33",
+      "bom-ref": "pkg:nuget/microsoft.netcore.app.runtime.win-x64@10.0.15",
       "name": "microsoft.netcore.app.runtime.win-x64",
-      "version": "8.0.33",
-      "purl": "pkg:nuget/microsoft.netcore.app.runtime.win-x64@8.0.33",
+      "version": "10.0.15",
+      "purl": "pkg:nuget/microsoft.netcore.app.runtime.win-x64@10.0.15",
       "licenses": [
         {
           "license": {
@@ -4013,51 +4013,11 @@
       "properties": [
         {
           "name": "prometheus:notice-file",
-          "value": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/8.0.33/LICENSE.TXT"
+          "value": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/10.0.15/LICENSE.TXT"
         },
         {
           "name": "prometheus:notice-file",
-          "value": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/8.0.33/THIRD-PARTY-NOTICES.TXT"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/microsoft.aspnetcore.app.runtime.win-x64@8.0.33",
-      "name": "microsoft.aspnetcore.app.runtime.win-x64",
-      "version": "8.0.33",
-      "purl": "pkg:nuget/microsoft.aspnetcore.app.runtime.win-x64@8.0.33",
-      "licenses": [
-        {
-          "license": {
-            "name": "MIT and bundled third-party notices"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "prometheus:notice-file",
-          "value": "licenses/dotnet/microsoft.aspnetcore.app.runtime.win-x64/8.0.33/THIRD-PARTY-NOTICES.TXT"
-        }
-      ]
-    },
-    {
-      "type": "library",
-      "bom-ref": "pkg:nuget/microsoft.windowsdesktop.app.runtime.win-x64@8.0.33",
-      "name": "microsoft.windowsdesktop.app.runtime.win-x64",
-      "version": "8.0.33",
-      "purl": "pkg:nuget/microsoft.windowsdesktop.app.runtime.win-x64@8.0.33",
-      "licenses": [
-        {
-          "license": {
-            "name": "MIT and bundled third-party notices"
-          }
-        }
-      ],
-      "properties": [
-        {
-          "name": "prometheus:notice-file",
-          "value": "licenses/dotnet/microsoft.windowsdesktop.app.runtime.win-x64/8.0.33/LICENSE"
+          "value": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/10.0.15/THIRD-PARTY-NOTICES.TXT"
         }
       ]
     },

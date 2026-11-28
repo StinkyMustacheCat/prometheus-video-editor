@@ -227,7 +227,7 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
             foreach (var configuration in new[] { "Release", "Debug" })
             {
                 var development = Path.Combine(directory.FullName, "src", "Prometheus.MgtLive", "bin",
-                    configuration, "net8.0-windows", "win-x64", "Prometheus.MgtLive.exe");
+                    configuration, "net10.0-windows", "win-x64", "Prometheus.MgtLive.exe");
                 if (File.Exists(development)) return development;
             }
         throw new FileNotFoundException("Falta el trabajador MGT en la distribución.", packed);

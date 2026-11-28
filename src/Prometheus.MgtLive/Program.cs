@@ -335,7 +335,8 @@ internal static class Program
                 Console.WriteLine($"live-30-frames-ms={watch.ElapsedMilliseconds}");
             }
             process.StandardInput.WriteLine("QUIT");
-            process.WaitForExit(5000);
+            if (!process.WaitForExit(30000))
+                throw new TimeoutException("El trabajador de la prueba MGT no terminó después de QUIT.");
             return process.ExitCode;
         }
         finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }

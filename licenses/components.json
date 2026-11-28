@@ -1218,7 +1218,7 @@
     {
       "ecosystem": "NuGet",
       "id": "Tmds.DBus.Protocol",
-      "version": "0.20.0",
+      "version": "0.21.3",
       "license": "MIT",
       "license_type": "expression",
       "license_url": "https://licenses.nuget.org/MIT",
@@ -1227,19 +1227,19 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/tmds/Tmds.DBus.git",
-        "commit": "db7af5a46d316dda9886663fd3a006f6199343e1"
+        "branch": "refs/heads/release/0.21",
+        "commit": "8cb04f66c330b64244e996ff68f685f27f7381a0"
       },
       "used_by": [
         "Prometheus.Client"
       ],
       "notices": [
         {
-          "file": "licenses/nuget/Tmds.DBus.Protocol-0.20.0/UPSTREAM-LICENSE.txt",
-          "sha256": "aca3b49277abcc7886ccb2f115603a9f5b15fc3f96019a10c00f2974098b210c",
-          "url": "https://raw.githubusercontent.com/tmds/Tmds.DBus/db7af5a46d316dda9886663fd3a006f6199343e1/COPYING"
+          "file": "licenses/nuget/Tmds.DBus.Protocol-0.21.3/UPSTREAM-LICENSE.txt",
+          "sha256": "aca3b49277abcc7886ccb2f115603a9f5b15fc3f96019a10c00f2974098b210c"
         }
       ],
-      "package_sha512": "2gkt2kuYPhDKd8gtl34jZSJOnn4nRJfFngCDcTZT/uySbK++ua0YQx2418l9Rn1Y4dE5XNq6zG9ZsE5ltLlNNw=="
+      "package_sha512": "8O8Z3ZgiWliBRi+JEYPDlNiqiSWzpkCEpr3KFa+b+LvZjAF/0ibI+ZqpIvSIerutb5IKyQrGGXJEe5Lhtf/oNA=="
     },
     {
       "ecosystem": "NuGet",
@@ -5628,42 +5628,16 @@
     {
       "ecosystem": "NuGet",
       "id": "microsoft.netcore.app.runtime.win-x64",
-      "version": "8.0.33",
+      "version": "10.0.15",
       "license": "MIT and bundled third-party notices",
       "notices": [
         {
-          "file": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/8.0.33/LICENSE.TXT",
+          "file": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/10.0.15/LICENSE.TXT",
           "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
         },
         {
-          "file": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/8.0.33/THIRD-PARTY-NOTICES.TXT",
-          "sha256": "b60b2912da28eaa6518593c9e2efb5334ee062d3c42e80d8fdfa806b3dc52977"
-        }
-      ],
-      "role": "self-contained-runtime / SDK implicit download"
-    },
-    {
-      "ecosystem": "NuGet",
-      "id": "microsoft.aspnetcore.app.runtime.win-x64",
-      "version": "8.0.33",
-      "license": "MIT and bundled third-party notices",
-      "notices": [
-        {
-          "file": "licenses/dotnet/microsoft.aspnetcore.app.runtime.win-x64/8.0.33/THIRD-PARTY-NOTICES.TXT",
-          "sha256": "307d014f65d8482314f1400ddeae7a0cbabb96c2207bcc77f6233cc10588e5d9"
-        }
-      ],
-      "role": "self-contained-runtime / SDK implicit download"
-    },
-    {
-      "ecosystem": "NuGet",
-      "id": "microsoft.windowsdesktop.app.runtime.win-x64",
-      "version": "8.0.33",
-      "license": "MIT and bundled third-party notices",
-      "notices": [
-        {
-          "file": "licenses/dotnet/microsoft.windowsdesktop.app.runtime.win-x64/8.0.33/LICENSE",
-          "sha256": "a89886665765362eb77e0f8e26602c924520041d1711b2eedc136434fe4d01ab"
+          "file": "licenses/dotnet/microsoft.netcore.app.runtime.win-x64/10.0.15/THIRD-PARTY-NOTICES.TXT",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
         }
       ],
       "role": "self-contained-runtime / SDK implicit download"

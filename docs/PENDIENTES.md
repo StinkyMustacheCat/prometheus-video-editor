@@ -1,8 +1,4 @@
-# Pendientes después de 3.23.8
-
-## 3.24.0 · Migración a .NET 10 LTS
-
-Actualizar el SDK fijado, los proyectos y la compilación autónoma de Windows. Validar en un entorno limpio el arranque del editor, las texturas MGT, MCP, la exportación, SAM y Whisper.
+# Pendientes después de 3.24.0
 
 ## ProRes 4444 con alfa por Vulkan
 

@@ -1,5 +1,11 @@
 # Cambios
 
+## 3.24.0 | .NET 10 LTS
+
+- El editor, MCP y MgtLive se publican como aplicaciones autónomas Windows x64 con .NET 10.0.15. El SDK de compilación se fija en 10.0.404.
+- Se actualizan los archivos de dependencias, el flujo de compilación y el inventario de licencias.
+- La comprobación del portable valida los tres ejecutables y contempla los runtimes de SAM y Whisper incluidos en la edición unificada.
+
 ## 3.23.8 | Prueba de rendimiento del monitor
 
 - **Ajustes → Procesamiento → Probar rendimiento…** mide la composición sobre la GPU del equipo con varias capas, transparencia y un efecto. Recomienda calidad y refresco de la previsualización, con una aplicación explícita y opción de cancelar.
