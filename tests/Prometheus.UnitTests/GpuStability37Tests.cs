@@ -91,6 +91,34 @@ public class GpuStability37Tests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AbortedCompositionLeavesTextureWithProducer(bool cancel)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        using var group = new GpuGroupSurface(16, 16);
+        using var token = new CancellationTokenSource();
+        var layers = new[] { new NestedRenderLayer(new Clip(), new Track { Kind = "video" }, 0, 0, [], [], [0]) };
+        var tree = NestedRenderTree.Build(layers);
+        Assert.NotEmpty(tree);
+        if (cancel)
+        {
+            Assert.ThrowsAny<OperationCanceledException>(() => group.Render(tree, _ =>
+            {
+                token.Cancel();
+                return null;
+            }, 1, token.Token));
+        }
+        else
+            Assert.Throws<InvalidOperationException>(() => group.Render(tree,
+                _ => throw new InvalidOperationException("Render failed before presentation."), 1));
+
+        group.RenderOffscreen([], _ => null);
+        using var bitmap = group.ReadbackBitmap();
+        Assert.Equal(0, bitmap.GetPixel(8, 8).Alpha);
+    }
+
     [Fact]
     public void ExactSeekUsesThePrecedingFrameInsteadOfReusingThePreviousPosition()
     {

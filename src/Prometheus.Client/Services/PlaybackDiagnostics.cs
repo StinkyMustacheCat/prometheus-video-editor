@@ -39,6 +39,7 @@ internal sealed class PlaybackDiagnostics
         private int _frames, _quality, _targetFps;
         private readonly double _start;
         private double _maxGap, _position, _totalCompositionWorkMs;
+        private string? _lastFailure;
 
         internal Run(double start)
         {
@@ -55,6 +56,16 @@ internal sealed class PlaybackDiagnostics
         {
             lock (_gate)
                 if (_stopped == null) _audio ??= Elapsed();
+        }
+
+        internal void RecordFailure(string key, string message)
+        {
+            lock (_gate)
+            {
+                if (_stopped != null) return;
+                _counts[key] = _counts.GetValueOrDefault(key) + 1;
+                _lastFailure = message;
+            }
         }
 
         internal void Present(double position, double sequenceFps, int quality, int targetFps, int width, int height,
@@ -112,7 +123,7 @@ internal sealed class PlaybackDiagnostics
                     longest_composition_gap_ms = _maxGap, counts = new Dictionary<string, int>(_counts),
                     mean_composition_work_ms = _frames == 0 ? (double?)null : _totalCompositionWorkMs / _frames,
                     composition_sizes = new Dictionary<string, int>(_compositionSizes),
-                    resolution_changes = _resolutionChanges.ToArray()
+                    resolution_changes = _resolutionChanges.ToArray(), last_failure = _lastFailure
                 };
             }
         }

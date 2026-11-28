@@ -151,8 +151,10 @@ public partial class MonitorPanelView
             ProjectController.Instance?.ResourceProjectPath);
     }
 
-    private async Task<bool> ShowNestedLayersAsync(Project project, IReadOnlyList<NestedRenderLayer> layers)
+    private async Task<bool> ShowNestedLayersAsync(Project project, IReadOnlyList<NestedRenderLayer> layers,
+        CancellationToken cancellation)
     {
+        cancellation.ThrowIfCancellationRequested();
         var valid = layers.Select(layer => (Layer: layer, Path: TextMediaService.Resolve(project, layer.Clip)))
             .Where(x => !string.IsNullOrWhiteSpace(x.Path) && File.Exists(x.Path)).ToList();
         if (valid.Count != layers.Count && layers.Any(layer => layer.Transition != null))
@@ -161,6 +163,7 @@ public partial class MonitorPanelView
             return false;
         }
         var edge = PreviewLongEdge;
+        var measurement = _transport?.IsPlaying == true ? _transport.Diagnostics.Current : null;
         var renderLayers = valid.Select(item => item.Layer).ToArray();
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         // Publish a complete GPU composition, even when its layer topology changes.
@@ -209,6 +212,7 @@ public partial class MonitorPanelView
                 }
                 if (waiting)
                 {
+                    measurement?.Count("preparing_layers");
                     return false;
                 }
             }
@@ -244,11 +248,12 @@ public partial class MonitorPanelView
                         usedPrepared.Add(prepared);
                         continue;
                     }
-                    var creation = CreateLayerAsync(project, layer, path!, edge, sourceIndex, frameLocked, false, CancellationToken.None);
+                    var creation = CreateLayerAsync(project, layer, path!, edge, sourceIndex, frameLocked, false, cancellation);
                     pending[sourceIndex] = creation;
                     created.Add(creation);
                 }
                 var next = await Task.WhenAll(pending);
+                cancellation.ThrowIfCancellationRequested();
                 foreach (var entry in next)
                     _sourceRetryAfter.Remove(entry.ClipId);
                 if (!IsCurrentScene(project, layers))
@@ -280,15 +285,17 @@ public partial class MonitorPanelView
             }
             catch (Exception ex)
             {
-                foreach (var item in valid)
-                    _sourceRetryAfter[item.Layer.Clip.Id] = DateTime.UtcNow.AddSeconds(1);
                 foreach (var task in created.Where(task => task.IsCompletedSuccessfully))
                 {
                     var entry = task.Result;
                     entry.Dispose();
                     NestedLayerHost.Children.Remove(entry.Host);
                 }
+                cancellation.ThrowIfCancellationRequested();
+                foreach (var item in valid)
+                    _sourceRetryAfter[item.Layer.Clip.Id] = DateTime.UtcNow.AddSeconds(1);
                 if (!IsCurrentScene(project, layers)) return false;
+                measurement?.RecordFailure("layer_open_failed", ex.Message);
                 var failedIndex = Array.FindIndex(pending, task => task?.IsFaulted == true);
                 var failed = failedIndex >= 0 ? valid[failedIndex].Layer : null;
                 ProjectController.Instance?.ReportPlaybackFailure(project.Id, failed?.Clip.Id ?? "layer", ex.Message,
@@ -305,13 +312,20 @@ public partial class MonitorPanelView
             results[index] = PresentEntryAsync(entry, layer);
         }
         var allReady = (await Task.WhenAll(results)).All(ready => ready);
-        if (allReady && !IsCurrentScene(project, layers)) return false;
+        cancellation.ThrowIfCancellationRequested();
+        if (allReady && !IsCurrentScene(project, layers))
+        {
+            measurement?.Count("scene_superseded");
+            return false;
+        }
         if (allReady)
         {
-            try { await RenderGroupAsync(project, renderLayers); }
+            try { await RenderGroupAsync(project, renderLayers, cancellation); }
             catch (Exception ex)
             {
+                cancellation.ThrowIfCancellationRequested();
                 allReady = false;
+                measurement?.RecordFailure("composition_failed", ex.Message);
                 // A rejected dynamic resolution change leaves the last published surface visible.
                 if (!UsesDynamicPreview) ReleaseGroupLayer();
                 ProjectController.Instance?.ReportPlaybackFailure(project.Id, "gpu", "Composición GPU · " + ex.Message);
@@ -331,10 +345,16 @@ public partial class MonitorPanelView
                     if (entry.Gpu != null) ConfigureLayerEffects(entry.Gpu, layer.Clip,
                         layer.LocalTimelineSeconds, layer.SourceSeconds, project);
                     if (entry.Mgt != null) entry.Mgt.SubtitleScene = SubtitleRenderPlan.Request(project, layer.Clip);
-                    var ready = await PresentLayerAsync(entry, layer, updateVisual: false);
+                    cancellation.ThrowIfCancellationRequested();
+                    // A cancelled MGT wire request retires its worker. Allow a current
+                    // request to finish, then discard this entire preview before composing it.
+                    var ready = await PresentLayerAsync(entry, layer, updateVisual: false,
+                        entry.Mgt == null ? cancellation : CancellationToken.None);
+                    cancellation.ThrowIfCancellationRequested();
                     if (ready) entry.NotReadySince = null;
                     else
                     {
+                        measurement?.Count("source_wait");
                         entry.NotReadySince ??= DateTime.UtcNow;
                         if (DateTime.UtcNow - entry.NotReadySince > TimeSpan.FromSeconds(4))
                             throw new TimeoutException("El lector dejó de entregar fotogramas; se volverá a preparar el medio.");
@@ -343,6 +363,8 @@ public partial class MonitorPanelView
                 }
                 catch (Exception ex)
                 {
+                    if (ex is OperationCanceledException) cancellation.ThrowIfCancellationRequested();
+                    measurement?.RecordFailure("source_failed", ex.Message);
                     entry.Failed = true;
                     _sourceRetryAfter[entry.ClipId] = DateTime.UtcNow.AddSeconds(1);
                     _nestedSignature = null;

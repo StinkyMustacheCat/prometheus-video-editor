@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -19,6 +20,7 @@ namespace Prometheus.Client.Panels;
 public partial class MonitorPanelView : UserControl
 {
     private bool _busy;
+    private CancellationTokenSource? _pendingRender;
     private bool _compositeIncomplete;
     private double _requestedTime;
     private double _displayedTime;
@@ -55,7 +57,12 @@ public partial class MonitorPanelView : UserControl
         _transport = controller?.Transport;
         if (controller != null)
         {
-            controller.StateChanged += () => { if (_attached) ShowTime(_transport?.PositionSeconds ?? _requestedTime); };
+            controller.StateChanged += () =>
+            {
+                if (!_attached) return;
+                _pendingRender?.Cancel();
+                ShowTime(_transport?.PositionSeconds ?? _requestedTime);
+            };
             controller.ClipSelectionChanged += () =>
             {
                 if (!_attached) return;
@@ -74,6 +81,13 @@ public partial class MonitorPanelView : UserControl
         if (_transport != null)
         {
             _transport.PositionChanged += OnTransportPositionChanged;
+            _transport.Seeked += () =>
+            {
+                if (!_attached) return;
+                _pendingRender?.Cancel();
+                _nextPlaybackRefreshTimestamp = 0;
+                _dynamicPreview.ResetEvidence();
+            };
             _transport.PlayingChanged += playing =>
             {
                 _nextPlaybackRefreshTimestamp = 0;
@@ -422,6 +436,7 @@ public partial class MonitorPanelView : UserControl
     {
         _busy = true;
         _refreshAgain = false;
+        using var render = new CancellationTokenSource();
         var time = _requestedTime;
         var project = ProjectController.Instance?.CurrentProject;
         var sequence = project?.ActiveSequence;
@@ -440,6 +455,7 @@ public partial class MonitorPanelView : UserControl
                 _previewCanvas = canvas;
                 ResetDynamicPreview();
             }
+            _pendingRender = render;
             var previewRevision = _previewRevision;
             var renderStarted = Stopwatch.GetTimestamp();
             NestedLayerHost.IsVisible = true;
@@ -447,7 +463,7 @@ public partial class MonitorPanelView : UserControl
             var layers = project == null ? Array.Empty<NestedRenderLayer>() : SubtitleRenderPlan.At(project, time, "video");
             if (layers.Count > 0)
             {
-                if (!await ShowNestedLayersAsync(project!, layers))
+                if (!await ShowNestedLayersAsync(project!, layers, render.Token))
                 {
                     measurement?.Count("not_ready");
                     _compositeIncomplete = true;
@@ -478,6 +494,10 @@ public partial class MonitorPanelView : UserControl
             _displayedTime = time;
             completed = true;
         }
+        catch (OperationCanceledException) when (render.IsCancellationRequested)
+        {
+            _compositeIncomplete = true;
+        }
         catch (Exception error)
         {
             _compositeIncomplete = true;
@@ -486,6 +506,7 @@ public partial class MonitorPanelView : UserControl
         }
         finally
         {
+            _pendingRender = null;
             _busy = false;
             if (_releaseWhenIdle)
             {

@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.23.7 experimental | Estabilidad del monitor
+
+- La composición del monitor ya no espera a Direct3D en el hilo de interfaz. Si una composición falla o se cancela antes de publicarse, la textura vuelve a quedar disponible para el siguiente fotograma.
+- Los saltos del cabezal, las pausas y los cambios de montaje invalidan la previsualización pendiente. El monitor prioriza la solicitud nueva y conserva el último fotograma presentado hasta que pueda actualizarlo.
+
 ## 3.23.6 | MOV con alfa
 
 - El monitor y la exportación leen los tiempos reales de los fotogramas de ProRes 4444 y QuickTime Animation con transparencia.

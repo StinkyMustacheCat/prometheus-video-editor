@@ -24,6 +24,7 @@ public sealed class PlaybackTransport
     public double EndSeconds => _project().ActiveSequence?.DurationSeconds ?? 0;
 
     public event Action<double>? PositionChanged;
+    public event Action? Seeked;
     public event Action<bool>? PlayingChanged;
     public event Action<string>? AudioError;
 
@@ -65,6 +66,7 @@ public sealed class PlaybackTransport
     public void Seek(double seconds)
     {
         var position = Math.Max(0, seconds);
+        if (Math.Abs(PositionSeconds - position) >= 0.000001) Seeked?.Invoke();
         if (IsPlaying)
         {
             _playStart = position;

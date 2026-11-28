@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
@@ -44,6 +45,7 @@ public partial class MonitorPanelView
 
     private void ResetDynamicPreview()
     {
+        _pendingRender?.Cancel();
         _previewRevision++;
         _dynamicPreview.Reset();
     }
@@ -74,7 +76,8 @@ public partial class MonitorPanelView
         DynamicResolutionLabel.IsVisible = true;
     }
 
-    private async Task RenderGroupAsync(Project project, IReadOnlyList<NestedRenderLayer> layers)
+    private async Task RenderGroupAsync(Project project, IReadOnlyList<NestedRenderLayer> layers,
+        CancellationToken cancellation = default)
     {
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var longEdge = Math.Max(sequence.Width, sequence.Height);
@@ -92,7 +95,8 @@ public partial class MonitorPanelView
         var width = Math.Max(1, (int)Math.Round(sequence.Width * scale));
         var height = Math.Max(1, (int)Math.Round(sequence.Height * scale));
         var previous = _groupLayer;
-        var replacement = previous == null || previous.Gpu.Width != width || previous.Gpu.Height != height;
+        var replacement = previous == null || previous.Gpu.PresentationFailed ||
+            previous.Gpu.Width != width || previous.Gpu.Height != height;
         var group = previous;
         if (replacement)
         {
@@ -105,7 +109,7 @@ public partial class MonitorPanelView
                 var element = ElementComposition.GetElementVisual(host);
                 for (var attempt = 0; element == null && attempt < 20; attempt++)
                 {
-                    await Task.Delay(50);
+                    await Task.Delay(50, cancellation);
                     element = ElementComposition.GetElementVisual(host);
                 }
                 var compositor = element?.Compositor ?? throw new InvalidOperationException("No hay compositor para el grupo.");
@@ -130,14 +134,16 @@ public partial class MonitorPanelView
         current.Gpu.TransitionDesignWidth = sequence.Width;
         current.Gpu.TransitionDesignHeight = sequence.Height;
         var tree = NestedRenderTree.Build(layers, sequence);
+        var resourcePath = ProjectController.Instance?.ResourceProjectPath;
+        var gizmoClip = _gizmoPointer != null ? _gizmoClipId : null;
+        var gizmoState = _gizmoPreviewState;
         current.Gpu.MasksForClip = (clip, time) => GpuEffectProfile.ResolveMaskGroups(project, clip,
             KeyframeAnimation.EvaluateEffects(clip, time), time,
             clip.SourceIn.Seconds + Math.Max(0, time - clip.TimelineStart.Seconds) * clip.Speed.Seconds,
-            ProjectController.Instance?.ResourceProjectPath);
+            resourcePath);
         current.Gpu.LutPathForClip = clip => GpuLutEffect.ResolvePath(project, clip,
-            ProjectController.Instance?.ResourceProjectPath);
-        current.Gpu.VisualOverrideForClip = clip => _gizmoPointer != null &&
-            clip.Id == _gizmoClipId ? _gizmoPreviewState : null;
+            resourcePath);
+        current.Gpu.VisualOverrideForClip = clip => clip.Id == gizmoClip ? gizmoState : null;
         var frames = new Dictionary<string, GpuFrameReference>(StringComparer.Ordinal);
         foreach (var layer in _nestedLayers)
             if (layer.Gpu?.TryGetCurrentFrame(out var frame) == true ||
@@ -145,7 +151,8 @@ public partial class MonitorPanelView
                 frames.TryAdd(layer.ClipId, frame);
         try
         {
-            await current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null);
+            await current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
+                cancellation);
         }
         catch
         {

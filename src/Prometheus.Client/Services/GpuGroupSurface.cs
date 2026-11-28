@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Platform;
 using Avalonia.Rendering.Composition;
@@ -212,49 +213,74 @@ public sealed class GpuGroupSurface : IDisposable
     }
 
     internal TimeSpan LastCompositionWork { get; private set; }
+    internal bool PresentationFailed { get; private set; }
 
     public async Task RenderAsync(IReadOnlyList<NestedRenderNode> nodes,
-        Func<string, GpuFrameReference?> sourceForClip)
+        Func<string, GpuFrameReference?> sourceForClip, CancellationToken cancellation = default)
     {
-        Task presentation;
-        lock (_gpuGate)
+        if (_disposed || _imported == null || _drawingSurface == null) return;
+        await Task.Run(() =>
         {
-            if (_disposed || _imported == null || _drawingSurface == null) return;
             var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            Render(nodes, sourceForClip, 1);
+            Render(nodes, sourceForClip, 1, cancellation);
             LastCompositionWork = System.Diagnostics.Stopwatch.GetElapsedTime(started);
-            presentation = _pendingPresentation = _drawingSurface.UpdateWithKeyedMutexAsync(_imported, 1, 0);
+        }, cancellation);
+
+        try
+        {
+            Task presentation;
+            lock (_gpuGate)
+            {
+                if (_disposed || _imported == null || _drawingSurface == null) return;
+                // Once the producer has handed off key 1 the consumer must take it,
+                // even if this frame was superseded while the native render finished.
+                presentation = _pendingPresentation = _drawingSurface.UpdateWithKeyedMutexAsync(_imported, 1, 0);
+            }
+            await presentation.WaitAsync(TimeSpan.FromSeconds(3));
         }
-        await presentation.WaitAsync(TimeSpan.FromSeconds(3));
+        catch
+        {
+            PresentationFailed = true;
+            throw;
+        }
+        cancellation.ThrowIfCancellationRequested();
     }
 
     /// <summary>Renders without Avalonia presentation for native pipeline verification.</summary>
     public void RenderOffscreen(IReadOnlyList<NestedRenderNode> nodes,
         Func<string, GpuFrameReference?> sourceForClip) => Render(nodes, sourceForClip, 0);
 
-    private void Render(IReadOnlyList<NestedRenderNode> nodes,
-        Func<string, GpuFrameReference?> sourceForClip, ulong releaseKey)
+    internal void Render(IReadOnlyList<NestedRenderNode> nodes,
+        Func<string, GpuFrameReference?> sourceForClip, ulong releaseKey, CancellationToken cancellation = default)
     {
         lock (_gpuGate)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(GpuGroupSurface));
+            cancellation.ThrowIfCancellationRequested();
             var usedInputs = new HashSet<IntPtr>();
             var usedGroups = new HashSet<string>(StringComparer.Ordinal);
             GpuTextureSync.Acquire(_mutex!, 0);
+            var rendered = false;
             try
             {
                 // Conservar el canal alfa para capturas PNG; el monitor aporta su fondo negro.
                 _context.ClearRenderTargetView(_outputTarget, new Color4(0, 0, 0, 0));
-                foreach (var node in nodes) DrawNode(node, _outputTarget, sourceForClip, usedInputs, usedGroups, "root");
+                foreach (var node in nodes)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    DrawNode(node, _outputTarget, sourceForClip, usedInputs, usedGroups, "root");
+                }
                 _context.Flush();
+                foreach (var key in _inputs.Keys.Where(key => !usedInputs.Contains(key)).ToArray())
+                { _inputs[key].Dispose(); _inputs.Remove(key); }
+                foreach (var key in _groups.Keys.Where(key => !usedGroups.Contains(key)).ToArray())
+                { _groups[key].Dispose(); _groups.Remove(key); }
+                cancellation.ThrowIfCancellationRequested();
+                rendered = true;
             }
-            finally { _mutex!.ReleaseSync(releaseKey); }
+            // There is no pending consumer after a draw error or cancellation.
+            finally { _mutex!.ReleaseSync(rendered ? releaseKey : 0); }
             _hasFrame = true;
-            foreach (var key in _inputs.Keys.Where(key => !usedInputs.Contains(key)).ToArray())
-            { _inputs[key].Dispose(); _inputs.Remove(key); }
-            foreach (var key in _groups.Keys.Where(key => !usedGroups.Contains(key)).ToArray())
-            { _groups[key].Dispose(); _groups.Remove(key); }
-
         }
     }
 
