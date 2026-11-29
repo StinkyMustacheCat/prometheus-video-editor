@@ -17,11 +17,11 @@ El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. 
 
 ## Uso
 
-Extrae todos los ZIP de componentes de la misma versión en una carpeta común, conservando la estructura. Ejecuta `Prometheus.Client.exe`. El paquete autónomo incluye .NET; no necesita instalar el SDK. Consulta [instalación](docs/INSTALACION.md), [MCP](docs/MCP.md) y [limitaciones](docs/LIMITACIONES.md).
+Extrae los ZIP `Prometheus-3.24.0-Windows-x64-*.zip` en una carpeta común y abre `Prometheus.Client.exe`. Los modelos y los runtimes de IA están incluidos. El portable incorpora .NET 10.0.15. [Instalación](docs/INSTALACION.md) · [MCP](docs/MCP.md) · [Alcance](docs/LIMITACIONES.md)
 
 Esta entrega reúne la base NVIDIA 3.19.10 y la adaptación AMD APU 3.21.2. En **Ajustes → Procesamiento** se muestra el hardware y se elige el motor de cada función. Automático conserva CUDA en NVIDIA, selecciona DirectML para SAM en Radeon y utiliza Whisper CPU INT8 en equipos sin CUDA. En Radeon, el seguimiento combina el codificador de imagen en GPU y la propagación temporal de SAM en CPU; no es un seguimiento completamente acelerado. H.264 y HEVC utilizan el adaptador del compositor, mediante Media Foundation/NVENC en NVIDIA o AMF en AMD, con respaldo CPU en modo automático. Una elección manual que falla se informa al usuario.
 
-La rama AMD previa se probó en Ryzen 3 7320U / Radeon 610M. La integración 3.22.2 se comprueba en Ryzen 9 3900 / RTX 3060; la revisión manual de este paquete unificado en APU y equipos híbridos está pendiente. No se extrapola el rendimiento entre equipos. Consulta [procesamiento y comprobaciones](docs/PROCESAMIENTO_3_22.md).
+La edición 3.24.0 se validó en Ryzen 9 3900 / RTX 3060. Los Ryzen 7320U y 5300U y los equipos híbridos requieren una prueba física con esta compilación. [Procesamiento y comprobaciones](docs/PROCESAMIENTO_3_22.md)
 
 Para guardar un informe del adaptador Direct3D 11, ejecuta `Prometheus.Client.exe --graphics-diagnostics diagnostico.json`. En **Ajustes → Procesamiento → Probar rendimiento**, puedes medir el compositor y aplicar una recomendación de calidad y refresco. La calidad y el refresco se guardan como preferencias del monitor, independientes de la resolución de exportación.
 

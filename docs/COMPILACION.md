@@ -1,27 +1,25 @@
-# Compilar las fuentes
+# Compilar Prometheus 3.24.0
 
-Para compilar en Windows x64, usa PowerShell y el SDK .NET 10.0.404 fijado en `global.json`. La compilación publica el runtime .NET 10.0.15. Las dependencias NuGet están fijadas en `packages.lock.json` y la primera restauración requiere red o un archivo de dependencias preparado para estas versiones. El portable incluye el runtime necesario para ejecutarse.
+Usa Windows x64, PowerShell y el SDK .NET 10.0.404 fijado en `global.json`. El script publica Client, McpBridge y MgtLive como aplicaciones autónomas con .NET 10.0.15. CEF conserva sus archivos auxiliares.
 
 ```powershell
 ./Build.ps1
 ./Test.ps1
 ```
 
-Para producir una entrega con herramientas y modelos ya disponibles:
+El ZIP de fuentes de 3.24.0 incluye `Dependencies`, un repositorio local de NuGet con sus sumas SHA-512. Puedes compilar sin red con el SDK disponible.
 
 ```powershell
-./Build.ps1 -ToolsDirectory 'RUTA-HERRAMIENTAS' -RuntimeDirectory 'RUTA-RUNTIME'
-./Test.ps1 -RuntimeDirectory 'RUTA-RUNTIME'
+./Build.ps1 -Offline
 ```
 
-La carpeta de herramientas contiene `yt-dlp.exe` y una subcarpeta `ffmpeg/` con los ejecutables y todas sus DLL. TambiÃ©n se admite el formato anterior de ejecutables sueltos para herramientas estÃ¡ticas. Para reutilizar la entrega completa basta pasar la carpeta `Runtime` del portable a `-RuntimeDirectory` y la carpeta del portable a `-ToolsDirectory`; FFmpeg permanece en `Runtime/ffmpeg/`. La de runtime contiene `whisper/python`, `whisper/model` y `sam2` con su repositorio y checkpoint. No deben incluirse cookies ni cuentas. La procedencia y las sumas de los componentes de la entrega estÃƒÂ¡n en los inventarios de publicaciÃƒÂ³n.
+Si usas un SDK extraído en una carpeta, indica su `dotnet.exe` con `-Dotnet` y define `DOTNET_ROOT` y `DOTNET_ROOT_X64` con la carpeta del SDK para que el ejecutor de pruebas encuentre el runtime.
 
-`Build.ps1` publica Client, McpBridge y MgtLive por separado como aplicaciones autÃƒÂ³nomas Windows x64; sin recorte de ensamblados ni empaquetado en un solo ejecutable. CEF requiere sus archivos auxiliares. Las versiones originales se conservan para evitar alterar render y cÃƒÂ³decs durante la preparaciÃƒÂ³n de licencias.
+Para generar una entrega completa, usa como origen el portable extraído de 3.24.0. Pasa su raíz a `-ToolsDirectory` y la subcarpeta `Runtime` a `-RuntimeDirectory`. Así se incorporan FFmpeg con sus DLL, yt-dlp y los modelos y runtimes de IA. Los componentes de terceros mantienen sus avisos originales.
 
-`Test.ps1` no inicia MainWindow ni cambia el diseÃƒÂ±o guardado del usuario. Las pruebas que necesitan Python deben ejecutarse con el runtime indicado; una suite en un entorno sin IA no valida la carga real de los modelos. Las comprobaciones GPU requieren Windows y un adaptador compatible; un resultado en CI no certifica compatibilidad con otro hardware.
+```powershell
+./Build.ps1 -Offline -ToolsDirectory 'RUTA-PORTABLE' -RuntimeDirectory 'RUTA-PORTABLE/Runtime'
+./Test.ps1 -RuntimeDirectory 'RUTA-PORTABLE/Runtime'
+```
 
-Los avisos se regeneran con `python tools/Collect-Licenses.py --python RUTA-PYTHON` despuÃƒÂ©s de restaurar. El inventario por sÃƒÂ­ solo no cierra las fuentes ni los avisos que falten: revisa la lista de publicaciÃƒÂ³n antes de distribuir.
-
-El flujo de GitHub Actions ejecuta un subconjunto que excluye las familias con comprobaciones grÃƒÂ¡ficas nativas. La suite local completa mantiene esas pruebas. CI no ha sido ejecutado en GitHub durante esta preparaciÃƒÂ³n local.
-
-Para compilar con el archivo de dependencias adjunto, extrae `Dependencies` junto a `Build.ps1` y ejecuta `./Build.ps1 -Offline`. El SDK de .NET sigue siendo un requisito de compilaciÃƒÂ³n; no se incluye un SDK instalable en el portable.
+GitHub Actions ejecuta pruebas de lógica que pueden correr sin GPU ni modelos. La suite local incluye las pruebas gráficas nativas. [Instalación](INSTALACION.md) · [Publicación](PUBLICACION.md)

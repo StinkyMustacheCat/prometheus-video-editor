@@ -1,47 +1,16 @@
 {
-  "version": "3.22.2",
+  "version": "3.24.0",
+  "release_track": "prerelease",
   "source_repository_prepared": true,
-  "local_review_delivery_ready": true,
-  "public_binary_release_ready": false,
-  "baseline": "3.19.10 + AMD APU 3.21.2",
-  "scope": "First joint review delivery: integration, hardware detection, processing settings (3.22.0-3.22.2)",
-  "checks": {
-    "unit_tests": {
-      "passed": 536,
-      "failed": 0,
-      "skipped": 0,
-      "runtime_process_tests_exercised": true
-    },
-    "runtime_device_tests": {
-      "passed": 3,
-      "failed": 0,
-      "scope": "CUDA logical ordinal, visibility order, UUID filtering and missing LUID"
-    },
-    "integration_hardware": "Ryzen 9 3900 / RTX 3060 12 GB / 32 GB RAM / Windows x64",
-    "real_project_audio_preview": "321 input entries; 768000 PCM bytes read; clean stop; no Windows error 206",
-    "sam_image": "CUDA, DirectML, WebGPU; identical binary mask in synthetic positive/negative-point fixture",
-    "sam_tracking": "CUDA and DirectML+CPU; identical masks across three synthetic moving frames",
-    "whisper": "CUDA FP16 and CPU INT8; 32 words in 12 second voice excerpt with source offset",
-    "exports": "H.264/HEVC GPU and CPU; ProRes 422/4444; WAV; output validation",
-    "mgt_exports": "two consecutive GPU exports completed using Media Foundation NVIDIA",
-    "recovery": "cancelled after one complete segment; resumed libx264 despite changed local NVIDIA preference; final output validated",
-    "portable": "self-contained MCP 11 tools; FFmpeg; CEF texture/alpha/live parameters/cross-process sharing; offline AI imports",
-    "settings_ui": "manual CPU selection/apply; reset; refresh; advanced/reset; export diagnostic; isolated preferences",
-    "new_components": "34 isolated Python distributions inventoried with original notices; ONNX model hashes retained"
-  },
-  "publication_holds": [
-    "Unified package requires physical APU and hybrid-PC validation in 3.22.4; prior USB evidence is not a test of this binary.",
-    "Review consolidated redistribution inventory and source materials for the new providers before public release in 3.22.4."
-  ],
-  "out_of_scope": [
-    "3.22.3 resource calibration and concurrency policy",
-    "3.22.4 cross-hardware publication closure"
-  ],
-  "limitations": [
-    "The .NET 8 baseline is retained; framework migration is separate.",
-    "AMD SAM temporal propagation remains on CPU; no completely GPU-based tracking claim.",
-    "AMF reads BGRA back from GPU before encoding; not a zero-copy implementation.",
-    "Visual C++ x64 runtime may be required; signed original installer is included, not executed."
-  ],
-  "verified_on": "2026-11-27T19:41:31.883323+00:00"
+  "target": "Windows x64",
+  "sdk": "10.0.404",
+  "self_contained_runtime": "10.0.15",
+  "asset_limit_bytes_exclusive": 2147483648,
+  "binary_release_receipt": "Use the release-readiness.json staged beside the verified Release assets.",
+  "tested_hardware": "Ryzen 9 3900, GeForce RTX 3060, Windows x64",
+  "hardware_pending_for_stable": ["Ryzen 7320U", "Ryzen 5300U", "hybrid GPU"],
+  "distribution_requirements": [
+    "Upload every Windows portable part, the source and dependencies ZIP, and every corresponding ThirdPartySources ZIP together.",
+    "Upload the staged SHA256SUMS and manifest alongside the assets."
+  ]
 }

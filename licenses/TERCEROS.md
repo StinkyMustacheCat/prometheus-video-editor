@@ -1,4 +1,4 @@
-# Componentes de terceros — Prometheus 3.22.2
+# Componentes de terceros de Prometheus 3.24.0
 
 Prometheus usa GPL-3.0-or-later. Cada dependencia conserva sus condiciones, titulares y avisos originales; la licencia del editor no sustituye las de los componentes.
 
@@ -9,7 +9,7 @@ Prometheus usa GPL-3.0-or-later. Cada dependencia conserva sus condiciones, titu
 | CEF / CefSharp / Chromium | BSD y avisos de componentes, en `vendors/` y `nuget/` |
 | SkiaSharp, HarfBuzzSharp y ANGLE | Avisos de envolturas y bibliotecas nativas, en `nuget/` |
 | Inter | OFL-1.1, `vendors/Inter-OFL.txt` |
-| .NET autónomo | MIT y avisos originales, en `dotnet/` |
+| .NET 10.0.15 autónomo | MIT y avisos originales, en `dotnet/microsoft.netcore.app.runtime.win-x64/10.0.15/` |
 | Visual C++ Redistributable x64 | Condiciones propias de Microsoft; instalador original firmado en `Prerequisitos/` y avisos en `vendors/` |
 | FFmpeg / ffprobe `9.1-prometheus-3.19.9`, Rubber Band 4.0.0 | GPLv3 o posterior; fuentes, recetas y verificación de la base conservadas |
 | yt-dlp 2026.11.23 | Fuente Unlicense; ejecutable combinado GPLv3 o posterior y avisos adicionales |
@@ -27,4 +27,4 @@ Prometheus usa GPL-3.0-or-later. Cada dependencia conserva sus condiciones, titu
 
 El inventario general está en `components.json`; el adicional de la integración AMD, en `processing-components.json`. Los avisos nuevos se conservan en `processing/` y dentro de los componentes del runtime. Los grafos SAM FP32 y sus hashes/procedencia están documentados en `docs/SAM_AMD_APU.md`. Los informes de procedencia previos se conservan con sus fechas históricas, sin presentarlos como pruebas del nuevo binario.
 
-Los materiales de fuentes multimedia de la base siguen acompañando la entrega. Esta 3.22.2 es una revisión local: el cierre conjunto de publicación y la matriz de hardware pertenecen a 3.22.4. Consulte `docs/PUBLICACION.md` y `release-readiness.json` para el estado exacto.
+En `yt-dlp/2026.11.23/` figuran los avisos y el origen de esa versión. Los ZIP de fuentes de terceros acompañan los binarios. [Distribución](../docs/PUBLICACION.md) · [Fuentes y correspondencia](../docs/FUENTES_TERCEROS.md)
