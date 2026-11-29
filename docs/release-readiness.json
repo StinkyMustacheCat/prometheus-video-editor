@@ -10,7 +10,8 @@
   "tested_hardware": "Ryzen 9 3900, GeForce RTX 3060, Windows x64",
   "hardware_pending_for_stable": ["Ryzen 7320U", "Ryzen 5300U", "hybrid GPU"],
   "distribution_requirements": [
-    "Upload every Windows portable part, the source and dependencies ZIP, and every corresponding ThirdPartySources ZIP together.",
-    "Upload the staged SHA256SUMS and manifest alongside the assets."
+    "Publish the runtime-v3.24.0 dependency release with the pinned payloads and matching third-party sources.",
+    "Publish the single Windows installer in v3.24.0 after validating a full download from the runtime release.",
+    "Upload the staged SHA256SUMS and manifests alongside their assets."
   ]
 }

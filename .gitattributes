@@ -3,3 +3,5 @@ licenses/dotnet/microsoft.netcore.app.runtime.win-x64/10.0.15/*.TXT -text -white
 licenses/nuget/** -text -whitespace
 licenses/python/** -text -whitespace
 licenses/yt-dlp/2026.11.23/native/* -text -whitespace
+tools/Installer/Licenses/** -text -whitespace
+tools/Installer/LICENSE -text -whitespace

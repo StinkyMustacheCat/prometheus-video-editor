@@ -1,6 +1,6 @@
 # Fuentes y procedencia de terceros en 3.24.0
 
-Los ZIP `Prometheus-3.24.0-ThirdPartySources-*.zip` acompañan los binarios. Contienen fuentes correspondientes, recetas y registros de procedencia. El manifiesto de la entrega identifica los archivos y sumas SHA-256 de esta versión.
+Los ZIP `Prometheus-3.24.0-ThirdPartySources-*.zip` están en la [publicación de componentes](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/runtime-v3.24.0). Contienen fuentes correspondientes, recetas y registros de procedencia. El manifiesto incluye sus sumas SHA-256.
 
 | Componente distribuido | Procedencia incluida |
 | --- | --- |
@@ -12,7 +12,7 @@ Los ZIP `Prometheus-3.24.0-ThirdPartySources-*.zip` acompañan los binarios. Con
 | CEF, CefSharp y Chromium | Fuentes de CEF, revisión de Chromium y de su FFmpeg, y los avisos del Chromium que acompaña a MgtLive. |
 | SAM 2.1 y Whisper small | Archivos del modelo verificados contra revisiones fijadas. Se conservan el código de SAM utilizado, sus avisos y la tarjeta del modelo Whisper. |
 | ONNX Runtime, DirectML, WebGPU y PyTorch CPU | Versiones, avisos nativos y metadatos de los paquetes aislados en `licenses/processing-components.json` y el runtime. |
-| .NET 10.0.15 y NuGet | Avisos y metadatos en `licenses/dotnet/`, `licenses/nuget/` y `licenses/components.json`. El ZIP de fuentes incluye el repositorio NuGet local. |
+| .NET 10.0.15 y NuGet | Avisos y metadatos en `licenses/dotnet/`, `licenses/nuget/` y `licenses/components.json`. Los avisos del instalador también están en `tools/Installer/Licenses/`. |
 
 Los registros históricos de FFmpeg, PyAV y NVIDIA se conservan en `Base-3.19.9/` dentro de las fuentes de terceros. La evidencia de yt-dlp 2026.11.23 se incluye en `yt-dlp-2026.11.23/`. Los materiales de terceros conservan sus titulares, avisos y condiciones.
 

@@ -17,7 +17,7 @@ El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. 
 
 ## Uso
 
-Extrae los ZIP `Prometheus-3.24.0-Windows-x64-*.zip` en una carpeta común y abre `Prometheus.Client.exe`. Los modelos y los runtimes de IA están incluidos. El portable incorpora .NET 10.0.15. [Instalación](docs/INSTALACION.md) · [MCP](docs/MCP.md) · [Alcance](docs/LIMITACIONES.md)
+Ejecuta `Prometheus-3.24.0-Setup.exe` en Windows x64. El instalador incluye el editor con .NET 10.0.15 y descarga de GitHub SAM, Whisper y yt-dlp. El código de la versión queda comprimido dentro de la instalación. [Instalación](docs/INSTALACION.md) · [MCP](docs/MCP.md) · [Alcance](docs/LIMITACIONES.md)
 
 Esta entrega reúne la base NVIDIA 3.19.10 y la adaptación AMD APU 3.21.2. En **Ajustes → Procesamiento** se muestra el hardware y se elige el motor de cada función. Automático conserva CUDA en NVIDIA, selecciona DirectML para SAM en Radeon y utiliza Whisper CPU INT8 en equipos sin CUDA. En Radeon, el seguimiento combina el codificador de imagen en GPU y la propagación temporal de SAM en CPU; no es un seguimiento completamente acelerado. H.264 y HEVC utilizan el adaptador del compositor, mediante Media Foundation/NVENC en NVIDIA o AMF en AMD, con respaldo CPU en modo automático. Una elección manual que falla se informa al usuario.
 

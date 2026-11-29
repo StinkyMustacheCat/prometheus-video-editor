@@ -7,7 +7,7 @@ Usa Windows x64, PowerShell y el SDK .NET 10.0.404 fijado en `global.json`. El s
 ./Test.ps1
 ```
 
-El ZIP de fuentes de 3.24.0 incluye `Dependencies`, un repositorio local de NuGet con sus sumas SHA-512. Puedes compilar sin red con el SDK disponible.
+Para compilar sin red, usa el repositorio local `Dependencies/NuGet` de la carpeta de preparación, con los paquetes de los archivos `packages.lock.json`.
 
 ```powershell
 ./Build.ps1 -Offline
@@ -23,3 +23,5 @@ Para generar una entrega completa, usa como origen el portable extraído de 3.24
 ```
 
 GitHub Actions ejecuta pruebas de lógica que pueden correr sin GPU ni modelos. La suite local incluye las pruebas gráficas nativas. [Instalación](INSTALACION.md) · [Publicación](PUBLICACION.md)
+
+La preparación del instalador Windows usa la compilación verificada, sus hashes y el SDK 10.0.404. [Compilar el instalador](../tools/Installer/README.md)

@@ -1,14 +1,8 @@
 # Publicación de Prometheus 3.24.0
 
-La entrega apunta a la rama `release/3.24.0` y la etiqueta `v3.24.0`. Usa el commit indicado en `SOURCE-COMMIT.txt` de la carpeta consolidada. Publica como versión preliminar hasta comprobar esta compilación en las APU y en equipos híbridos.
+La rama `release/3.24.0` y las etiquetas `v3.24.0` y `runtime-v3.24.0` apuntan al mismo commit. La compilación se distribuye como preliminar. La prueba de esta versión en 7320U, 5300U y equipos híbridos continúa pendiente.
 
-## Archivos de GitHub Release
+1. Publica primero [los componentes de instalación](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/runtime-v3.24.0). Adjunta los paquetes `.tar.gz` fijados en el inventario del instalador, los dos ZIP de fuentes de terceros, su manifiesto y sus sumas. yt-dlp se descarga directamente de su proveedor en GitHub.
+2. Verifica tamaños y SHA-256 remotos y prueba el instalador completo en una ubicación limpia. Publica después [Prometheus 3.24.0](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/v3.24.0) con `Prometheus-3.24.0-Setup.exe`, su manifiesto y sus sumas.
 
-- `Prometheus-3.24.0-Windows-x64-*.zip` contiene el portable y sus runtimes. Extrae todas las partes en la misma ubicación.
-- `Prometheus-3.24.0-Source.zip` contiene el código del editor y el repositorio NuGet para compilar sin red con el SDK 10.0.404.
-- `Prometheus-3.24.0-ThirdPartySources-*.zip` contiene las fuentes, recetas y avisos de los componentes de terceros.
-- Adjunta también `SHA256SUMS.txt` y los manifiestos de la entrega. Indica junto a los binarios dónde se descargan sus fuentes correspondientes.
-
-Cada archivo debe estar por debajo de 2 GiB. El manifiesto indica tamaños y hashes. [Límites de GitHub Release](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases#storage-and-bandwidth-quotas)
-
-La rama y la etiqueta contienen el código. Los ejecutables, modelos y paquetes NuGet se adjuntan a la Release. [Inventario de terceros](../licenses/TERCEROS.md) · [Fuentes de terceros](FUENTES_TERCEROS.md)
+El código de Prometheus y el del instalador quedan en el repositorio. El EXE incluye también una copia comprimida del árbol del commit. Los avisos se instalan junto al producto y las fuentes correspondientes de terceros se ofrecen junto a las dependencias. [Procedencia y fuentes](FUENTES_TERCEROS.md) · [Manifiesto de componentes](../tools/Installer/RuntimeLock.json)

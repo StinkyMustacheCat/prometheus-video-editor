@@ -1,0 +1,66 @@
+[
+  {
+    "Name": "Prometheus-3.24.0-SAM-CPU-01.tar.gz",
+    "Bytes": 479076799,
+    "Sha256": "fe04285ff72e2b595fb1f33f5e33cf4050b7e5a77abc45b923ed82e5b56d4a0a",
+    "ExpandedBytes": 2325803578,
+    "Url": "https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/download/runtime-v3.24.0/Prometheus-3.24.0-SAM-CPU-01.tar.gz",
+    "Directory": "Dependencias-GitHub"
+  },
+  {
+    "Name": "Prometheus-3.24.0-SAM-CPU-02.tar.gz",
+    "Bytes": 237830187,
+    "Sha256": "2b34599a1c212c9d3d059d8cfb9ddad410b02c5132a414d70dc4404712919347",
+    "ExpandedBytes": 900929959,
+    "Url": "https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/download/runtime-v3.24.0/Prometheus-3.24.0-SAM-CPU-02.tar.gz",
+    "Directory": "Dependencias-GitHub"
+  },
+  {
+    "Name": "Prometheus-3.24.0-SAM-ONNX-Modelo-01.tar.gz",
+    "Bytes": 440277667,
+    "Sha256": "3b18badf95c5353285de9c4ae918883d7e974ee3866cd5ff7c9ad09fdb0f116f",
+    "ExpandedBytes": 651596293,
+    "Url": "https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/download/runtime-v3.24.0/Prometheus-3.24.0-SAM-ONNX-Modelo-01.tar.gz",
+    "Directory": "Dependencias-GitHub"
+  },
+  {
+    "Name": "Prometheus-3.24.0-Whisper-Modelo-01.tar.gz",
+    "Bytes": 448313655,
+    "Sha256": "a79a8c76b9096c26fb5d2b935a7952840e07f39781229844db372d1517acdd19",
+    "ExpandedBytes": 486212372,
+    "Url": "https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/download/runtime-v3.24.0/Prometheus-3.24.0-Whisper-Modelo-01.tar.gz",
+    "Directory": "Dependencias-GitHub"
+  },
+  {
+    "Name": "Prometheus-3.24.0-Whisper-Python-01.tar.gz",
+    "Bytes": 866229520,
+    "Sha256": "6b08c53bd57be566d5a2b973a045b1c0df77125277bfed7a97fd151f5918d4af",
+    "ExpandedBytes": 1294251520,
+    "Url": "https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/download/runtime-v3.24.0/Prometheus-3.24.0-Whisper-Python-01.tar.gz",
+    "Directory": "Dependencias-GitHub"
+  },
+  {
+    "Name": "Prometheus-3.24.0-Whisper-Python-02.tar.gz",
+    "Bytes": 1073685972,
+    "Sha256": "5a36a5c93b6d0ea44eece0dc013cf44c3d2df6f3f4162725386476b6282b539c",
+    "ExpandedBytes": 1617453648,
+    "Url": "https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/download/runtime-v3.24.0/Prometheus-3.24.0-Whisper-Python-02.tar.gz",
+    "Directory": "Dependencias-GitHub"
+  },
+  {
+    "Name": "Prometheus-3.24.0-Whisper-Python-03.tar.gz",
+    "Bytes": 755958229,
+    "Sha256": "61879ab380ceee2ea753319af9dc7543cb1c76e8d89348220ca56955c2385b0a",
+    "ExpandedBytes": 1542108978,
+    "Url": "https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/download/runtime-v3.24.0/Prometheus-3.24.0-Whisper-Python-03.tar.gz",
+    "Directory": "Dependencias-GitHub"
+  },
+  {
+    "Name": "yt-dlp.exe",
+    "Bytes": 23627865,
+    "Sha256": "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c",
+    "ExpandedBytes": 23627865,
+    "Url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe",
+    "Directory": "Solo-instalacion-local"
+  }
+]
