@@ -165,9 +165,17 @@ def prepare(portable, output, generated):
 
 
 def embed_source(generated, commit):
+    repo = HERE.parents[1]
+    git = ["git", "-C", str(repo)]
     source_path = generated / f"Prometheus-{VERSION}-Codigo.tar.gz"
     tar_path = generated / "source.tar"
-    subprocess.run(["git", "-C", str(HERE), "archive", "--format=tar", "-o", str(tar_path), commit], check=True)
+    subprocess.run([*git, "archive", "--format=tar", "-o", str(tar_path), commit], check=True)
+    tree = subprocess.check_output([*git, "ls-tree", "-r", "-z", "--name-only", commit])
+    expected = set(tree.decode("utf-8").rstrip("\0").split("\0"))
+    with tarfile.open(tar_path, "r:") as archive:
+        actual = {entry.name for entry in archive if entry.isfile() or entry.issym()}
+    if actual != expected or not {"Prometheus.V2.sln", "tools/Installer/Prometheus.Setup.csproj"} <= actual:
+        raise ValueError("El archivo de fuentes no contiene el árbol completo del editor y el instalador")
     with tar_path.open("rb") as source, source_path.open("xb") as raw:
         with gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed:
             shutil.copyfileobj(source, compressed, 1024 * 1024)
