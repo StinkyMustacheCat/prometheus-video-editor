@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 
 
-VERSION = "3.24.0"
+VERSION = "3.24.1"
 GITHUB = "https://github.com/StinkyMustacheCat/prometheus-video-editor"
 UPSTREAM = "https://github.com/yt-dlp/yt-dlp/releases/download/2026.11.23/yt-dlp.exe"
 YTDLP_SHA = "622ed48023cac1daa52a3bf3a6ac38f03514de214b5f0fa069389fd0f6d17e5c"

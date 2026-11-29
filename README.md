@@ -1,8 +1,8 @@
-# Prometheus 3.24.0
+# Prometheus 3.24.1
 
 Editor de vídeo no lineal para Windows, con cliente Avalonia, composición Direct3D 11, gráficos MGT en vivo y automatización local mediante MCP.
 
-El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. La versión del programa es 3.24.0.
+El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. La versión del programa es 3.24.1.
 
 ## Funciones
 
@@ -17,11 +17,11 @@ El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. 
 
 ## Uso
 
-Ejecuta `Prometheus-3.24.0-Setup.exe` en Windows x64. El instalador incluye el editor con .NET 10.0.15 y descarga de GitHub SAM, Whisper y yt-dlp. El código de la versión queda comprimido dentro de la instalación. [Instalación](docs/INSTALACION.md) · [MCP](docs/MCP.md) · [Alcance](docs/LIMITACIONES.md)
+El instalador disponible sigue siendo `Prometheus-3.24.0-Setup.exe`; esta actualización de código 3.24.1 no incluye un binario nuevo. El instalador incluye el editor con .NET 10.0.15 y descarga de GitHub SAM, Whisper y yt-dlp. El código de la versión queda comprimido dentro de la instalación. [Instalación](docs/INSTALACION.md) · [MCP](docs/MCP.md) · [Alcance](docs/LIMITACIONES.md)
 
 Esta entrega reúne la base NVIDIA 3.19.10 y la adaptación AMD APU 3.21.2. En **Ajustes → Procesamiento** se muestra el hardware y se elige el motor de cada función. Automático conserva CUDA en NVIDIA, selecciona DirectML para SAM en Radeon y utiliza Whisper CPU INT8 en equipos sin CUDA. En Radeon, el seguimiento combina el codificador de imagen en GPU y la propagación temporal de SAM en CPU; no es un seguimiento completamente acelerado. H.264 y HEVC utilizan el adaptador del compositor, mediante Media Foundation/NVENC en NVIDIA o AMF en AMD, con respaldo CPU en modo automático. Una elección manual que falla se informa al usuario.
 
-La edición 3.24.0 se validó en Ryzen 9 3900 / RTX 3060. Los Ryzen 7320U y 5300U y los equipos híbridos requieren una prueba física con esta compilación. [Procesamiento y comprobaciones](docs/PROCESAMIENTO_3_22.md)
+La edición 3.24.0 se validó en Ryzen 9 3900 / RTX 3060. La versión 3.24.1 actualiza las pruebas de humo MCP; no cambia esa validación física. Los Ryzen 7320U y 5300U y los equipos híbridos requieren una prueba física. [Procesamiento y comprobaciones](docs/PROCESAMIENTO_3_22.md)
 
 Para guardar un informe del adaptador Direct3D 11, ejecuta `Prometheus.Client.exe --graphics-diagnostics diagnostico.json`. En **Ajustes → Procesamiento → Probar rendimiento**, puedes medir el compositor y aplicar una recomendación de calidad y refresco. La calidad y el refresco se guardan como preferencias del monitor, independientes de la resolución de exportación.
 

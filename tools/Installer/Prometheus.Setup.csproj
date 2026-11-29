@@ -10,8 +10,8 @@
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>3.24.0</Version>
-    <AssemblyName>Prometheus-3.24.0-Setup</AssemblyName>
+    <Version>3.24.1</Version>
+    <AssemblyName>Prometheus-3.24.1-Setup</AssemblyName>
     <ApplicationIcon>Prometheus.ico</ApplicationIcon>
     <AssemblyTitle>Instalador de Prometheus</AssemblyTitle>
     <Copyright>Copyright (C) 2026 Nicolas &amp; Prometheus Contributors</Copyright>
@@ -19,6 +19,6 @@
   <ItemGroup>
     <EmbeddedResource Include="$(SetupPayloadDir)/Package.json" LogicalName="Package.json" />
     <EmbeddedResource Include="$(SetupPayloadDir)/Editor.tar.gz" LogicalName="Editor.tar.gz" />
-    <EmbeddedResource Include="$(SetupPayloadDir)/Prometheus-3.24.0-Codigo.tar.gz" LogicalName="Prometheus-3.24.0-Codigo.tar.gz" />
+    <EmbeddedResource Include="$(SetupPayloadDir)/Prometheus-3.24.1-Codigo.tar.gz" LogicalName="Prometheus-3.24.1-Codigo.tar.gz" />
   </ItemGroup>
 </Project>

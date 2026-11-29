@@ -1,5 +1,5 @@
 param(
-    [string]$ReleasePath = (Join-Path $PSScriptRoot '..\dist\Prometheus-3.19.8'),
+    [string]$ReleasePath = (Join-Path $PSScriptRoot '..\dist\Prometheus-3.24.0'),
     [switch]$Web,
     [switch]$Export
 )
@@ -10,8 +10,13 @@ $env:PROMETHEUS_MCP_PIPE_NAME = 'PrometheusV2-Smoke-' + [Guid]::NewGuid().ToStri
 $release = [IO.Path]::GetFullPath($ReleasePath)
 $client = Join-Path $release 'Prometheus.Client.exe'
 $bridge = Join-Path $release 'McpBridge\Prometheus.McpBridge.exe'
-$ffmpeg = Join-Path $release 'ffmpeg.exe'
-foreach ($path in @($client, $bridge, $ffmpeg)) {
+$ffmpeg = Join-Path $release 'Runtime\ffmpeg\ffmpeg.exe'
+$ffprobe = Join-Path $release 'Runtime\ffmpeg\ffprobe.exe'
+if (-not (Test-Path -LiteralPath $ffmpeg -PathType Leaf)) { $ffmpeg = Join-Path $release 'ffmpeg.exe' }
+if (-not (Test-Path -LiteralPath $ffprobe -PathType Leaf)) { $ffprobe = Join-Path $release 'ffprobe.exe' }
+$required = @($client, $bridge, $ffmpeg)
+if ($Export) { $required += $ffprobe }
+foreach ($path in $required) {
     if (-not (Test-Path -LiteralPath $path)) { throw "Falta $path" }
 }
 $sample = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-mcp-smoke-" + [Guid]::NewGuid().ToString('N') + '.png')
@@ -33,9 +38,9 @@ function Invoke-Rpc([string]$method, [hashtable]$params) {
 }
 function Tool([string]$name, [hashtable]$arguments, [bool]$allowError = $false) {
     $result = Invoke-Rpc 'tools/call' @{ name = $name; arguments = $arguments }
-    $value = $result.content[0].text | ConvertFrom-Json
-    if ($result.isError -and -not $allowError) { throw "${name}: $($result.content[0].text)" }
-    return $value
+    $payload = $result.content[0].text
+    if ($result.isError -and -not $allowError) { throw "${name}: $payload" }
+    return $payload | ConvertFrom-Json
 }
 function Check([bool]$condition, [string]$message) {
     if (-not $condition) { throw $message }
@@ -45,8 +50,19 @@ $app = $null
 $server = $null
 try {
     $app = Start-Process -FilePath $client -PassThru -WindowStyle Hidden
-    Start-Sleep -Seconds 3
-    $initial = Tool 'get_state' @{ scope = 'summary' }
+    $startupDeadline = [DateTime]::UtcNow.AddSeconds(30)
+    while ($true) {
+        if ($app.HasExited) { throw "Prometheus se cerró al arrancar (código $($app.ExitCode))." }
+        try {
+            $initial = Tool 'get_state' @{ scope = 'summary' }
+            break
+        }
+        catch {
+            if ($_.Exception.Message -notlike 'get_state: No se pudo comunicar con Prometheus*' -or
+                [DateTime]::UtcNow -ge $startupDeadline) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
     $sequence = Tool 'get_state' @{ scope = 'sequence' }
     $video = @($sequence.tracks | Where-Object { $_.Kind -eq 'video' } | Sort-Object Order)[0]
     $audio = @($sequence.tracks | Where-Object { $_.Kind -eq 'audio' } | Sort-Object Order)[0]
@@ -103,15 +119,16 @@ try {
         $beforeExport = Tool 'get_state' @{ scope='summary' }
         $exportSetup = Tool 'evaluate_changelist' @{ expected_revision=$beforeExport.project.Revision; actions=@(
             @{ op='sequence.set_canvas'; width=256; height=256 },
+            @{ op='sequence.set_export_in'; at_seconds=0 },
             @{ op='sequence.set_export_out'; at_seconds=0.2 }
         ) }
         Check ($exportSetup.valid -eq $true) 'No se evaluó el rango de exportación'
         $setupApplied = Tool 'apply_changelist' @{ plan_id=$exportSetup.plan_id; expected_revision=$beforeExport.project.Revision }
-        $preflight = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile }
+        $preflight = Tool 'export_sequence' @{ operation='preflight'; range='marked'; output_path=$exportFile }
         Check ($preflight.ready -eq $true) "Preflight falló: $($preflight.issues -join ', ')"
         $range = Tool 'get_state' @{ scope='io' }
-        Check ($range.clips.Count -eq 1 -and $range.out_seconds -eq 0.2) 'El scope io no respetó las marcas'
-        $job = Tool 'export_sequence' @{ operation='start'; output_path=$exportFile; expected_revision=$setupApplied.new_revision }
+        Check ($range.clips.Count -eq 1 -and $range.in_seconds -eq 0 -and $range.out_seconds -eq 0.2) 'El scope io no respetó las marcas'
+        $job = Tool 'export_sequence' @{ operation='start'; range='marked'; output_path=$exportFile; expected_revision=$setupApplied.new_revision }
         for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Milliseconds 500
             $status = Tool 'export_sequence' @{ operation='status'; job_id=$job.job_id }
@@ -120,12 +137,16 @@ try {
         $exportStage = $status.state
         Check ($exportStage -eq 'completed') "Exportación falló: $($status.error)"
         Check (Test-Path -LiteralPath $exportFile) 'No se creó MP4'
-        $probe = & (Join-Path $release 'ffprobe.exe') -v error -show_entries stream=codec_type,nb_frames -of csv=p=0 $exportFile
+        $probe = & $ffprobe -v error -show_entries stream=codec_type,nb_frames -of csv=p=0 $exportFile
+        Check ($LASTEXITCODE -eq 0) 'FFprobe no pudo leer el MP4 exportado'
         $probeText = $probe -join "`n"
-        Check ($probeText -match 'video,12') "Fotogramas exportados inesperados: $probeText"
+        Check ($probe -contains 'video,12') "Fotogramas exportados inesperados: $probeText"
         Check ($probeText -match 'audio') 'La exportación no contiene audio'
-        $existing = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile }
+        $existing = Tool 'export_sequence' @{ operation='preflight'; range='marked'; output_path=$exportFile }
         Check ($existing.ready -eq $false) 'Preflight permitió reemplazar el archivo sin overwrite'
+        $clearRange = Tool 'evaluate_changelist' @{ actions=@(@{ op='sequence.clear_export_range' }) }
+        $clearedRange = Tool 'apply_changelist' @{ plan_id=$clearRange.plan_id }
+        Check ($clearedRange.applied -eq $true) 'No se limpiaron las marcas antes de editar'
     }
 
     $beforeNested = Tool 'get_state' @{ scope='summary' }
@@ -205,11 +226,12 @@ try {
     if ($Export) {
         $beforeCancel = Tool 'get_state' @{ scope='summary' }
         $cancelPlan = Tool 'evaluate_changelist' @{ expected_revision=$beforeCancel.project.Revision; actions=@(
+            @{ op='sequence.set_export_in'; at_seconds=0 },
             @{ op='sequence.set_export_out'; at_seconds=3 }
         ) }
         Check ($cancelPlan.valid -eq $true) 'No se pudo preparar exportación para cancelar'
         $cancelSetup = Tool 'apply_changelist' @{ plan_id=$cancelPlan.plan_id; expected_revision=$beforeCancel.project.Revision }
-        $cancelJob = Tool 'export_sequence' @{ operation='start'; output_path=$cancelFile; expected_revision=$cancelSetup.new_revision }
+        $cancelJob = Tool 'export_sequence' @{ operation='start'; range='marked'; output_path=$cancelFile; expected_revision=$cancelSetup.new_revision }
         $cancelRequest = Tool 'export_sequence' @{ operation='cancel'; job_id=$cancelJob.job_id }
         for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 250

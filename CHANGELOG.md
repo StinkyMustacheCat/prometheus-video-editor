@@ -1,5 +1,11 @@
 # Cambios
 
+## 3.24.1 | Smoke test MCP
+
+- Se actualiza la prueba de humo para el runtime y el rango de exportación de 3.24.0, incluida la comprobación del MP4 con FFprobe.
+- La espera de inicio MCP admite arranques lentos y detecta el cierre de la aplicación.
+- Se actualiza la versión del código a 3.24.1; no se publica un nuevo instalador en este cambio.
+
 ## 3.24.0 | .NET 10 LTS
 
 - El editor, MCP y MgtLive se publican como aplicaciones autónomas Windows x64 con .NET 10.0.15. El SDK de compilación se fija en 10.0.404.
