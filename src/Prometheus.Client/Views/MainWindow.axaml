@@ -11,7 +11,8 @@
         Background="{StaticResource BackgroundPureBlackBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
 
-    <Grid RowDefinitions="Auto,*,24" Background="{StaticResource BackgroundPureBlackBrush}">
+    <Grid>
+    <Grid Name="EditorSurface" RowDefinitions="Auto,*,24" Background="{StaticResource BackgroundPureBlackBrush}">
         <!-- BARRA SUPERIOR (LOGO IZQUIERDA | NOTCH CÁPSULA CENTRO | DISEÑOS DERECHA) -->
         <Border Grid.Row="0" Background="{StaticResource BackgroundPureBlackBrush}" Padding="16,3,16,2">
             <Grid ColumnDefinitions="Auto,*,Auto">
@@ -131,5 +132,22 @@
                 </StackPanel>
             </Grid>
         </Border>
+    </Grid>
+    <Grid Name="PresentationSurface" Background="Black" Focusable="True"
+          IsVisible="False" KeyboardNavigation.TabNavigation="Cycle">
+        <Grid Name="PresentationViewport" />
+        <Border Name="PresentationControls" VerticalAlignment="Bottom" Padding="22,12"
+                Background="#DA161616">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                <Button Name="PresentationPlay" Grid.Column="0" Classes="nle-btn" MinWidth="96" Content="Reproducir" />
+                <Slider Name="PresentationPosition" Grid.Column="1" Minimum="0" Margin="16,0" VerticalAlignment="Center"
+                        AutomationProperties.Name="Posición de reproducción" />
+                <TextBlock Name="PresentationTime" Grid.Column="2" VerticalAlignment="Center"
+                           FontFamily="Consolas, monospace" />
+                <Button Name="PresentationExit" Grid.Column="3" Classes="nle-btn" Margin="16,0,0,0" Content="Salir de pantalla completa"
+                        ToolTip.Tip="Esc" />
+            </Grid>
+        </Border>
+    </Grid>
     </Grid>
 </Window>

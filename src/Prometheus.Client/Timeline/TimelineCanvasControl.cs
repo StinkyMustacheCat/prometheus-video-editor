@@ -126,6 +126,7 @@ public partial class TimelineCanvasControl : Control
     private string? _dragTargetTrackId;
     private string? _autoCreateTrackKind;
     private string? _externalNewTrackKind;
+    private double? _externalSnapGuide;
     private double _newTrackPointerY;
 
     public event Action<double>? PlayheadMoved;
@@ -152,6 +153,31 @@ public partial class TimelineCanvasControl : Control
         if (_externalNewTrackKind == kind && Math.Abs(_newTrackPointerY - y) < 0.5) return;
         _externalNewTrackKind = kind;
         _newTrackPointerY = y;
+        InvalidateVisual();
+    }
+
+    public double SnapExternalDrop(double position, string? trackId, double offset, double? duration, bool showGuide)
+    {
+        var result = default(SnapResult);
+        if (_isSnappingEnabled && _sequence != null)
+        {
+            var start = position + offset;
+            var filter = SnapFilter(trackId);
+            result = duration is > 0
+                ? SnappingEngine.SnapClip(start, duration.Value, _sequence, _playheadSeconds,
+                    _zoomPixelsPerSecond, includeClip: filter, includeLockedTracks: true)
+                : SnappingEngine.Snap(start, _sequence, _playheadSeconds, _zoomPixelsPerSecond,
+                    includeClip: filter, includeLockedTracks: true);
+        }
+        var snapped = result.IsSnapped && result.SnappedTime >= offset;
+        if (showGuide) SetExternalSnapGuide(snapped ? result.GuideTime : null);
+        return snapped ? result.SnappedTime - offset : position;
+    }
+
+    public void SetExternalSnapGuide(double? time)
+    {
+        if (_externalSnapGuide == time) return;
+        _externalSnapGuide = time;
         InvalidateVisual();
     }
 
@@ -354,9 +380,9 @@ public partial class TimelineCanvasControl : Control
         }
 
         // 8. Línea de Snapping magnético
-        if (_currentSnap.IsSnapped)
+        if ((_externalSnapGuide ?? (_currentSnap.IsSnapped ? _currentSnap.GuideTime : (double?)null)) is { } guideTime)
         {
-            double snapX = TimeToPixels(_currentSnap.SnappedTime);
+            double snapX = TimeToPixels(guideTime);
             if (snapX >= 0 && snapX <= bounds.Width)
             {
                 context.DrawLine(new Pen(SnapGuideBrush, 1.5, DashStyle.Dash), new Point(snapX, 0), new Point(snapX, bounds.Height));

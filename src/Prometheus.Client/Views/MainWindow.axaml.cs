@@ -45,6 +45,7 @@ public partial class MainWindow : Window
         BuildVersionLabel.Text = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
 
         _projectController = new ProjectController(this);
+        InitializePresentation();
         AddHandler(KeyDownEvent, TransportKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, TransportKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerPressedEvent, RestoreTransportFocus, RoutingStrategies.Tunnel);
@@ -356,6 +357,11 @@ public partial class MainWindow : Window
 
     private void TransportKeyDown(object? sender, KeyEventArgs e)
     {
+        if (_presentedMonitor != null)
+        {
+            HandlePresentationKey(e);
+            return;
+        }
         if (PanelRegistry.GetExistingPanelContent("timeline") is TimelinePanelView textTimeline &&
             textTimeline.TryHandleTextModeShortcut(e))
         {

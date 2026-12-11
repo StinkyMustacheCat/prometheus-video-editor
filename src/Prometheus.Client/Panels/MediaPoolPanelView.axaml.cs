@@ -66,9 +66,11 @@ public partial class MediaPoolPanelView : UserControl
         if (asset.Source.Kind == "web" && WebMediaService.IsPending(asset))
         {
             var active = _controller.CurrentProject.ActiveSequence;
-            var audioOnly = Uri.TryCreate(asset.Source.Uri, UriKind.Absolute, out var sourceUri) &&
-                new[] { ".mp3", ".m4a", ".wav" }.Contains(Path.GetExtension(sourceUri.AbsolutePath).ToLowerInvariant());
-            var target = active?.Tracks.Where(t => t.Kind == (audioOnly ? "audio" : "video") && !t.Locked).OrderBy(t => t.Order).FirstOrDefault();
+            var audioOnly = WebMediaService.TryUrl(asset.Source.Uri, out var sourceUri) &&
+                !WebMediaService.CompatibleWithKnownExtension(sourceUri, "video") ||
+                asset.Streams.Count > 0 && asset.Streams.All(s => s.Kind == "audio");
+            var target = active?.Tracks.Where(t => t.Kind == (audioOnly ? "audio" : "video") &&
+                !t.Locked && t.Role != "subtitle").OrderBy(t => t.Order).FirstOrDefault();
             if (target == null) { _controller.ReportStatus("No hay una pista compatible desbloqueada"); return; }
             _ = WebMediaService.ResolveAsync(_controller, asset.Id, target.Id, active!.DurationSeconds);
             return;

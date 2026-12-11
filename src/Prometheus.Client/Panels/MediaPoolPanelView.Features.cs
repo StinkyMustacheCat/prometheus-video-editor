@@ -743,7 +743,7 @@ public partial class MediaPoolPanelView
         targets.AddRange(_controller!.CurrentProject.MediaFolders.Select(f => Menu(f.Name, () => MoveAsset(asset, f.Id))));
         move.ItemsSource = targets;
         var options = new List<MenuItem>();
-        if (!pending) options.Add(Menu("Añadir a la línea de tiempo", () => Insert(asset)));
+        options.Add(Menu(pending ? "Reservar en la línea de tiempo" : "Añadir a la línea de tiempo", () => Insert(asset)));
         if (asset.SolidColor != null) options.Add(Menu("Editar color sólido…", async () => await _controller!.EditSolidColorAsync(asset.Id)));
         options.Add(Menu("Renombrar medio… (F2)", async () => await EditAssetAsync(asset)));
         options.Add(move);

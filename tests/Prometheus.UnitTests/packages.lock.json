@@ -69,6 +69,15 @@
           "Avalonia.Remote.Protocol": "11.2.5"
         }
       },
+      "Avalonia.Controls.DataGrid": {
+        "type": "Transitive",
+        "resolved": "11.2.5",
+        "contentHash": "XziirhxOoHhoFyfMFpS1Ka9GrewoMPTvA9nE/70OfxREwLUxiJLJwA5N7F8+C5DpRfHVZj9zZV2WdOn4tVXSag==",
+        "dependencies": {
+          "Avalonia": "11.2.5",
+          "Avalonia.Remote.Protocol": "11.2.5"
+        }
+      },
       "Avalonia.Desktop": {
         "type": "Transitive",
         "resolved": "11.2.5",
@@ -79,6 +88,17 @@
           "Avalonia.Skia": "11.2.5",
           "Avalonia.Win32": "11.2.5",
           "Avalonia.X11": "11.2.5"
+        }
+      },
+      "Avalonia.Diagnostics": {
+        "type": "Transitive",
+        "resolved": "11.2.5",
+        "contentHash": "IfY8z3HKt227CG5H/lH6km1TA3ygBH0y/uxCmVnHgglufn6mWZ2NnN4k/v8gn8pZIdymBzaAhFEcJia8VMhxzg==",
+        "dependencies": {
+          "Avalonia": "11.2.5",
+          "Avalonia.Controls.ColorPicker": "11.2.5",
+          "Avalonia.Controls.DataGrid": "11.2.5",
+          "Avalonia.Themes.Simple": "11.2.5"
         }
       },
       "Avalonia.Fonts.Inter": {
@@ -129,6 +149,14 @@
         "type": "Transitive",
         "resolved": "11.2.5",
         "contentHash": "+YiihoT08QapE6U6dLyuYC/YMloFllMMwbbnixMLYuvmJeirUzqukuWzQ1cGjyn8CKpqZVIeaCzenJcEu/YGIA==",
+        "dependencies": {
+          "Avalonia": "11.2.5"
+        }
+      },
+      "Avalonia.Themes.Simple": {
+        "type": "Transitive",
+        "resolved": "11.2.5",
+        "contentHash": "qAnX2IkL2taJyG5gkUsaKJQmD+WT4YirPuLEf/9EPq/Y+KmJ095frTN4JKFkERAqtQSEa6Uzu7nkeNjdEILp+g==",
         "dependencies": {
           "Avalonia": "11.2.5"
         }
@@ -457,12 +485,13 @@
           "Avalonia": "[11.2.5, )",
           "Avalonia.Controls.ColorPicker": "[11.2.5, )",
           "Avalonia.Desktop": "[11.2.5, )",
+          "Avalonia.Diagnostics": "[11.2.5, )",
           "Avalonia.Fonts.Inter": "[11.2.5, )",
           "Avalonia.Themes.Fluent": "[11.2.5, )",
           "CommunityToolkit.Mvvm": "[8.4.0, )",
           "NAudio": "[2.2.1, )",
-          "Prometheus.Common": "[3.25.0, )",
-          "Prometheus.Core": "[3.25.0, )",
+          "Prometheus.Common": "[3.27.0, )",
+          "Prometheus.Core": "[3.27.0, )",
           "Tmds.DBus.Protocol": "[0.21.3, )",
           "Vortice.D3DCompiler": "[3.8.3, )",
           "Vortice.DXGI": "[3.8.3, )",

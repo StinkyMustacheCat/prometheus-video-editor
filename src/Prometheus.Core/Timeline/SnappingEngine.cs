@@ -10,13 +10,15 @@ public readonly struct SnapResult
     public bool IsSnapped { get; }
     public double SnappedTime { get; }
     public double OriginalTime { get; }
+    public double GuideTime { get; }
     public string Reason { get; }
 
-    public SnapResult(bool isSnapped, double snappedTime, double originalTime, string reason = "")
+    public SnapResult(bool isSnapped, double snappedTime, double originalTime, string reason = "", double? guideTime = null)
     {
         IsSnapped = isSnapped;
         SnappedTime = snappedTime;
         OriginalTime = originalTime;
+        GuideTime = guideTime ?? snappedTime;
         Reason = reason;
     }
 }
@@ -32,7 +34,8 @@ public static class SnappingEngine
         double zoomPixelsPerSecond,
         double tolerancePixels = DefaultTolerancePixels,
         IEnumerable<string>? excludedClipIds = null,
-        Func<Clip, bool>? includeClip = null)
+        Func<Clip, bool>? includeClip = null,
+        bool includeLockedTracks = false)
     {
         if (zoomPixelsPerSecond <= 0)
         {
@@ -79,7 +82,7 @@ public static class SnappingEngine
             if (excluded != null && excluded.Contains(clip.Id))
                 continue;
 
-            if (lockedTracks.Contains(clip.TrackId))
+            if (!includeLockedTracks && lockedTracks.Contains(clip.TrackId))
                 continue;
 
             TestPoint(clip.TimelineStart.Seconds, $"Inicio de clip: {clip.Name}");
@@ -106,7 +109,8 @@ public static class SnappingEngine
         double zoomPixelsPerSecond,
         double tolerancePixels = DefaultTolerancePixels,
         IEnumerable<string>? excludedClipIds = null,
-        Func<Clip, bool>? includeClip = null)
+        Func<Clip, bool>? includeClip = null,
+        bool includeLockedTracks = false)
     {
         if (zoomPixelsPerSecond <= 0)
         {
@@ -115,6 +119,7 @@ public static class SnappingEngine
 
         double thresholdSeconds = tolerancePixels / zoomPixelsPerSecond;
         double bestStart = proposedStartSeconds;
+        double guideTime = proposedStartSeconds;
         double minDelta = double.MaxValue;
         string bestReason = string.Empty;
 
@@ -142,7 +147,7 @@ public static class SnappingEngine
             if (excluded != null && excluded.Contains(clip.Id))
                 continue;
 
-            if (lockedTracks.Contains(clip.TrackId))
+            if (!includeLockedTracks && lockedTracks.Contains(clip.TrackId))
                 continue;
 
             snapPoints.Add((clip.TimelineStart.Seconds, $"Inicio de clip: {clip.Name}"));
@@ -159,6 +164,7 @@ public static class SnappingEngine
             {
                 minDelta = headDelta;
                 bestStart = pt.Time;
+                guideTime = pt.Time;
                 bestReason = $"Cabeza del clip imantada a {pt.Label}";
             }
 
@@ -171,6 +177,7 @@ public static class SnappingEngine
                 {
                     minDelta = tailDelta;
                     bestStart = candidateStart;
+                    guideTime = pt.Time;
                     bestReason = $"Cola del clip imantada a {pt.Label}";
                 }
             }
@@ -178,7 +185,7 @@ public static class SnappingEngine
 
         if (minDelta <= thresholdSeconds)
         {
-            return new SnapResult(true, Math.Max(0, bestStart), proposedStartSeconds, bestReason);
+            return new SnapResult(true, Math.Max(0, bestStart), proposedStartSeconds, bestReason, guideTime);
         }
 
         return new SnapResult(false, proposedStartSeconds, proposedStartSeconds);

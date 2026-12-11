@@ -135,8 +135,11 @@ public static class WebMediaService
         if (track != null && !CompatibleWithKnownExtension(uri, track.Kind))
         { controller.ReportStatus("El enlace no contiene un medio compatible con esa pista"); return null; }
         var provisionalStream = track == null ? null : CreateProvisionalStream(track.Kind);
-        if (provisionalStream != null) provisionalStream.Duration = Rational.Time(initialDuration);
-        if (provisionalStream != null) asset.Streams.Add(provisionalStream);
+        if (provisionalStream != null)
+        {
+            provisionalStream.Duration = Rational.Time(initialDuration);
+            asset.Streams.Add(provisionalStream);
+        }
         var provisionalClipId = Guid.NewGuid().ToString("N");
         try { controller.UndoRedo.Commit(p =>
         {
@@ -175,8 +178,13 @@ public static class WebMediaService
         var projectId = project.Id;
         var asset = project.Assets.FirstOrDefault(a => a.Id == assetId);
         if (asset == null || asset.Source.Kind != "web" || !TryUrl(asset.Source.Uri, out var uri)) return;
-        if (trackId != null) Place(controller, assetId, trackId, at, sourceIn, selectedDuration);
-        if (Running.ContainsKey(assetId)) { controller.ReportStatus("Este enlace ya se está descargando"); return; }
+        if (trackId != null && !Place(controller, assetId, trackId, at, sourceIn, selectedDuration)) return;
+        if (Running.ContainsKey(assetId))
+        {
+            controller.ReportStatus(trackId == null ? "Este enlace ya se está descargando" :
+                "Medio reservado en la línea de tiempo · la descarga continúa");
+            return;
+        }
         var settings = WebDownloadSettings.Current;
         var requestedQuality = settings.QualityFor(asset, quality);
         if (!redownload && !IsPending(asset) &&
@@ -284,7 +292,13 @@ public static class WebMediaService
                 }
                 foreach (var sequence in p.Sequences)
                     foreach (var id in provisionalIds[sequence.Id])
+                    {
+                        var clip = sequence.Clips.FirstOrDefault(c => c.Id == id);
+                        if (clip == null) continue;
+                        var duration = target.Streams.First(s => s.Id == clip.StreamId).Duration.Seconds;
+                        clip.AvailableSourceDurationSeconds = duration > 0 ? duration : null;
                         ImportPlacement.PlaceCompanionAudio(sequence, target, id);
+                    }
                 target.ContainerFormat = probed.ContainerFormat;
             }, "Resolver medio web", downloadedName +
                 (role == "preview" ? " · vista ligera" : " · vista completa"));
@@ -547,15 +561,15 @@ public static class WebMediaService
         }
     }
 
-    private static void Place(ProjectController controller, string assetId, string trackId, double at,
+    private static bool Place(ProjectController controller, string assetId, string trackId, double at,
         double sourceIn = 0, double? selectedDuration = null)
     {
         var seq = controller.CurrentProject.ActiveSequence;
-        var track = seq?.Tracks.FirstOrDefault(t => t.Id == trackId && !t.Locked);
+        var track = seq?.Tracks.FirstOrDefault(t => t.Id == trackId && !t.Locked && t.Role != "subtitle");
         var asset = controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == assetId);
-        if (track == null || asset == null) { controller.ReportStatus("La pista de destino no está disponible"); return; }
+        if (track == null || asset == null) { controller.ReportStatus("La pista de destino no está disponible"); return false; }
         if (TryUrl(asset.Source.Uri, out var uri) && !CompatibleWithKnownExtension(uri, track.Kind))
-        { controller.ReportStatus("El enlace no contiene un medio compatible con esa pista"); return; }
+        { controller.ReportStatus("El enlace no contiene un medio compatible con esa pista"); return false; }
         var pending = IsPending(asset);
         var sequenceId = seq!.Id;
         try { controller.UndoRedo.Commit(p =>
@@ -565,6 +579,7 @@ public static class WebMediaService
             if (stream == null && pending)
             {
                 stream = CreateProvisionalStream(track.Kind);
+                stream.Duration = target.RecommendedDuration ?? stream.Duration;
                 target.Streams.Add(stream);
             }
             if (stream == null) throw new InvalidOperationException("El enlace no es compatible con la pista seleccionada");
@@ -585,15 +600,23 @@ public static class WebMediaService
                 WebRequestedOutSeconds = pending && selectedDuration.HasValue ? sourceIn + selectedDuration.Value : null
             });
             LinkShelfService.MarkPlaced(p, target.Source.Uri);
-        }, "Insertar medio web"); }
-        catch (Exception ex) { controller.ReportStatus("No se pudo insertar el enlace: " + ex.Message); }
+        }, "Insertar medio web");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            controller.ReportStatus("No se pudo insertar el enlace: " + ex.Message);
+            return false;
+        }
     }
 
     public static bool CompatibleWithKnownExtension(Uri uri, string trackKind)
     {
         var extension = Path.GetExtension(uri.AbsolutePath).ToLowerInvariant();
-        if (extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".mov") return trackKind == "video";
-        if (extension is ".mp3" or ".m4a" or ".wav") return trackKind == "audio";
+        if (extension is ".png" or ".jpg" or ".jpeg" or ".webp" or ".gif" or ".bmp" or ".tif" or ".tiff" or ".avif")
+            return trackKind == "video";
+        if (extension is ".mp3" or ".m4a" or ".wav" or ".aac" or ".flac" or ".ogg")
+            return trackKind == "audio";
         return true;
     }
 }

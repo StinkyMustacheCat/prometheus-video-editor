@@ -1,5 +1,12 @@
 # Cambios
 
+## 3.27.0
+
+- El imán alinea el inicio o el final de un B-roll al soltarlo desde Medios, con una guía sobre el corte o cabezal de referencia.
+- Los medios web se pueden reservar, mover y recortar mientras se descargan. La conexión mantiene la posición y el tramo que el material permite.
+- El navegador del montaje está debajo de la regla de tiempo.
+- La previsualización ofrece un modo Presentación a pantalla completa con reproducción, barra de posición y salida por Esc.
+
 ## 3.26.0
 
 - La herramienta Texto permite escribir y editar en la previsualización. Un doble clic en un título de la línea de tiempo con la herramienta activa abre su texto directamente.

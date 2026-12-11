@@ -49,6 +49,7 @@ public partial class TimelinePanelView
         TimelineCanvas.AddHandler(DragDrop.DragLeaveEvent, (_, _) =>
         {
             TimelineCanvas.DropPlaceholderId = null;
+            TimelineCanvas.SetExternalSnapGuide(null);
             TimelineCanvas.PreviewExternalNewTrack(null, 0);
             TimelineCanvas.SetTransitionDrop(null, null);
             _transitionDropNotice = null;
@@ -120,6 +121,7 @@ public partial class TimelinePanelView
         var placeholder = PlaceholderAt(point);
         if (placeholder != null)
         {
+            TimelineCanvas.SetExternalSnapGuide(null);
             TimelineCanvas.PreviewExternalNewTrack(null, 0);
             var targetTrack = _controller?.CurrentProject.ActiveSequence?.Tracks.FirstOrDefault(t => t.Id == placeholder.TrackId);
             var draggedId = e.Data.Get("Prometheus.AssetId") as string;
@@ -143,8 +145,7 @@ public partial class TimelinePanelView
         var assetId = e.Data.Get("Prometheus.AssetId") as string;
         var asset = _controller?.CurrentProject.Assets.FirstOrDefault(a => a.Id == assetId);
         var shelfItem = ShelfItem(e.Data);
-        if (autoKind != null && asset != null && !asset.Streams.Any(s => autoKind == "audio" ? s.Kind == "audio" : s.Kind is "video" or "image"))
-            autoKind = null;
+        if (autoKind != null && asset != null && !AssetSupportsTrack(asset, autoKind)) autoKind = null;
         if (autoKind != null && shelfItem != null && !ShelfSupportsTrack(shelfItem, autoKind)) autoKind = null;
         var hasFiles = e.Data.GetFiles()?.Any() == true;
         var hasImage = !hasFiles && BrowserMediaData.HasImage(e.Data);
@@ -152,16 +153,26 @@ public partial class TimelinePanelView
         var urlAvailable = !hasFiles && !hasImage && BrowserMediaData.TryGetUrl(e.Data, out dropUrl);
         if (autoKind != null && urlAvailable && !WebMediaService.CompatibleWithKnownExtension(dropUrl!, autoKind)) autoKind = null;
         var compatible = track != null && track.Role != "subtitle" && !track.Locked &&
-            (asset != null ? asset.Streams.Any(s => track.Kind == "audio" ? s.Kind == "audio" : s.Kind is "video" or "image") :
+            (asset != null ? AssetSupportsTrack(asset, track.Kind) :
             shelfItem != null ? ShelfSupportsTrack(shelfItem, track.Kind) :
             urlAvailable ? WebMediaService.CompatibleWithKnownExtension(dropUrl!, track.Kind) :
             hasFiles || track.Kind == "video" && hasImage);
         e.DragEffects = compatible || autoKind != null && (asset != null || shelfItem != null || urlAvailable || hasFiles || hasImage && autoKind == "video")
             ? DragDropEffects.Copy : DragDropEffects.None;
         TimelineCanvas.PreviewExternalNewTrack(e.DragEffects == DragDropEffects.None ? null : autoKind, point.Y);
+        if (e.DragEffects != DragDropEffects.None)
+            SnapMediaDrop(point, track, autoKind, asset, shelfItem, showGuide: true);
+        else TimelineCanvas.SetExternalSnapGuide(null);
         e.Handled = true;
         }
-        catch { TimelineCanvas.DropPlaceholderId = null; TimelineCanvas.PreviewExternalNewTrack(null, 0); e.DragEffects = DragDropEffects.None; e.Handled = true; }
+        catch
+        {
+            TimelineCanvas.DropPlaceholderId = null;
+            TimelineCanvas.PreviewExternalNewTrack(null, 0);
+            TimelineCanvas.SetExternalSnapGuide(null);
+            e.DragEffects = DragDropEffects.None;
+            e.Handled = true;
+        }
     }
 
     private Clip? PlaceholderAt(Point point)
@@ -198,6 +209,7 @@ public partial class TimelinePanelView
         {
         var point = e.GetPosition(TimelineCanvas);
         TimelineCanvas.DropPlaceholderId = null;
+        TimelineCanvas.SetExternalSnapGuide(null);
         TimelineCanvas.PreviewExternalNewTrack(null, 0);
         TimelineCanvas.SetTransitionDrop(null, null);
         var effectIds = EffectApplicationService.ReadDragIds(e.Data);
@@ -234,16 +246,13 @@ public partial class TimelinePanelView
         var track = autoKind == null ? TimelineCanvas.TrackAtY(point.Y) : null;
         if (track?.Locked == true || track?.Role == "subtitle" || track == null && autoKind == null) return;
         var targetTrackId = track?.Id;
-        if (autoKind != null)
-        {
-            var draggedId = e.Data.Get("Prometheus.AssetId") as string;
-            var draggedAsset = _controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == draggedId);
-            if (draggedAsset != null && !draggedAsset.Streams.Any(s => autoKind == "audio" ? s.Kind == "audio" : s.Kind is "video" or "image"))
-            { _controller.ReportStatus("El medio no corresponde a la zona de pistas"); return; }
-        }
-        var at = TimelineCanvas.PixelsToTime(point.X);
+        var destinationKind = track?.Kind ?? autoKind!;
         var id = e.Data.Get("Prometheus.AssetId") as string;
+        var asset = _controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == id);
+        if (asset != null && !AssetSupportsTrack(asset, destinationKind))
+        { _controller.ReportStatus("El medio no corresponde a la pista elegida"); return; }
         var shelf = ShelfItem(e.Data);
+        var at = SnapMediaDrop(point, track, autoKind, asset, shelf);
         if (shelf != null)
         {
             if (autoKind != null && !ShelfSupportsTrack(shelf, autoKind)) return;
@@ -263,7 +272,6 @@ public partial class TimelinePanelView
         }
         else if (id != null)
         {
-            var asset = _controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == id);
             if (asset != null) PlaceAssetAt(asset, targetTrackId, at, autoKind, newVideoArea);
         }
         else if (e.Data.GetFiles()?.Any() == true)
@@ -272,10 +280,10 @@ public partial class TimelinePanelView
             {
                 try
                 {
-                    var asset = await LocalMediaService.ProbeAsync(file.Path.LocalPath);
-                    if (autoKind != null && !AssetSupportsTrack(asset, autoKind)) { _controller.ReportStatus("El archivo no corresponde a la zona de pistas"); continue; }
-                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(asset); ImportPlacement.PlaceAsset(p, asset.Id, targetTrackId, at); }, "Importar medio arrastrado");
-                    at += asset.RecommendedDuration?.Seconds ?? 5;
+                    var imported = await LocalMediaService.ProbeAsync(file.Path.LocalPath);
+                    if (autoKind != null && !AssetSupportsTrack(imported, autoKind)) { _controller.ReportStatus("El archivo no corresponde a la zona de pistas"); continue; }
+                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(imported); ImportPlacement.PlaceAsset(p, imported.Id, targetTrackId, at); }, "Importar medio arrastrado");
+                    at += imported.RecommendedDuration?.Seconds ?? 5;
                 }
                 catch (Exception ex) { _controller.ReportStatus("No se pudo importar: " + ex.Message); }
             }
@@ -289,8 +297,8 @@ public partial class TimelinePanelView
             {
                 try
                 {
-                    var asset = await LocalMediaService.ProbeAsync(image);
-                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(asset); ImportPlacement.PlaceAsset(p, asset.Id, targetTrackId, at); }, "Importar imagen arrastrada");
+                    var imported = await LocalMediaService.ProbeAsync(image);
+                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(imported); ImportPlacement.PlaceAsset(p, imported.Id, targetTrackId, at); }, "Importar imagen arrastrada");
                 }
                 catch (Exception ex) { _controller.ReportStatus("No se pudo importar imagen: " + ex.Message); }
             }
@@ -309,8 +317,26 @@ public partial class TimelinePanelView
         catch (Exception ex) { _controller.ReportStatus("No se pudo importar el arrastre: " + ex.Message); e.Handled = true; }
     }
 
-    private static bool AssetSupportsTrack(Asset asset, string kind) =>
-        asset.Streams.Any(s => kind == "audio" ? s.Kind == "audio" : s.Kind is "video" or "image");
+    private double SnapMediaDrop(Point point, Track? track, string? autoKind, Asset? asset, LinkShelfItem? shelf,
+        bool showGuide = false)
+    {
+        var kind = track?.Kind ?? autoKind!;
+        var at = TimelineCanvas.PixelsToTime(point.X);
+        asset ??= shelf == null ? null : _controller?.CurrentProject.Assets.FirstOrDefault(x => x.Source.Uri == shelf.Source);
+        var offset = 0.0;
+        var duration = asset?.RecommendedDuration?.Seconds ?? shelf?.DurationSeconds;
+        if (asset != null && !WebMediaService.IsPending(asset) && MainStreamForTrack(asset, kind) is { } stream)
+            (offset, duration) = ImportPlacement.PlacementSpan(asset, stream);
+
+        return TimelineCanvas.SnapExternalDrop(at, track?.Id, offset, duration, showGuide);
+    }
+
+    private static StreamInfo? MainStreamForTrack(Asset asset, string kind) =>
+        asset.Streams.FirstOrDefault(s => kind == "audio" ? s.Kind == "audio" : s.Kind is "video" or "image");
+
+    private static bool AssetSupportsTrack(Asset asset, string kind) => WebMediaService.IsPending(asset)
+        ? WebMediaService.TryUrl(asset.Source.Uri, out var uri) && WebMediaService.CompatibleWithKnownExtension(uri, kind)
+        : MainStreamForTrack(asset, kind) != null;
 
     private static string AddDropTrack(Project project, string kind, double? videoArea)
     {

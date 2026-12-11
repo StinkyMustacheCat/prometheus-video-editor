@@ -1,10 +1,10 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="Prometheus.Client.Panels.MonitorPanelView">
-    <Grid RowDefinitions="Auto,*,Auto" Background="{StaticResource BackgroundPureBlackBrush}">
+    <Grid Name="MonitorLayout" RowDefinitions="Auto,*,Auto" Background="{StaticResource BackgroundPureBlackBrush}">
         <!-- BARRA SUPERIOR DE PARÁMETROS DEL MONITOR -->
         <Border Name="MonitorTopBar" Grid.Row="0" Background="{StaticResource BackgroundPanelHeaderBrush}" Padding="8,4" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
-            <Grid ColumnDefinitions="*,Auto,Auto">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                 <TextBlock Grid.Column="0" Name="DynamicResolutionLabel" IsVisible="False"
                            FontSize="10" Foreground="{StaticResource TextSecondaryBrush}"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
@@ -24,6 +24,9 @@
                         <TextBlock Text="Transformar" FontSize="10" Foreground="{StaticResource TextPrimaryBrush}" />
                     </StackPanel>
                 </ToggleButton>
+                <Button Grid.Column="3" Name="PresentationButton" Classes="nle-btn" Height="24"
+                        Content="Presentación" Padding="8,2" FontSize="10" Margin="7,0,0,0"
+                        ToolTip.Tip="Ver el montaje a pantalla completa" />
             </Grid>
         </Border>
 
@@ -33,6 +36,7 @@
                 <Grid>
                     <Image Name="PreviewImage" Stretch="Uniform" />
                     <Grid Name="NestedLayerHost" IsVisible="False" ClipToBounds="True" />
+                    <Grid Name="PreviewEditingOverlays">
                     <Canvas Name="SamMaskCanvas" ClipToBounds="True" IsHitTestVisible="False" IsVisible="False">
                         <Image Name="SamMaskOverlay" Stretch="Fill" IsHitTestVisible="False" />
                     </Canvas>
@@ -62,6 +66,7 @@
                                  AutomationProperties.Name="Editar texto en previsualización"
                                  ToolTip.Tip="Ctrl+Enter para aplicar · Esc para cancelar" />
                     </Canvas>
+                    </Grid>
                 </Grid>
             </Border>
             <TextBlock Name="PreviewMessage" Text="Importa un medio y añádelo a la línea de tiempo"

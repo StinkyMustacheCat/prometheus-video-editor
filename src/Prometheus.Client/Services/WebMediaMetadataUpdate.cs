@@ -38,6 +38,8 @@ public static class WebMediaMetadataUpdate
         if (duration is > 0)
         {
             target.RecommendedDuration = Rational.Time(duration.Value);
+            if (WebMediaService.IsPending(target))
+                foreach (var provisional in target.Streams) provisional.Duration = target.RecommendedDuration.Value;
             WebClipDuration.Apply(project, assetId, duration.Value, false);
         }
     }
