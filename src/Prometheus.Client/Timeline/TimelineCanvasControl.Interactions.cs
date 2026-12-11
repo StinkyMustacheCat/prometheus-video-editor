@@ -126,7 +126,7 @@ public partial class TimelineCanvasControl
                 _activeRollLeftId = rollPair.Left.Id;
                 _activeRollRightId = rollPair.Right.Id;
                 _rollOriginalCutTime = rollPair.Left.EndSeconds;
-                _previewRollCut = _rollOriginalCutTime;
+                _previewRoll = PreviewRollAt(_rollOriginalCutTime);
                 InvalidateVisual();
                 e.Handled = true;
                 return;
@@ -369,7 +369,7 @@ public partial class TimelineCanvasControl
 
         if (_isRolling && !string.IsNullOrEmpty(_activeRollLeftId) && !string.IsNullOrEmpty(_activeRollRightId))
         {
-            _previewRollCut = ClampRollCut(_rollOriginalCutTime + currentTime - _dragStartTime);
+            _previewRoll = PreviewRollAt(_rollOriginalCutTime + currentTime - _dragStartTime);
             InvalidateVisual();
             return;
         }
@@ -681,12 +681,12 @@ public partial class TimelineCanvasControl
         {
             string lId = _activeRollLeftId ?? "";
             string rId = _activeRollRightId ?? "";
-            double cut = _previewRollCut ?? _rollOriginalCutTime;
+            double cut = _previewRoll?.CutSeconds ?? _rollOriginalCutTime;
 
             _isRolling = false;
             _activeRollLeftId = null;
             _activeRollRightId = null;
-            _previewRollCut = null;
+            _previewRoll = null;
 
             if (Math.Abs(cut - _rollOriginalCutTime) > 1e-6)
                 CommitRequested?.Invoke(p => RollEditOperations.Apply(p, p.ActiveSequence!, lId, rId, cut), "Edición de rodillo (Roll Edit)");
@@ -1001,7 +1001,8 @@ public partial class TimelineCanvasControl
         _directionalMoved = false;
         _directionalAdditive = false;
         _activeDragClipId = _activeRollLeftId = _activeRollRightId = null;
-        _previewRollCut = _previewTrimStart = _previewTrimDuration = _previewTrimSourceIn = _previewSlipSourceIn = null;
+        _previewRoll = null;
+        _previewTrimStart = _previewTrimDuration = _previewTrimSourceIn = _previewSlipSourceIn = null;
         _draggingClipOriginalStarts.Clear();
         _draggingClipOriginalTracks.Clear();
         _dragDeltaSeconds = 0;
@@ -1014,15 +1015,13 @@ public partial class TimelineCanvasControl
         return true;
     }
 
-    private double ClampRollCut(double requested)
+    private RollEditOperations.Plan? PreviewRollAt(double requested)
     {
-        var left = _sequence?.Clips.Find(c => c.Id == _activeRollLeftId);
-        var right = _sequence?.Clips.Find(c => c.Id == _activeRollRightId);
-        if (left == null || right == null) return _rollOriginalCutTime;
-        var fps = Math.Max(1, _sequence?.Fps.Seconds ?? 60);
+        if (_project == null || _sequence == null || _activeRollLeftId == null || _activeRollRightId == null) return null;
+        var fps = Math.Max(1, _sequence.Fps.Seconds);
         var delta = Math.Round((requested - _rollOriginalCutTime) * fps) / fps;
-        return _project == null ? _rollOriginalCutTime : RollEditOperations.Prepare(_project, _sequence!, left.Id, right.Id,
-            _rollOriginalCutTime + delta)?.CutSeconds ?? _rollOriginalCutTime;
+        return RollEditOperations.Prepare(_project, _sequence, _activeRollLeftId, _activeRollRightId,
+            _rollOriginalCutTime + delta);
     }
 
     protected override void OnKeyUp(KeyEventArgs e)

@@ -93,7 +93,7 @@ public partial class TimelineCanvasControl : Control
     private double? _previewTrimStart;
     private double? _previewTrimDuration;
     private double? _previewTrimSourceIn;
-    private double? _previewRollCut;
+    private RollEditOperations.Plan? _previewRoll;
     private SnapResult _currentSnap;
     private Rect _marqueeRect;
 
@@ -504,13 +504,13 @@ public partial class TimelineCanvasControl : Control
                 if (_isTrimmingLeft) previewStart += delta;
                 previewDuration = Math.Max(1.0 / Math.Max(1, _sequence.Fps.Seconds), previewDuration + (_isTrimmingLeft ? -delta : delta));
             }
-            if (_isRolling && _previewRollCut.HasValue)
+            if (_previewRoll?.Cuts.FirstOrDefault(c => c.LeftClipId == clip.Id || c.RightClipId == clip.Id) is { } roll)
             {
-                if (clip.Id == _activeRollLeftId) previewDuration = _previewRollCut.Value - previewStart;
-                else if (clip.Id == _activeRollRightId)
+                if (clip.Id == roll.LeftClipId) previewDuration = roll.Seconds - previewStart;
+                else
                 {
-                    previewDuration += previewStart - _previewRollCut.Value;
-                    previewStart = _previewRollCut.Value;
+                    previewDuration += previewStart - roll.Seconds;
+                    previewStart = roll.Seconds;
                 }
             }
             double clipX = TimeToPixels(previewStart);
@@ -683,17 +683,17 @@ public partial class TimelineCanvasControl : Control
             {
                 var left = trackClips[i];
                 var right = trackClips[i + 1];
-                if (!CanShowRoll(left.Clip, right.Clip) ||
+                var active = _previewRoll?.Cuts.FirstOrDefault(c => c.LeftClipId == left.Clip.Id && c.RightClipId == right.Clip.Id);
+                if ((active == null && !CanShowRoll(left.Clip, right.Clip)) ||
                     Math.Abs(left.Start + left.Clip.Duration.Seconds - right.Start) > 0.001)
                     continue;
 
-                double cutTime = _isRolling && left.Clip.Id == _activeRollLeftId && right.Clip.Id == _activeRollRightId
-                    ? _previewRollCut ?? left.Start + left.Clip.Duration.Seconds : left.Start + left.Clip.Duration.Seconds;
+                double cutTime = active?.Seconds ?? left.Start + left.Clip.Duration.Seconds;
                 double cutX = TimeToPixels(cutTime);
                 if (cutX < 0 || cutX > Bounds.Width) continue;
 
                 bool isHovered = (string.Equals(_hoverRollLeftId, left.Clip.Id) && string.Equals(_hoverRollRightId, right.Clip.Id)) ||
-                                 (_isRolling && string.Equals(_activeRollLeftId, left.Clip.Id));
+                                 active != null;
 
                 var handle = RollHandleBounds(track, trackY, cutX);
                 if (isHovered)

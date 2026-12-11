@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using Prometheus.Core.Model;
 using Prometheus.Core.Primitives;
@@ -8,15 +9,75 @@ namespace Prometheus.Core.Timeline;
 /// <summary>Shared preview/commit limits. Existing transitions retain their full duration.</summary>
 public static class RollEditOperations
 {
-    public sealed record Plan(double CutSeconds, bool Limited);
+    public sealed record Cut(string LeftClipId, string RightClipId, double Seconds);
+    public sealed record Plan(IReadOnlyList<Cut> Cuts, bool Limited)
+    {
+        public double CutSeconds => Cuts[0].Seconds;
+    }
+
+    private sealed record Limits(double Low, double High, Func<double, bool> KeepsTransitions);
 
     public static Plan? Prepare(Project project, Sequence sequence, string leftId, string rightId, double requestedCut)
     {
         var left = sequence.Clips.FirstOrDefault(c => c.Id == leftId);
         var right = sequence.Clips.FirstOrDefault(c => c.Id == rightId);
         if (!double.IsFinite(requestedCut) || left == null || right == null ||
-            !VideoTransitionOperations.IsCut(left, right) || left.Speed.Seconds <= 0 || right.Speed.Seconds <= 0 ||
-            !sequence.Tracks.Any(t => t.Id == left.TrackId && !t.Locked)) return null;
+            !VideoTransitionOperations.IsCut(left, right)) return null;
+        var track = sequence.Tracks.FirstOrDefault(t => t.Id == left.TrackId);
+        if (track == null) return null;
+
+        var pairs = new List<(Clip Left, Clip Right)> { (left, right) };
+        if (track.Kind == "video" && track.Role != "subtitle")
+            pairs.AddRange(LinkedAudioPairs(sequence, left, right));
+        if (pairs.Any(pair => pair.Left.Speed.Seconds <= 0 || pair.Right.Speed.Seconds <= 0 ||
+            sequence.Tracks.Any(t => t.Id == pair.Left.TrackId && t.Locked))) return null;
+
+        var limits = pairs.Select(pair => PreparePair(project, sequence, pair.Left, pair.Right)).ToArray();
+        var low = limits.Max(limit => limit.Low);
+        var high = limits.Min(limit => limit.High);
+        var wanted = requestedCut - left.EndSeconds;
+        var delta = low > high + 1e-7 ? 0 : Math.Clamp(wanted, Math.Min(low, high), Math.Max(low, high));
+
+        // Keep the rounded edit inside every affected transition's margin.
+        if (!KeepsTransitions(delta))
+        {
+            var safe = 0d; var invalid = delta;
+            for (var i = 0; i < 32; i++)
+            {
+                var mid = (safe + invalid) / 2;
+                if (KeepsTransitions(mid)) safe = mid; else invalid = mid;
+            }
+            delta = safe;
+        }
+        if (Math.Abs(delta) < .0001) delta = 0;
+        var cuts = pairs.Select(pair => new Cut(pair.Left.Id, pair.Right.Id, pair.Left.EndSeconds + delta)).ToArray();
+        return new(cuts, Math.Abs(delta - wanted) > 1e-7);
+
+        bool KeepsTransitions(double offset) => limits.All(limit => limit.KeepsTransitions(offset));
+    }
+
+    private static IEnumerable<(Clip Left, Clip Right)> LinkedAudioPairs(Sequence sequence, Clip left, Clip right)
+    {
+        var leftIds = sequence.LinkGroups.FirstOrDefault(g => g.ClipIds.Contains(left.Id))?.ClipIds;
+        var rightIds = sequence.LinkGroups.FirstOrDefault(g => g.ClipIds.Contains(right.Id))?.ClipIds;
+        if (leftIds == null || rightIds == null) return [];
+
+        var audioTracks = sequence.Tracks.Where(t => t.Kind == "audio").Select(t => t.Id).ToHashSet();
+        // Separate audio edits can have intentionally staggered cuts. Follow only cuts at this edit point.
+        return (from outgoing in sequence.Clips
+                where leftIds.Contains(outgoing.Id) && audioTracks.Contains(outgoing.TrackId) &&
+                    Math.Abs(outgoing.EndSeconds - left.EndSeconds) <= .001
+                join incoming in sequence.Clips.Where(c => rightIds.Contains(c.Id) &&
+                    Math.Abs(c.TimelineStart.Seconds - right.TimelineStart.Seconds) <= .001)
+                    on outgoing.TrackId equals incoming.TrackId
+                where VideoTransitionOperations.IsCut(outgoing, incoming)
+                select (Left: outgoing, Right: incoming)).DistinctBy(pair => pair.Left.TrackId);
+    }
+
+    private static Limits PreparePair(Project project, Sequence sequence, Clip left, Clip right)
+    {
+        var leftId = left.Id;
+        var rightId = right.Id;
         var cut = left.EndSeconds;
         var frame = 1 / Math.Max(1, sequence.Fps.Seconds);
         var low = frame - left.Duration.Seconds;
@@ -78,22 +139,7 @@ public static class RollEditOperations
             if (span.End <= cut + 1e-9) low = Math.Max(low, span.End + audioBefore - cut);
             else if (span.Start >= cut - 1e-9) high = Math.Min(high, span.Start - audioAfter - cut);
         }
-        if (low > high + 1e-7) return new(cut, Math.Abs(requestedCut - cut) > 1e-7);
-        var delta = Math.Clamp(requestedCut - cut, Math.Min(low, high), Math.Max(low, high));
-
-        // Match the existing 48 kHz edit clock, including its rounding at fractional FPS.
-        // If a boundary rounds outside a transition's valid margin, choose the safe side.
-        if (!KeepsTransitions(delta))
-        {
-            var safe = 0d; var invalid = delta;
-            for (var i = 0; i < 32; i++)
-            {
-                var mid = (safe + invalid) / 2;
-                if (KeepsTransitions(mid)) safe = mid; else invalid = mid;
-            }
-            delta = safe;
-        }
-        return new(cut + delta, Math.Abs(cut + delta - requestedCut) > 1e-7);
+        return new(low, high, KeepsTransitions);
 
         bool KeepsTransitions(double offset)
         {
@@ -114,7 +160,17 @@ public static class RollEditOperations
     public static bool Apply(Project project, Sequence sequence, string leftId, string rightId, double requestedCut)
     {
         var plan = Prepare(project, sequence, leftId, rightId, requestedCut);
-        return plan != null && CollisionEngine.RollEdit(sequence, leftId, rightId, plan.CutSeconds,
-            c => StillImageRules.IsStill(project, c));
+        if (plan == null) return false;
+        var primary = sequence.Clips.First(c => c.Id == leftId);
+        var delta = plan.CutSeconds - primary.EndSeconds;
+        if (Math.Abs(delta) < .0001) return true;
+        var minDuration = 1 / Math.Max(1, sequence.Fps.Seconds);
+        foreach (var cut in plan.Cuts)
+        {
+            var left = sequence.Clips.First(c => c.Id == cut.LeftClipId);
+            var right = sequence.Clips.First(c => c.Id == cut.RightClipId);
+            CollisionEngine.ApplyRollEditDelta(left, right, delta, minDuration, StillImageRules.IsStill(project, right));
+        }
+        return true;
     }
 }

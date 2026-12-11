@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.24.2
+
+- Al rodar un corte de video, los cortes de audio vinculados y alineados se mueven juntos. La previsualización y el cambio comparten los límites de origen, transiciones y pistas bloqueadas.
+
 ## 3.24.1
 
 - Hacer clic en la regla devuelve el foco a la línea de tiempo para avanzar o retroceder con las flechas.
