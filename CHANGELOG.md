@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.28.0
+
+- La cola de exportación conserva los trabajos y la revisión del montaje entre sesiones. Se puede preparar desde el diálogo de exportación o por MCP e iniciar cuando convenga.
+- Si un trabajo falla, la lista sigue con los siguientes. Los errores quedan pendientes de revisión y los clientes MCP conectados reciben un aviso por fallo.
+
 ## 3.27.0
 
 - El imán alinea el inicio o el final de un B-roll al soltarlo desde Medios, con una guía sobre el corte o cabezal de referencia.

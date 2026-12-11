@@ -13,7 +13,7 @@ using Prometheus.Core.Model;
 
 namespace Prometheus.Client.Views;
 
-internal sealed record ExportSetupResult(string Path, GpuExportOptions Options);
+internal sealed record ExportSetupResult(string Path, GpuExportOptions Options, bool AddToQueue = false);
 
 internal sealed class ExportSetupDialog : Window
 {
@@ -50,6 +50,7 @@ internal sealed class ExportSetupDialog : Window
     private readonly TextBlock _summary;
     private readonly TextBlock _readiness;
     private readonly Button _start;
+    private readonly Button _queue;
     private bool _advanced;
     private bool _overwriteArmed;
     private ExportSetupResult? _validatedRequest;
@@ -203,19 +204,11 @@ internal sealed class ExportSetupDialog : Window
         var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
         cancel.Click += (_, _) => Close(null);
         _start = new Button { Content = "Exportar", Classes = { "nle-accent" }, MinWidth = 115 };
-        _start.Click += (_, _) =>
-        {
-            if (_validatedRequest is not { } result || !_start.IsEnabled) return;
-            if (File.Exists(result.Path) && !_overwriteArmed)
-            {
-                _overwriteArmed = true;
-                _start.Content = "Confirmar reemplazo";
-                _readiness.Text = "El archivo ya existe. Confirma para reemplazarlo.";
-                return;
-            }
-            Close(result! with { Options = result.Options with { Overwrite = _overwriteArmed } });
-        };
+        _queue = new Button { Content = "Añadir a la cola", Classes = { "nle-btn" } };
+        _start.Click += (_, _) => Submit(addToQueue: false);
+        _queue.Click += (_, _) => Submit(addToQueue: true);
         actions.Children.Add(cancel);
+        actions.Children.Add(_queue);
         actions.Children.Add(_start);
         root.Children.Add(actions);
         Content = new ScrollViewer { Content = root };
@@ -234,6 +227,23 @@ internal sealed class ExportSetupDialog : Window
         }
         Refresh();
     }
+
+    private void Submit(bool addToQueue)
+    {
+        if (_validatedRequest is not { } result || !_start.IsEnabled) return;
+        if (File.Exists(result.Path) && (!_overwriteArmed || _overwriteQueue != addToQueue))
+        {
+            _overwriteArmed = true;
+            _overwriteQueue = addToQueue;
+            _queue.Content = addToQueue ? "Confirmar reemplazo" : "Añadir a la cola";
+            _start.Content = addToQueue ? "Reemplazar y exportar" : "Confirmar reemplazo";
+            _readiness.Text = "El archivo ya existe. Confirma para reemplazarlo.";
+            return;
+        }
+        Close(result with { AddToQueue = addToQueue, Options = result.Options with { Overwrite = _overwriteArmed } });
+    }
+
+    private bool _overwriteQueue;
 
     private static TextBlock Caption(string text) => new() { Text = text, FontWeight = FontWeight.SemiBold };
 
@@ -311,7 +321,8 @@ internal sealed class ExportSetupDialog : Window
         _validationCancellation = cancellation;
         _overwriteArmed = false;
         _validatedRequest = null; _checkpoint = null; _space = null;
-        _start.IsEnabled = false;
+        _start.IsEnabled = _queue.IsEnabled = false;
+        _queue.Content = "Añadir a la cola";
         _readiness.Text = "Comprobando medios…";
         _summary.Text = "Revisando los ajustes de salida…";
         var format = SelectedFormat;
@@ -346,7 +357,7 @@ internal sealed class ExportSetupDialog : Window
         var request = _validatedRequest = validation.Request;
         var issue = validation.Issue; var inspection = validation.Inspection;
         var ready = request != null;
-        _start.IsEnabled = ready;
+        _start.IsEnabled = _queue.IsEnabled = ready;
         _start.Content = _checkpoint != null ? "Reanudar" :
             ready && File.Exists(request!.Path) ? "Reemplazar y exportar" : "Exportar";
         var warnings = inspection?.Warnings;

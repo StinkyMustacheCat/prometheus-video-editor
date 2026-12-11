@@ -9,6 +9,9 @@ public static async Task Main()
 {
     var session = Guid.NewGuid().ToString("N");
     string? clientName = null;
+    using var stopped = new CancellationTokenSource();
+    Task? monitor = null;
+    var logLevel = 4;
     while (await Console.In.ReadLineAsync() is { } line)
     {
         try
@@ -17,8 +20,11 @@ public static async Task Main()
             var root = document.RootElement;
             var method = root.TryGetProperty("method", out var m) ? m.GetString() : "";
             if (method == "initialize") clientName = ReadClientName(root);
-            if (method == "notifications/initialized" && clientName != null)
+            if (method == "notifications/initialized" && clientName != null && monitor == null)
+            {
                 _ = NotifyConnectedAsync(session, clientName);
+                monitor = ReportExportFailuresAsync(() => Volatile.Read(ref logLevel) <= 4, stopped.Token);
+            }
             if (!root.TryGetProperty("id", out var id)) continue;
             object response = method switch
             {
@@ -28,23 +34,85 @@ public static async Task Main()
                         init.TryGetProperty("protocolVersion", out var requested) &&
                         requested.GetString() is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25"
                             ? requested.GetString()! : "2025-11-25",
-                    capabilities = new { tools = new { listChanged = false } },
+                    capabilities = new { tools = new { listChanged = false }, logging = new { } },
                     serverInfo = new { name = "prometheus-v3-2",
-                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.27.0" }
+                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.28.0" }
                 }),
                 "ping" => Result(id, new { }),
+                "logging/setLevel" => SetLogLevel(id, root, ref logLevel),
                 "tools/list" => Result(id, new { tools = Tools.Select(t => new
                     { name = t.name, description = t.description, inputSchema = t.inputSchema }).ToArray() }),
                 "tools/call" => await CallAsync(id, root, session, clientName),
                 _ => Error(id, -32601, "Método no disponible: " + method)
             };
-            await Console.Out.WriteLineAsync(JsonSerializer.Serialize(response));
+            await WriteMessageAsync(response);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("MCP: " + ex.Message);
-            await Console.Out.WriteLineAsync(JsonSerializer.Serialize(Error(null, -32700, "JSON-RPC inválido")));
+            await WriteMessageAsync(Error(null, -32700, "JSON-RPC inválido"));
         }
+    }
+    stopped.Cancel();
+    if (monitor != null) await monitor;
+}
+
+private static readonly SemaphoreSlim Output = new(1);
+
+static async Task WriteMessageAsync(object message, CancellationToken cancellation = default)
+{
+    await Output.WaitAsync(cancellation);
+    try
+    {
+        await Console.Out.WriteLineAsync(JsonSerializer.Serialize(message).AsMemory(), cancellation);
+        await Console.Out.FlushAsync(cancellation);
+    }
+    finally { Output.Release(); }
+}
+
+static object SetLogLevel(JsonElement id, JsonElement root, ref int current)
+{
+    string[] levels = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"];
+    if (!root.TryGetProperty("params", out var parameters) || parameters.ValueKind != JsonValueKind.Object ||
+        !parameters.TryGetProperty("level", out var value) || value.ValueKind != JsonValueKind.String ||
+        Array.IndexOf(levels, value.GetString()) < 0)
+        return Error(id, -32602, "Nivel de registro no válido");
+    Volatile.Write(ref current, Array.IndexOf(levels, value.GetString()));
+    return Result(id, new { });
+}
+
+static async Task ReportExportFailuresAsync(Func<bool> enabled, CancellationToken cancellation)
+{
+    var sent = new HashSet<string>(StringComparer.Ordinal);
+    while (!cancellation.IsCancellationRequested)
+    {
+        try
+        {
+            if (enabled())
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                timeout.CancelAfter(TimeSpan.FromSeconds(1.5));
+                using var pipe = new NamedPipeClientStream(".", PipeName() + "-ExportFailures", PipeDirection.In,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await pipe.ConnectAsync(timeout.Token);
+                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
+                if (await reader.ReadLineAsync(timeout.Token) is { } line)
+                {
+                    using var notices = JsonDocument.Parse(line);
+                    foreach (var notice in notices.RootElement.EnumerateArray())
+                    {
+                        if (notice.GetProperty("event_id").GetString() is not { } key || sent.Contains(key)) continue;
+                        await WriteMessageAsync(new { jsonrpc = "2.0", method = "notifications/message",
+                            @params = new { level = "error", logger = "prometheus.export_queue", data = notice } }, cancellation);
+                        sent.Add(key);
+                        break;
+                    }
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or JsonException) { }
+        try { await Task.Delay(TimeSpan.FromSeconds(2), cancellation); }
+        catch (OperationCanceledException) { break; }
     }
 }
 
@@ -164,9 +232,12 @@ static readonly (string name, string description, object inputSchema)[] Tools =
             points = new { type = "array", items = Schema(new { x = new { type = "number", minimum = 0, maximum = 1 },
                 y = new { type = "number", minimum = 0, maximum = 1 }, positive = new { type = "boolean" } }, ["x", "y"]) }
         }, ["operation"])),
-    ("export_sequence", "Prepara, inicia, consulta o cancela una exportación MP4, MOV o WAV del montaje activo.",
-        Schema(new { operation = new { type = "string", @enum = new[] { "preflight", "start", "resume", "status", "cancel" } },
+    ("export_sequence", "Prepara trabajos sin ejecutarlos, inicia la cola persistente y consulta fallos de exportación MP4, MOV o WAV.",
+        Schema(new { operation = new { type = "string", @enum = new[] { "preflight", "prepare", "run_queue", "list",
+                "start", "resume", "status", "retry", "cancel", "remove", "failures", "ack_failure" } },
             output_path = new { type = "string" }, job_id = new { type = "string" },
+            event_id = new { type = "string" }, offset = new { type = "integer", minimum = 0 },
+            limit = new { type = "integer", minimum = 1, maximum = 100 },
             expected_revision = new { type = "integer" }, overwrite = new { type = "boolean" },
             format = new { type = "string", @enum = new[] { "mp4", "hevc", "prores422", "prores4444", "wav" } },
             encoder = new { type = "string", @enum = new[] { "auto", "gpu", "cpu" } },

@@ -36,7 +36,8 @@
                                 <Separator />
                                 <MenuItem Name="MenuSaveProject" Header="Guardar (Ctrl+S)" />
                                 <MenuItem Name="MenuSaveProjectAs" Header="Guardar como... (Ctrl+Shift+S)" />
-                                <MenuItem Name="MenuExportProject" Header="Exportar montaje a MP4…" />
+                                <MenuItem Name="MenuExportProject" Header="Exportar montaje…" />
+                                <MenuItem Name="MenuExportQueue" Header="Cola de exportación…" />
                                 <Separator />
                                 <MenuItem Name="MenuUndo" Header="Deshacer (Ctrl+Z)" />
                                 <MenuItem Name="MenuRedo" Header="Rehacer (Ctrl+Shift+Z)" />

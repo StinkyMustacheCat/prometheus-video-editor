@@ -33,6 +33,7 @@ public partial class ProjectController
     public UndoRedoManager UndoRedo => _undoRedoManager;
     public PlaybackTransport Transport { get; }
     internal HeavyAnalysisWork AnalysisWork { get; }
+    internal ExportQueueService ExportQueue { get; }
     public Project CurrentProject => _undoRedoManager.CurrentProject;
     public string? CurrentProjectPath => _currentProjectPath;
     public string? ResourceProjectPath => _resourceProjectPath ?? _currentProjectPath;
@@ -228,6 +229,7 @@ public partial class ProjectController
         _lastAudioPlan = AudioMixPlan.Create(initialProj, 0);
         Transport = new PlaybackTransport(() => CurrentProject);
         AnalysisWork = new HeavyAnalysisWork(ownerWindow, Transport);
+        ExportQueue = new ExportQueueService(this);
         Transport.AudioError += message =>
         {
             var projectId = CurrentProject.Id;
@@ -530,7 +532,7 @@ public partial class ProjectController
         }
     }
 
-    private static void CopyLutResources(Project project, string? sourceProjectPath, string targetProjectPath)
+    internal static void CopyLutResources(Project project, string? sourceProjectPath, string targetProjectPath)
     {
         foreach (var resource in project.EffectResources.Where(r => r.Kind == "lut3d" && !string.IsNullOrWhiteSpace(r.Uri)))
         {

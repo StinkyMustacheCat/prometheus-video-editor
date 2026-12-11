@@ -30,11 +30,28 @@ public partial class MainWindow
         if (_projectController.StateVersion != stateVersion || _projectController.CurrentProject.ActiveSequenceId != sequence.Id)
         { _projectController.ReportStatus("El proyecto o montaje cambió. Abre Exportar de nuevo para comprobar los ajustes actuales."); return; }
         var path = setup.Path;
-
-        _projectController.Transport.Pause();
         var snapshot = ProjectStore.Clone(current);
         var history = _projectController.CaptureHistoryTarget();
         var sourceProjectPath = _projectController.ResourceProjectPath;
+        var queue = _projectController.ExportQueue;
+        try
+        {
+            if (setup.AddToQueue)
+            {
+                await queue.PrepareAsync(snapshot, sourceProjectPath, history.ProjectPath, path, setup.Options, start: false);
+                _projectController.ReportStatus("Añadido a la cola: " + Path.GetFileName(path));
+                ShowExportQueue();
+                return;
+            }
+            queue.BeginInline(path);
+        }
+        catch (Exception error)
+        {
+            _projectController.ReportStatus("Exportación: " + error.Message);
+            return;
+        }
+
+        _projectController.Transport.Pause();
         using var cancellation = new CancellationTokenSource();
         var status = new TextBlock { Text = "Preparando audio…", Margin = new Avalonia.Thickness(14, 12, 14, 6) };
         var cancel = new Button { Content = setup.Options.Recoverable ? "Pausar" : "Cancelar", HorizontalAlignment = HorizontalAlignment.Right,
@@ -91,6 +108,7 @@ public partial class MainWindow
                 MenuExportProject.IsEnabled = true;
                 ExportTopButton.IsEnabled = true;
                 finished = true;
+                queue.EndInline();
                 dialog.Close();
             }
         };

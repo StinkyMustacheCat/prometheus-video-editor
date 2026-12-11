@@ -181,7 +181,21 @@ public partial class MainWindow : Window
             finally { _closePromptOpen = false; }
             return;
         }
+        if (_projectController.ExportQueue.HasActiveWork)
+        {
+            e.Cancel = true;
+            if (_closingExportQueue) return;
+            _closingExportQueue = true;
+            try
+            {
+                await _projectController.ExportQueue.SuspendAsync();
+                Close();
+            }
+            finally { _closingExportQueue = false; }
+            return;
+        }
         _closed = true;
+        _projectController.ExportQueue.Dispose();
         TimelinePanelView.ShelfShortcutChanged -= UpdateShelfHotkey;
         _shelfHotkey?.Dispose();
         _mcpHost?.Dispose();
@@ -232,6 +246,7 @@ public partial class MainWindow : Window
         MenuSaveProject.Click += async (_, _) => await _projectController.SaveProjectAsync();
         MenuSaveProjectAs.Click += async (_, _) => await _projectController.SaveProjectAsync(saveAs: true);
         MenuExportProject.Click += async (_, _) => await ExportActiveSequenceAsync();
+        MenuExportQueue.Click += (_, _) => ShowExportQueue();
         MenuUndo.Click += (_, _) => _projectController.Undo();
         MenuRedo.Click += (_, _) => _projectController.Redo();
     }

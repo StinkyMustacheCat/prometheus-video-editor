@@ -24,6 +24,7 @@ internal sealed class McpLiveHost : IDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly HashSet<Guid> _sessions = new();
     private Task? _loop;
+    private Task? _failureLoop;
     public event Action<JsonElement, object>? ReviewRequested;
     public event Action<string>? LogMessage;
 
@@ -35,13 +36,18 @@ internal sealed class McpLiveHost : IDisposable
         _mediaWork = new McpMediaWorkService(controller);
     }
 
-    public void Start() => _loop ??= Task.Run(ListenAsync);
+    public void Start()
+    {
+        _loop ??= Task.Run(ListenAsync);
+        _failureLoop ??= Task.Run(ListenExportFailuresAsync);
+    }
 
     public async Task StopAsync()
     {
         _mediaWork.CancelAll();
         _stop.Cancel();
         if (_loop != null) await _loop;
+        if (_failureLoop != null) await _failureLoop;
         _stop.Dispose();
     }
 
@@ -110,6 +116,34 @@ internal sealed class McpLiveHost : IDisposable
         }
     }
 
+    private async Task ListenExportFailuresAsync()
+    {
+        var stopping = _stop.Token;
+        while (!stopping.IsCancellationRequested)
+        {
+            try
+            {
+                using var pipe = new NamedPipeServerStream(PipeName + "-ExportFailures", PipeDirection.Out, 1,
+                    PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await pipe.WaitForConnectionAsync(stopping);
+                var notices = await Dispatcher.UIThread.InvokeAsync(() => _controller.ExportQueue.Failures.Select(failure => new
+                {
+                    event_id = failure.EventId, job_id = failure.JobId, revision = failure.Revision,
+                    failed_utc = failure.FailedUtc
+                }).ToArray());
+                using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true);
+                await writer.WriteLineAsync(JsonSerializer.Serialize(notices).AsMemory(), stopping);
+                await writer.FlushAsync(stopping);
+            }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
+            catch (IOException) when (!stopping.IsCancellationRequested)
+            {
+                try { await Task.Delay(250, stopping); }
+                catch (OperationCanceledException) { break; }
+            }
+        }
+    }
+
     private string RegisterClient(JsonElement packet)
     {
         var reported = McpJson.String(packet, "clientName");
@@ -161,7 +195,8 @@ internal sealed class McpLiveHost : IDisposable
         if (_controller.AnalysisWork.Active == null) return;
         var operation = McpJson.String(args, "operation");
         if (tool is "client_connected" or "get_state" or "inspect_clip" or "get_catalog" ||
-            tool is ("media_analysis" or "export_sequence") && operation is ("status" or "cancel") ||
+            tool == "media_analysis" && operation is ("status" or "cancel") ||
+            tool == "export_sequence" && operation is ("status" or "cancel" or "list" or "failures" or "ack_failure") ||
             tool == "project_file" && operation == "recoveries") return;
         _controller.AnalysisWork.EnsureIdle();
     }

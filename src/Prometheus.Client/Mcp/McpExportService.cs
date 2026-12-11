@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -13,38 +12,26 @@ namespace Prometheus.Client.Mcp;
 
 internal sealed class McpExportService(ProjectController controller)
 {
-    private readonly Dictionary<string, Job> _jobs = new();
-    private Job? _active;
+    private ExportQueueService Queue => controller.ExportQueue;
 
-    private sealed class Job
-    {
-        public string Id { get; } = Guid.NewGuid().ToString("N");
-        public required string OutputPath { get; init; }
-        public required string ProjectId { get; init; }
-        public required string SequenceId { get; init; }
-        public int Revision { get; init; }
-        public required ExportInspection Inspection { get; set; }
-        public required GpuExportOptions Options { get; init; }
-        public int? Width { get; init; }
-        public int? Height { get; init; }
-        public CancellationTokenSource Cancellation { get; } = new();
-        public string State { get; set; } = "queued";
-        public double Progress { get; set; }
-        public string? Error { get; set; }
-        public ExportEncoder? Encoder { get; set; }
-        public DateTime CreatedUtc { get; } = DateTime.UtcNow;
-        public DateTime? FinishedUtc { get; set; }
-    }
-
-    public async Task<object> ExecuteAsync(JsonElement args, CancellationToken cancellation = default) => (McpJson.String(args, "operation") ?? "preflight") switch
-    {
-        "preflight" => await PreflightAsync(args, cancellation),
-        "start" => await StartWithNoticeAsync(args, resume: false, cancellation),
-        "resume" => await StartWithNoticeAsync(args, resume: true, cancellation),
-        "status" => Describe(Find(args)),
-        "cancel" => Cancel(args),
-        _ => throw new ArgumentException("operation debe ser preflight, start, resume, status o cancel")
-    };
+    public async Task<object> ExecuteAsync(JsonElement args, CancellationToken cancellation = default) =>
+        (McpJson.String(args, "operation") ?? "preflight") switch
+        {
+            "preflight" => await PreflightAsync(args, cancellation),
+            "prepare" => await PrepareAsync(args, start: false, resume: false, cancellation),
+            "start" => await StartWithNoticeAsync(args, resume: false, cancellation),
+            "resume" => await StartWithNoticeAsync(args, resume: true, cancellation),
+            "list" => List(args),
+            "run_queue" => new { queued = Queue.StartPrepared() },
+            "status" => Describe(Queue.Find(JobId(args))),
+            "retry" => Describe(Queue.Retry(JobId(args))),
+            "cancel" => Describe(Queue.Cancel(JobId(args))),
+            "remove" => Remove(args),
+            "failures" => FailureList(),
+            "ack_failure" => new { acknowledged = Queue.Acknowledge(McpJson.String(args, "event_id")
+                ?? throw new ArgumentException("Falta event_id.")) },
+            _ => throw new ArgumentException("Operación de exportación desconocida.")
+        };
 
     private async Task<object> PreflightAsync(JsonElement args, CancellationToken cancellation)
     {
@@ -76,121 +63,63 @@ internal sealed class McpExportService(ProjectController controller)
     private async Task<object> StartWithNoticeAsync(JsonElement args, bool resume, CancellationToken cancellation)
     {
         var projectId = controller.CurrentProject.Id;
-        try { return await StartAsync(args, resume, cancellation); }
+        try { return await PrepareAsync(args, start: true, resume, cancellation); }
         catch (OperationCanceledException) { throw; }
         catch (Exception error)
         {
             if (controller.CurrentProject.Id != projectId) throw;
             if (McpJson.String(args, "output_path") is { Length: > 0 } path && Path.IsPathFullyQualified(path))
-                controller.ReportExportFailure(controller.CurrentProject.Id, path, error.Message);
-            else
-                controller.ReportNotice("mcp:export:setup", "Error de exportación MCP", error.Message);
+                controller.ReportExportFailure(projectId, path, error.Message);
+            else controller.ReportNotice("mcp:export:setup", "Error de exportación MCP", error.Message);
             throw;
         }
     }
 
-    private async Task<object> StartAsync(JsonElement args, bool resume, CancellationToken cancellation)
+    private async Task<object> PrepareAsync(JsonElement args, bool start, bool resume, CancellationToken cancellation)
     {
-        if (_active is { State: "queued" or "running" or "cancelling" })
-            throw new InvalidOperationException("Ya hay una exportación MCP en curso.");
-        var stateVersion = controller.StateVersion;
         var project = ProjectStore.Clone(controller.CurrentProject);
-        var sourceProjectPath = controller.ResourceProjectPath;
+        var projectPath = controller.CurrentProjectPath;
+        var resourcePath = controller.ResourceProjectPath;
         var path = McpJson.String(args, "output_path") ?? throw new ArgumentException("Falta output_path.");
-        var saved = resume ? await Task.Run(() => RecoverableExport.Find(path), cancellation)
-            ?? throw new InvalidOperationException("No hay una exportación guardada para ese destino.") : null;
-        if (args.TryGetProperty("expected_revision", out var expected) &&
-            (!expected.TryGetInt32(out var revision) || revision != (saved?.Revision ?? project.Revision)))
-            throw new InvalidOperationException("La revisión cambió; consulta de nuevo el montaje.");
+        if (!Path.IsPathFullyQualified(path)) throw new ArgumentException("Indica una ruta de salida absoluta.");
         var options = Options(args, project.ActiveSequence);
         if (resume && !SequenceExportService.SupportsRecovery(options.Format))
             throw new InvalidOperationException("La exportación recuperable está disponible para MP4 H.264.");
-        if (resume) options = saved!.Options with { Recoverable = true, Resume = true, Overwrite = options.Overwrite };
-        var inspection = saved == null ? await SequenceExportService.InspectAsync(project, sourceProjectPath, path, options, cancellation) :
-            new ExportInspection(saved.StartSeconds, saved.EndSeconds, [], []);
-        if (!inspection.Ready)
-            throw new InvalidOperationException(string.Join(Environment.NewLine, inspection.Issues));
-        cancellation.ThrowIfCancellationRequested();
-        if (controller.StateVersion != stateVersion || controller.CurrentProject.Id != project.Id ||
-            controller.CurrentProject.ActiveSequenceId != project.ActiveSequenceId)
-            throw new InvalidOperationException("El proyecto o montaje cambió durante la comprobación. Consulta el estado y repite la exportación.");
-        if (_active is { State: "queued" or "running" or "cancelling" })
-            throw new InvalidOperationException("Ya hay una exportación MCP en curso.");
-        var snapshot = project;
-        var job = new Job { OutputPath = Path.GetFullPath(path), ProjectId = saved?.ProjectId ?? project.Id,
-            SequenceId = saved?.SequenceId ?? project.ActiveSequenceId, Revision = saved?.Revision ?? project.Revision, Options = options,
-            Inspection = inspection, Width = options.Format == ExportFormat.Wav ? null : options.Width ?? project.ActiveSequence?.Width,
-            Height = options.Format == ExportFormat.Wav ? null : options.Height ?? project.ActiveSequence?.Height };
-        _jobs[job.Id] = job;
-        _active = job;
-        if (_jobs.Count > 20)
-        {
-            var oldest = _jobs.Values.Where(x => x != job && x.FinishedUtc != null)
-                .OrderBy(x => x.CreatedUtc).FirstOrDefault();
-            if (oldest != null) _jobs.Remove(oldest.Id);
-        }
-        controller.Transport.Pause();
-        var target = job.ProjectId == project.Id ? controller.CaptureHistoryTarget() with { Revision = job.Revision } : null;
-        if (target != null)
-            controller.RecordAction(target, resume ? "Reanudar exportación" : "Iniciar exportación", Path.GetFileName(job.OutputPath));
-        _ = RunAsync(job, snapshot, sourceProjectPath, target);
-        return Describe(job);
+        var revision = project.Revision;
+        if (resume)
+            revision = (await Task.Run(() => RecoverableExport.Find(path), cancellation))?.Revision
+                ?? throw new InvalidOperationException("No hay una exportación guardada para ese destino.");
+        if (args.TryGetProperty("expected_revision", out var expected) &&
+            (!expected.TryGetInt32(out var expectedRevision) || revision != expectedRevision))
+            throw new InvalidOperationException("La revisión cambió. Consulta de nuevo el montaje.");
+
+        return Describe(await Queue.PrepareAsync(project, resourcePath, projectPath, path,
+            options with { Resume = resume }, start, cancellation));
     }
 
-    private async Task RunAsync(Job job, Project snapshot, string? projectPath, ProjectController.HistoryTarget? target)
+    private object List(JsonElement args)
     {
-        job.State = "running";
-        try
-        {
-            var progress = new Progress<double>(fraction => job.Progress = Math.Clamp(fraction, 0, 1));
-            var result = await Task.Run(() => SequenceExportService.ExportGpuAsync(snapshot, job.OutputPath,
-                projectPath, progress: progress, cancellation: job.Cancellation.Token, options: job.Options),
-                job.Cancellation.Token);
-            job.Progress = 1;
-            job.Encoder = result.Encoder;
-            job.Inspection = job.Inspection with { Warnings = result.Warnings };
-            job.State = "completed";
-            controller.ReportStatus("Exportación MCP terminada: " + Path.GetFileName(job.OutputPath));
-            if (target != null)
-                controller.RecordAction(target, "Exportar montaje", Path.GetFileName(job.OutputPath));
-        }
-        catch (OperationCanceledException)
-        {
-            job.State = "cancelled";
-            if (target != null)
-                controller.RecordAction(target, job.Options.Recoverable ? "Pausar exportación" : "Cancelar exportación",
-                    Path.GetFileName(job.OutputPath));
-        }
-        catch (Exception error)
-        {
-            job.State = "failed";
-            job.Error = error.Message;
-            controller.ReportExportFailure(job.ProjectId, job.OutputPath, error.Message, target, job.Options.Format);
-        }
-        finally
-        {
-            job.FinishedUtc = DateTime.UtcNow;
-            job.Cancellation.Dispose();
-            if (_active == job) _active = null;
-        }
+        var offset = args.TryGetProperty("offset", out var start) && start.TryGetInt32(out var from) ? Math.Max(0, from) : 0;
+        var limit = args.TryGetProperty("limit", out var count) && count.TryGetInt32(out var size) ? Math.Clamp(size, 1, 100) : 30;
+        return new { available = Queue.AvailabilityError == null, availability_error = Queue.AvailabilityError,
+            total = Queue.Jobs.Count, jobs = Queue.Jobs.Skip(offset).Take(limit).Select(Describe).ToArray() };
     }
 
-    private object Cancel(JsonElement args)
+    private object Remove(JsonElement args)
     {
-        var job = Find(args);
-        if (job.State is "queued" or "running")
-        {
-            job.State = "cancelling";
-            job.Cancellation.Cancel();
-        }
-        return Describe(job);
+        Queue.Remove(JobId(args));
+        return new { removed = true };
     }
 
-    private Job Find(JsonElement args)
-    {
-        var id = McpJson.String(args, "job_id") ?? throw new ArgumentException("Falta job_id.");
-        return _jobs.TryGetValue(id, out var job) ? job : throw new ArgumentException("Exportación no encontrada.");
-    }
+    private object FailureList() => new { total = Queue.Failures.Count,
+        failures = Queue.Failures.Take(100).Select(failure => new
+        {
+            event_id = failure.EventId, job_id = failure.JobId, revision = failure.Revision,
+            failed_utc = failure.FailedUtc, error = failure.Error
+        }).ToArray() };
+
+    private static string JobId(JsonElement args) =>
+        McpJson.String(args, "job_id") ?? throw new ArgumentException("Falta job_id.");
 
     private static GpuExportOptions Options(JsonElement args, Sequence? sequence)
     {
@@ -210,13 +139,11 @@ internal sealed class McpExportService(ProjectController controller)
             null or "auto" => ExportEncoder.Automatic, "gpu" => ExportEncoder.Gpu, "cpu" => ExportEncoder.Cpu,
             _ => throw new ArgumentException("encoder debe ser auto, gpu o cpu.")
         };
-        int Bitrate(string key, int fallback) => !args.TryGetProperty(key, out var value) ? fallback :
-            value.TryGetInt32(out var number) ? number : throw new ArgumentException($"{key} debe ser entero.");
-        return new(marked, Bitrate("video_bitrate_mbps", 12), Bitrate("audio_bitrate_kbps", 192),
+        return new(marked, OptionalInteger("video_bitrate_mbps") ?? 12, OptionalInteger("audio_bitrate_kbps") ?? 192,
             format, encoder, McpJson.Bool(args, "allow_offline"), McpJson.Bool(args, "overwrite"),
-            McpJson.Bool(args, "recoverable"), Width: OptionalDimension("width"), Height: OptionalDimension("height"));
+            McpJson.Bool(args, "recoverable"), Width: OptionalInteger("width"), Height: OptionalInteger("height"));
 
-        int? OptionalDimension(string key) => !args.TryGetProperty(key, out var value) ? null :
+        int? OptionalInteger(string key) => !args.TryGetProperty(key, out var value) ? null :
             value.TryGetInt32(out var number) ? number : throw new ArgumentException($"{key} debe ser entero.");
     }
 
@@ -226,10 +153,10 @@ internal sealed class McpExportService(ProjectController controller)
         substitution = warning.Substitution, start_seconds = warning.StartSeconds, end_seconds = warning.EndSeconds
     }).ToArray();
 
-    private static object Describe(Job job) => new { job_id = job.Id, state = job.State,
-        progress = job.Progress, output_path = job.OutputPath, project_id = job.ProjectId,
-        sequence_id = job.SequenceId, revision = job.Revision, error = job.Error,
-        width = job.Width, height = job.Height,
+    private object Describe(ExportQueueJob job) => new { job_id = job.Id, state = job.State,
+        progress = Queue.Progress(job), output_path = job.OutputPath, project_id = job.ProjectId, project_name = job.ProjectName,
+        sequence_id = job.SequenceId, sequence_name = job.SequenceName, revision = job.Revision, error = job.Error,
+        width = job.Width, height = job.Height, format = job.Options.Format.ToString().ToLowerInvariant(),
         encoder = job.Encoder?.ToString().ToLowerInvariant(), warnings = Warnings(job.Inspection),
         recovery_directory = job.Options.Recoverable && job.State != "completed" ? RecoverableExport.Folder(job.OutputPath) : null,
         start_seconds = job.Inspection.StartSeconds, end_seconds = job.Inspection.EndSeconds,

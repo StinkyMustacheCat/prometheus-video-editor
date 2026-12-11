@@ -16,6 +16,14 @@ En 3.22.2, `get_state` con `scope: "processing"` devuelve hardware, selección p
 
 Desde 3.22.3, `media_analysis` abre la ventana de progreso para `whisper` y `sam_track`. Solo se admite uno de estos análisis a la vez. Prometheus pausa el transporte y bloquea las órdenes de edición durante el análisis. El usuario puede cancelarlo en la ventana y MCP puede consultar su `job_id` o cancelar con `operation: "cancel"`. Espera un estado final antes de editar o iniciar otro análisis. Las consultas de estado, catálogo e inspección siguen disponibles.
 
+## Cola de exportación
+
+- Llama a `export_sequence` con `operation: "prepare"`, `output_path` absoluto y, cuando se haya consultado el montaje, `expected_revision`. Puedes fijar el formato y el rango. El resultado `prepared` significa que el trabajo quedó guardado.
+- `list` consulta la cola. `run_queue` inicia los preparados y los que quedaron en espera. La cola exporta de uno en uno y pasa al siguiente si alguno falla. Cada trabajo usa la revisión capturada al prepararlo y las rutas de sus medios.
+- `status`, `cancel`, `retry` y `remove` usan `job_id`. Al reabrir el editor, el trabajo que se estaba ejecutando aparece como `interrupted`. Un MP4 recuperable puede continuar desde los tramos guardados. Usa `retry` para ese trabajo y `run_queue` para continuar con el resto.
+- Durante una sesión MCP inicializada, el puente envía un mensaje `notifications/message` de nivel `error` por cada fallo pendiente. El aviso incluye `event_id` y `job_id`. El puente envía el aviso por su cuenta. El cliente decide cómo mostrarlo o si activa un agente.
+- `failures` devuelve la causa de los avisos pendientes y `ack_failure` con `event_id` los marca como revisados. Puedes consultarlos al reconectar. Los trabajos completados y los cancelados se consultan desde la cola.
+
 ## Proxy con alfa
 
 Para generar un proxy con alfa en segundo plano, inicia `media_analysis` con `kind: "alpha_proxy"` y el `clip_id` de un MOV original local. Las operaciones `status` y `cancel` usan el `job_id`. El resultado informa las dimensiones y el número de fotogramas. El proxy vive en la caché local y se utiliza únicamente al reproducir con calidad Automática.
