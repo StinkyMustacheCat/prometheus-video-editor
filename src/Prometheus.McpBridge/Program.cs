@@ -36,7 +36,7 @@ public static async Task Main()
                             ? requested.GetString()! : "2025-11-25",
                     capabilities = new { tools = new { listChanged = false }, logging = new { } },
                     serverInfo = new { name = "prometheus-v3-2",
-                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.28.0" }
+                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.28.1" }
                 }),
                 "ping" => Result(id, new { }),
                 "logging/setLevel" => SetLogLevel(id, root, ref logLevel),
