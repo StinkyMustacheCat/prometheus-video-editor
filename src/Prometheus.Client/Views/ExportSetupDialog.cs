@@ -307,14 +307,14 @@ internal sealed class ExportSetupDialog : Window
         }
         cancellation.ThrowIfCancellationRequested();
         double? prepared = null;
-        if (inspection.Ready && !request.Options.Recoverable && request.Options.Format == ExportFormat.Mp4 &&
-            PrerenderSettings.Load().Enabled && Directory.Exists(H264PrerenderCache.Root))
+        if (inspection.Ready && !request.Options.Recoverable && PrerenderPlan.Supports(request.Options.Format) &&
+            PrerenderSettings.Load().Enabled && Directory.Exists(PrerenderCache.Root))
         {
             var output = ExportPresentation.OutputSequence(_sequence, request.Options);
             var spans = PrerenderPlan.Build(_project, _projectPath, media!, output, request.Options,
                 inspection.StartSeconds, inspection.EndSeconds);
             if (spans.Count > 0)
-                prepared = spans.Where(span => H264PrerenderCache.Find(span) != null).Sum(span => span.Frames) /
+                prepared = spans.Where(span => PrerenderCache.Find(span, request.Options.Format) != null).Sum(span => span.Frames) /
                     (double)spans.Sum(span => span.Frames);
         }
         return new Validation(issue.Length == 0 ? request : null, issue, inspection, Space: space, PreparedVideo: prepared);

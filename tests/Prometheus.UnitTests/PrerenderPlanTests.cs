@@ -44,6 +44,17 @@ public class PrerenderPlanTests
         Assert.Equal(changed.Select(span => span.Key), differentAudio.Select(span => span.Key));
         Assert.DoesNotContain(differentVideo, span => changed.Any(old => old.Key == span.Key));
 
+        var proRes = new PrerenderSettings(Format: ExportFormat.ProRes4444, Encoder: ExportEncoder.Gpu, VideoMbps: 24)
+            .Options(sequence);
+        Assert.Equal(ExportFormat.Mp4, new PrerenderSettings().Options(sequence).Format);
+        Assert.Equal(ExportEncoder.Cpu, proRes.Encoder);
+        var alpha = Build(proRes, 0, 12);
+        Assert.Equal(changed.Select(span => (span.FirstFrame, span.Frames, span.Heavy)),
+            alpha.Select(span => (span.FirstFrame, span.Frames, span.Heavy)));
+        Assert.DoesNotContain(alpha, span => changed.Any(old => old.Key == span.Key));
+        Assert.Equal(alpha.Select(span => span.Key), Build(proRes with { Encoder = ExportEncoder.Automatic,
+            VideoBitrateMbps = 18 }, 0, 12).Select(span => span.Key));
+
         IReadOnlyList<PrerenderSpan> Build(GpuExportOptions profile, double start, double end) =>
             PrerenderPlan.Build(project, null, new ExportMediaPlan(project, null, start, end, false, planAudio: false),
                 ExportPresentation.OutputSequence(sequence, profile), profile, start, end);

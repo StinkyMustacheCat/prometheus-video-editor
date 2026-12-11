@@ -19,6 +19,8 @@ internal static class PrerenderPlan
     // Preserve cache keys across UI and scheduling releases. Bump this when rendered pixels change.
     private const string RenderVersion = "3.29.0.0";
 
+    internal static bool Supports(ExportFormat format) => format is ExportFormat.Mp4 or ExportFormat.ProRes4444;
+
     internal static IOrderedEnumerable<PrerenderSpan> Prioritize(IEnumerable<PrerenderSpan> spans) =>
         spans.OrderByDescending(span => span.Heavy).ThenBy(span => span.FirstFrame);
     private sealed record Input(Clip Clip, bool Heavy, string Signature);
@@ -29,7 +31,7 @@ internal static class PrerenderPlan
     {
         var design = project.ActiveSequence!;
         var fps = design.Fps.Seconds;
-        if (options.Format != ExportFormat.Mp4 || fps <= 0 || end <= start) return [];
+        if (!Supports(options.Format) || fps <= 0 || end <= start) return [];
         var frames = FrameAt(end);
         if (frames == 0) return [];
 
@@ -75,15 +77,20 @@ internal static class PrerenderPlan
             design.SubtitleAnimation, design.DurationSeconds, Effects = SubtitleTrack.Find(design)?.Effects,
             Transcript = SubtitleAnimation.BuildTranscript(project)
         }) : null;
+        var alpha = options.Format == ExportFormat.ProRes4444;
         var profile = Fingerprint(new
         {
             Schema = 1, Version = RenderVersion,
             Project = project.Id, Montage = design.Id, design.Width, design.Height, design.ColorSpace,
-            OutputWidth = output.Width, OutputHeight = output.Height, output.Fps, options.VideoBitrateMbps, options.Encoder,
+            OutputWidth = output.Width, OutputHeight = output.Height, output.Fps,
+            VideoBitrateMbps = alpha ? 0 : options.VideoBitrateMbps,
+            Encoder = alpha ? ExportEncoder.Cpu : options.Encoder,
             FFmpeg = Stamp(LocalMediaService.Tool("ffmpeg"), includePath: false),
-            Engine = ProcessingService.Resolve(ProcessingFunction.H264,
+            Engine = alpha ? "prores_ks" : ProcessingService.Resolve(ProcessingFunction.H264,
                 options.Encoder == ExportEncoder.Cpu ? "cpu" : null).Signature
         });
+        // Keep the H.264 keys from older versions byte-for-byte compatible.
+        if (alpha) profile = Fingerprint(new { profile, options.Format });
 
         var boundaries = new SortedSet<int> { 0, frames };
         foreach (var input in inputs)

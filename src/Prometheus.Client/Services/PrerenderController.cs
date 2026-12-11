@@ -216,7 +216,7 @@ internal sealed class PrerenderController
         var media = new ExportMediaPlan(project, path, 0, design.DurationSeconds, false, token, planAudio: false);
         return PrerenderPlan.Build(project, path, media, output, options, 0, design.DurationSeconds)
             .Where(span => span.HasPicture)
-            .Select(span => new PrerenderBar(span, H264PrerenderCache.Find(span) != null)).ToArray();
+            .Select(span => new PrerenderBar(span, PrerenderCache.Find(span, options.Format) != null)).ToArray();
     }
 
     internal async Task StartManualAsync(bool heavyOnly, string[] selected)
@@ -252,7 +252,8 @@ internal sealed class PrerenderController
         _timer.Stop();
         _render = new CancellationTokenSource();
         _automaticRun = automatic;
-        _controller.ReportStatus(automatic ? "Prerender en reposo · preparando H.264…" : "Preparando prerender H.264…");
+        _controller.ReportStatus(automatic ? $"Prerender en reposo · preparando {Settings.FormatLabel}…" :
+            $"Preparando prerender {Settings.FormatLabel}…");
         Changed?.Invoke();
         _work = RunAsync(project, _controller.ResourceProjectPath, Settings, automatic, heavyOnly, selected, _render);
     }
@@ -283,7 +284,7 @@ internal sealed class PrerenderController
                 var scope = automatic ? [] : SelectedRanges(design, selected);
                 var requested = PrerenderPlan.Prioritize(spans.Where(span => span.HasPicture && (!heavyOnly || span.Heavy) &&
                     (scope.Length == 0 || scope.Any(range => span.Start < range.End && span.End > range.Start)) &&
-                    H264PrerenderCache.Find(span) == null)).ToArray();
+                    PrerenderCache.Find(span, options.Format) == null)).ToArray();
                 var available = requested.Where(span => !media!.Warnings.Any(w => w.Kind == "video" &&
                     w.StartSeconds < span.End && w.EndSeconds > span.Start)).ToArray();
                 if (available.Length == 0 && requested.Length > 0)
@@ -291,7 +292,7 @@ internal sealed class PrerenderController
                 if (available.Length > 0)
                 {
                     var heavyKeys = spans.Where(span => span.HasPicture && span.Heavy).Select(span => span.Key);
-                    await SequenceExportService.PrerenderH264Async(project, path, output, media!, available, heavyKeys,
+                    await SequenceExportService.PrerenderAsync(project, path, output, media!, available, heavyKeys,
                         options, settings.DiskMiB * 1024L * 1024, progress.Report, source.Token);
                 }
                 return (Done: available.Length, Missing: requested.Length - available.Length);

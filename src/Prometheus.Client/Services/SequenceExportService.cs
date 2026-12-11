@@ -122,13 +122,13 @@ public static class SequenceExportService
         _ => ".mp4"
     };
 
-    internal static async Task PrerenderH264Async(Project snapshot, string? projectPath, Sequence output,
+    internal static async Task PrerenderAsync(Project snapshot, string? projectPath, Sequence output,
         ExportMediaPlan media, IReadOnlyList<PrerenderSpan> spans, IEnumerable<string> heavyKeys,
         GpuExportOptions options, long budget, Action<PrerenderSpan> finished, CancellationToken cancellation)
     {
         if (!await ExportSlot.WaitAsync(0, cancellation))
             throw new InvalidOperationException("Ya hay una exportación o un prerender en curso.");
-        try { await H264PrerenderCache.RenderAsync(snapshot, projectPath, output, media,
+        try { await PrerenderCache.RenderAsync(snapshot, projectPath, output, media,
             spans, heavyKeys, options, budget, finished, cancellation); }
         finally { ExportSlot.Release(); }
     }
@@ -179,8 +179,8 @@ public static class SequenceExportService
             var fps = sequence.Fps.Seconds;
             var duration = inspection.EndSeconds - inspection.StartSeconds;
             var frames = checked((int)Math.Ceiling(duration * fps - 0.000001));
-            if (options.Format == ExportFormat.Mp4 && PrerenderSettings.Load().Enabled &&
-                await H264PrerenderCache.TryExportAsync(project, projectPath, sequence, media, inspection, options,
+            if (PrerenderPlan.Supports(options.Format) && PrerenderSettings.Load().Enabled &&
+                await PrerenderCache.TryExportAsync(project, projectPath, sequence, media, inspection, options,
                     tempAudio, tempOutput, progress, validateProject, cancellation) is { } reused)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -226,7 +226,7 @@ public static class SequenceExportService
         Sequence sequence, ExportEncoder requested, int videoRate, string tempVideo,
         double timelineStart, int firstFrame, int frames, Action<double>? report,
         Action? validateProject, CancellationToken cancellation, bool independentSegment = false,
-        ExportFormat format = ExportFormat.Mp4, string? requiredBackend = null)
+        ExportFormat format = ExportFormat.Mp4, string? requiredBackend = null, long? byteLimit = null)
     {
         var fps = sequence.Fps.Seconds;
         var hevc = format == ExportFormat.Hevc;
@@ -379,7 +379,8 @@ public static class SequenceExportService
             else if (proRes) Add("-profile:v", "2");
             else Add("-preset", amf ? "quality" : hardware ? "p5" : "veryfast",
                 "-b:v", videoRate.ToString(CultureInfo.InvariantCulture));
-            if (independentSegment) Add("-bf", "0");
+            if (independentSegment && !proRes) Add("-bf", "0");
+            if (byteLimit is { } maximum) Add("-fs", maximum.ToString(CultureInfo.InvariantCulture));
             Add("-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv", tempVideo);
             using var process = new Process { StartInfo = info };
             try

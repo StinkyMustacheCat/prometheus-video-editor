@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.31.0
+
+- Ajustes de prerenderización ofrece ProRes 4444 en MOV con canal alfa para el prerender manual y en reposo. H.264 sigue siendo el formato predeterminado.
+- La exportación MOV ProRes 4444 reutiliza los tramos compatibles sin volver a codificar el vídeo ni perder la transparencia.
+
 ## 3.30.0
 
 - El prerender H.264 en reposo se puede desactivar desde sus ajustes. La espera base es de cinco segundos y aumenta con las ediciones seguidas. La edición, reproducción, exportación y análisis tienen prioridad.

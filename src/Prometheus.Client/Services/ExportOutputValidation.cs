@@ -60,6 +60,8 @@ internal static class ExportOutputValidation
                 video.GetProperty("height").GetInt32() != sequence.Height ||
                 !int.TryParse(Text(video, "nb_frames"), out var count) || count != frames)
                 throw new IOException("El vídeo exportado no contiene las dimensiones o los fotogramas esperados.");
+            if (format == ExportFormat.ProRes4444 && !HasProRes4444Alpha(video))
+                throw new IOException("El vídeo ProRes 4444 no contiene el canal alfa esperado.");
             if (!RateEquals(Text(video, "avg_frame_rate"), sequence))
                 throw new IOException("La frecuencia de fotogramas exportada no coincide con el montaje.");
             var videoDuration = Number(video, "duration");
@@ -70,6 +72,10 @@ internal static class ExportOutputValidation
         if (formatDuration == null || Math.Abs(formatDuration.Value - duration) > .15 + 1 / sequence.Fps.Seconds)
             throw new IOException("La duración del archivo exportado no coincide con el intervalo.");
     }
+
+    internal static bool HasProRes4444Alpha(JsonElement video) => Text(video, "codec_name") == "prores" &&
+        Text(video, "profile") == "4444" && Text(video, "codec_tag_string") == "ap4h" &&
+        Text(video, "pix_fmt")?.StartsWith("yuva444p", StringComparison.Ordinal) == true;
 
     internal static bool RateEquals(string? text, Sequence sequence)
     {
