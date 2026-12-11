@@ -90,7 +90,7 @@ public static class RollEditOperations
 
         var video = sequence.VideoTransitions.Where(t => VideoTransitionOperations.Window(sequence, t) is { } w &&
             w.Left.TrackId == left.TrackId && VideoTransitionOperations.MaximumFrames(project, sequence,
-                t.LeftClipId, t.RightClipId, t.Kind, t.Mgt) >= t.DurationFrames).ToArray();
+                t.LeftClipId, t.RightClipId, t.Kind, t.Mgt, t.RepeatEdgeFrames) >= t.DurationFrames).ToArray();
         double before = 0, after = 0;
         foreach (var transition in video.Where(t => t.LeftClipId == leftId && t.RightClipId == rightId))
         {
@@ -98,7 +98,7 @@ public static class RollEditOperations
             var b = window.BeforeFrames / window.Fps;
             var a = (transition.DurationFrames - window.BeforeFrames) / window.Fps;
             before = Math.Max(before, b); after = Math.Max(after, a);
-            if (transition.Kind == VideoTransitionOperations.Dissolve || transition.Mgt != null)
+            if (VideoTransitionOperations.UsesSourceHandles(transition.Kind, transition.Mgt, transition.RepeatEdgeFrames))
             {
                 low = Math.Max(low, b - VideoTransitionOperations.SourceHandle(project, right, before: true));
                 high = Math.Min(high, VideoTransitionOperations.SourceHandle(project, left, before: false) - a);
@@ -152,7 +152,8 @@ public static class RollEditOperations
             var candidate = new Sequence { Fps = sequence.Fps, Tracks = sequence.Tracks,
                 Clips = sequence.Clips.Select(c => c.Id == leftId ? l : c.Id == rightId ? r : c).ToList(),
                 VideoTransitions = sequence.VideoTransitions, AudioTransitions = sequence.AudioTransitions };
-            return video.All(t => VideoTransitionOperations.MaximumFrames(project, candidate, t.LeftClipId, t.RightClipId, t.Kind, t.Mgt) >= t.DurationFrames) &&
+            return video.All(t => VideoTransitionOperations.MaximumFrames(project, candidate, t.LeftClipId, t.RightClipId,
+                    t.Kind, t.Mgt, t.RepeatEdgeFrames) >= t.DurationFrames) &&
                 audio.All(t => AudioTransitionOperations.MaximumSeconds(project, candidate, t.Kind, t.ClipId, t.RightClipId) + 1e-9 >= t.DurationSeconds);
         }
     }

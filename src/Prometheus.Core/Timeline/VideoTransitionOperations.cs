@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using Prometheus.Core.Model;
+using Prometheus.Core.Primitives;
 
 namespace Prometheus.Core.Timeline;
 
@@ -38,6 +39,9 @@ public static class VideoTransitionOperations
 
     public static string Name(VideoTransition transition) => transition.Mgt?.Name ?? Name(transition.Kind);
 
+    public static bool UsesSourceHandles(string kind, MgtGpuTransition? mgt, bool repeatEdgeFrames = false) =>
+        mgt != null || (kind == Dissolve && !repeatEdgeFrames);
+
     public static bool IsCut(Clip left, Clip right) => left.Id != right.Id && left.TrackId == right.TrackId &&
         Math.Abs(left.EndSeconds - right.TimelineStart.Seconds) <= AdjacencyTolerance;
 
@@ -54,11 +58,11 @@ public static class VideoTransitionOperations
     }
 
     public static int MaximumFrames(Project project, Sequence sequence, string leftId, string rightId, string kind,
-        MgtGpuTransition? mgt = null) =>
-        MaximumFrames(project, sequence, leftId, rightId, kind, sequence.VideoTransitions, mgt);
+        MgtGpuTransition? mgt = null, bool repeatEdgeFrames = false) =>
+        MaximumFrames(project, sequence, leftId, rightId, kind, sequence.VideoTransitions, mgt, repeatEdgeFrames);
 
     private static int MaximumFrames(Project project, Sequence sequence, string leftId, string rightId,
-        string kind, IEnumerable<VideoTransition> others, MgtGpuTransition? mgt)
+        string kind, IEnumerable<VideoTransition> others, MgtGpuTransition? mgt, bool repeatEdgeFrames)
     {
         if ((!Supports(kind) && mgt?.Id != kind) || !TryPair(sequence, leftId, rightId, out var left, out var right)) return 0;
         if (PlaceholderService.IsPlaceholder(project.Assets.FirstOrDefault(a => a.Id == left.AssetId)) ||
@@ -67,7 +71,7 @@ public static class VideoTransitionOperations
         var cut = right.TimelineStart.Seconds;
         var beforeRoom = Math.Min(left.Duration.Seconds, cut);
         var afterRoom = right.Duration.Seconds;
-        if (kind == Dissolve || mgt != null)
+        if (UsesSourceHandles(kind, mgt, repeatEdgeFrames))
         {
             beforeRoom = Math.Min(beforeRoom, SourceHandle(project, right, before: true));
             afterRoom = Math.Min(afterRoom, SourceHandle(project, left, before: false));
@@ -88,23 +92,28 @@ public static class VideoTransitionOperations
     }
 
     public static VideoTransition Apply(Project project, string leftId, string rightId,
-        string kind, int? durationFrames = null, MgtGpuTransition? mgt = null)
+        string kind, int? durationFrames = null, MgtGpuTransition? mgt = null, bool? repeatEdgeFrames = null) =>
+        Apply(project, project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo."),
+            leftId, rightId, kind, durationFrames, mgt, repeatEdgeFrames);
+
+    public static VideoTransition Apply(Project project, Sequence sequence, string leftId, string rightId,
+        string kind, int? durationFrames = null, MgtGpuTransition? mgt = null, bool? repeatEdgeFrames = null)
     {
-        var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         if (!TryPair(sequence, leftId, rightId, out var left, out _))
             throw new InvalidOperationException("La transición necesita un corte entre dos clips de la misma pista de video.");
         if (sequence.Tracks.Any(track => track.Id == left.TrackId && track.Locked))
             throw new InvalidOperationException("Desbloquea la pista para editar la transición.");
         mgt?.Validate();
+        var transition = sequence.VideoTransitions.FirstOrDefault(t => t.LeftClipId == leftId && t.RightClipId == rightId);
+        var repeat = kind == Dissolve && mgt == null && (repeatEdgeFrames ?? transition?.RepeatEdgeFrames ?? false);
         var min = MinimumFrames(kind, sequence.Fps.Seconds, mgt);
-        var max = MaximumFrames(project, sequence, leftId, rightId, kind, mgt);
+        var max = MaximumFrames(project, sequence, leftId, rightId, kind, mgt, repeat);
         if (max < min)
             throw new InvalidOperationException(mgt != null
                 ? "La transición MGT necesita margen de video antes y después del corte."
-                : kind == Dissolve
-                ? "La disolvencia necesita fotogramas disponibles después del clip saliente y antes del entrante, además de espacio entre transiciones. Prueba un fundido por negro o blanco."
-                : "No hay espacio suficiente alrededor del corte para este fundido.");
-        var transition = sequence.VideoTransitions.FirstOrDefault(t => t.LeftClipId == leftId && t.RightClipId == rightId);
+                : kind == Dissolve && !repeat
+                ? "La disolvencia necesita margen de origen y espacio entre transiciones. Prueba «Disolvencia con fotogramas repetidos»."
+                : "No hay espacio suficiente alrededor del corte para esta transición.");
         var defaultFrames = (int)Math.Round(sequence.Fps.Seconds * (mgt?.Recommended.Duration ?? 0.5));
         var requested = durationFrames ?? (transition?.Kind == kind ? transition.DurationFrames : defaultFrames);
         if (transition == null)
@@ -115,6 +124,7 @@ public static class VideoTransitionOperations
         if (transition.Mgt?.Id != mgt?.Id) transition.MgtOverrides.Clear();
         transition.Kind = kind;
         transition.Mgt = mgt;
+        transition.RepeatEdgeFrames = repeat;
         transition.DurationFrames = Math.Clamp(requested, min, max);
         return transition;
     }
@@ -147,15 +157,33 @@ public static class VideoTransitionOperations
         }
     }
 
-    public static void CopyBetween(Sequence source, Sequence destination, IReadOnlyDictionary<string, string> clips)
+    internal static double SampleTime(Project project, VideoTransitionFrame frame, Clip clip)
     {
-        var rate = Math.Max(1, destination.Fps.Seconds) / Math.Max(1, source.Fps.Seconds);
+        if (!frame.Window.Transition.RepeatEdgeFrames) return frame.Time;
+        if (frame.Time < clip.TimelineStart.Seconds)
+            return Math.Max(frame.Time, clip.TimelineStart.Seconds - SourceHandle(project, clip, before: true));
+        if (frame.Time < clip.EndSeconds - Epsilon) return frame.Time;
+        var end = clip.EndSeconds + SourceHandle(project, clip, before: false);
+        if (frame.Time < end - Epsilon) return frame.Time;
+        // Find the last sample on the transition's frame grid before the exclusive source end.
+        var fps = frame.Window.Fps;
+        var last = Math.Ceiling((end - frame.Window.Cut) * fps - Epsilon) - 1;
+        return Math.Max(clip.TimelineStart.Seconds, frame.Window.Cut + last / fps);
+    }
+
+    public static Sequence NestedSequence(NestedContent content, Rational fps) =>
+        new() { Tracks = content.Tracks, Clips = content.Clips, VideoTransitions = content.VideoTransitions, Fps = fps };
+
+    public static void CopyBetween(Sequence source, Sequence destination, IReadOnlyDictionary<string, string> clips,
+        double sourceSpeed = 1)
+    {
+        var rate = Math.Max(1, destination.Fps.Seconds) / Math.Max(1, source.Fps.Seconds) / sourceSpeed;
         foreach (var transition in source.VideoTransitions.ToArray())
         {
             if (!clips.TryGetValue(transition.LeftClipId, out var left) ||
                 !clips.TryGetValue(transition.RightClipId, out var right)) continue;
             destination.VideoTransitions.Add(new VideoTransition { LeftClipId = left, RightClipId = right,
-                Kind = transition.Kind, Mgt = transition.Mgt,
+                Kind = transition.Kind, Mgt = transition.Mgt, RepeatEdgeFrames = transition.RepeatEdgeFrames,
                 MgtOverrides = new Dictionary<string, System.Text.Json.JsonElement>(transition.MgtOverrides),
                 DurationFrames = Math.Max(MinimumFrames(transition.Kind, destination.Fps.Seconds, transition.Mgt),
                     (int)Math.Min(int.MaxValue / 2, Math.Round(transition.DurationFrames * rate))) });
@@ -164,13 +192,37 @@ public static class VideoTransitionOperations
 
     public static void Reconcile(Project project, Sequence sequence)
     {
+        ReconcileLevel(project, sequence);
+        foreach (var clip in sequence.Clips)
+            if (clip.NestedContent is { } content)
+                ReconcileNested(project, content, sequence.Fps, 1);
+    }
+
+    private static void ReconcileNested(Project project, NestedContent content, Rational fps, int depth)
+    {
+        if (depth >= 16) return;
+        if (content.VideoTransitions.Count > 0)
+        {
+            var scope = NestedSequence(content, fps);
+            ReconcileLevel(project, scope);
+            content.VideoTransitions = scope.VideoTransitions;
+        }
+        foreach (var clip in content.Clips)
+            if (clip.NestedContent is { } child)
+                ReconcileNested(project, child, fps, depth + 1);
+    }
+
+    private static void ReconcileLevel(Project project, Sequence sequence)
+    {
         if (sequence.VideoTransitions.Count == 0) return;
         var valid = new List<VideoTransition>();
         foreach (var transition in sequence.VideoTransitions.OrderBy(t => Window(sequence, t)?.Cut ?? double.MaxValue))
         {
             if (valid.Any(t => t.LeftClipId == transition.LeftClipId && t.RightClipId == transition.RightClipId)) continue;
             var minimum = MinimumFrames(transition.Kind, sequence.Fps.Seconds, transition.Mgt);
-            var maximum = MaximumFrames(project, sequence, transition.LeftClipId, transition.RightClipId, transition.Kind, valid, transition.Mgt);
+            if (transition.Kind != Dissolve || transition.Mgt != null) transition.RepeatEdgeFrames = false;
+            var maximum = MaximumFrames(project, sequence, transition.LeftClipId, transition.RightClipId, transition.Kind,
+                valid, transition.Mgt, transition.RepeatEdgeFrames);
             if (transition.DurationFrames < minimum || maximum < minimum) continue;
             transition.DurationFrames = Math.Min(transition.DurationFrames, maximum);
             valid.Add(transition);

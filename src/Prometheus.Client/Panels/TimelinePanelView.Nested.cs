@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Prometheus.Client.Services;
 using Prometheus.Client.Timeline;
 using Prometheus.Core.Timeline;
 
@@ -65,8 +66,39 @@ public partial class TimelinePanelView
         editor.ChildPropertiesRequested += childId => _ = EditNestedChildPropertiesAsync(editor.OuterId, childId);
         editor.ChildInspectorRequested += childId => _controller?.SetSelectedClip(childId, editor.OuterId);
         editor.NestedPeerSelected += childId => editor.ExpandChild(childId);
+        editor.TransitionNotice += message => _controller?.ReportStatus(message);
+        editor.VideoTransitionMenuRequested += cut =>
+        {
+            if (editor.OuterId is not { } outerId) return;
+            var current = cut.Scope.VideoTransitions.FirstOrDefault(t => t.LeftClipId == cut.Left.Id && t.RightClipId == cut.Right.Id);
+            if (cut.Track.Locked)
+            {
+                ShowMenu(editor, [new MenuItem { Header = "Minipista bloqueada", IsEnabled = false }]);
+                return;
+            }
+            var choices = TransitionMenuChoices((transition, repeat) =>
+                EditNestedVideoTransition(outerId, cut, transition, repeat));
+            if (current == null) ShowMenu(editor, choices);
+            else ShowMenu(editor, [
+                Submenu("Cambiar transición", choices),
+                Menu("Quitar transición", () => EditNestedVideoTransition(outerId, cut, null, null))
+            ]);
+        };
+        editor.VideoTransitionDropped += (cut, transition, repeat) =>
+        {
+            if (editor.OuterId is { } outerId) EditNestedVideoTransition(outerId, cut, transition, repeat);
+        };
         NestedInlineOverlay.Children.Add(editor);
         editor.IsVisible = false;
+    }
+
+    private void EditNestedVideoTransition(string outerId, NestedInlineEditorControl.VideoCut cut,
+        string? kind, bool? repeat)
+    {
+        var label = kind == null ? "Quitar transición interna" : "Aplicar transición interna";
+        if (CommitTimelineEdit(project => NestedMediaOperations.SetVideoTransition(project, outerId,
+            cut.Left.Id, cut.Right.Id, kind, repeat, kind == null ? null : MgtTransitionCatalog.Find(project, kind)), label))
+            _controller?.ReportStatus(repeat == true ? "Transición interna aplicada con fotogramas de borde repetidos." : label);
     }
 
     private void NestSelection()

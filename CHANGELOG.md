@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.25.0
+
+- Las disolvencias pueden repetir los fotogramas de borde cuando no hay suficiente material de origen. La transición se señala en la línea de tiempo y el corte mantiene su posición.
+- Las minipistas de video admiten transiciones internas. Los cortes conservan sus transiciones al anidar y desanidar, y las transiciones internas también se componen con las del montaje principal.
+
 ## 3.24.2
 
 - Al rodar un corte de video, los cortes de audio vinculados y alineados se mueven juntos. La previsualización y el cambio comparten los límites de origen, transiciones y pistas bloqueadas.

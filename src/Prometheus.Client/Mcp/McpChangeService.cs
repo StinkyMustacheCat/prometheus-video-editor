@@ -78,7 +78,7 @@ internal sealed partial class McpChangeService
         new("clip.unlink", ["clip_id"], ["sequence_id"]),
         new("track.delete", ["track_id"], ["sequence_id"]),
         new("clip.fit_speed_to_next", ["clip_id"], ["sequence_id"]),
-        new("transition.apply", ["catalog_id", "clip_id"], ["sequence_id", "right_clip_id", "duration_seconds", "duration_frames", "result"]),
+        new("transition.apply", ["catalog_id", "clip_id"], ["sequence_id", "right_clip_id", "duration_seconds", "duration_frames", "repeat_edge_frames", "result"]),
         new("transition.set_duration", ["transition_id"], ["sequence_id", "duration_seconds", "duration_frames"]),
         new("transition.remove", ["transition_id"], ["sequence_id"]),
         new("mgt.set_parameter", ["parameter_id", "value"], ["sequence_id", "clip_id", "transition_id"]),

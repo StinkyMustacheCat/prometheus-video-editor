@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Prometheus.Core.Model;
 using Prometheus.Core.Timeline;
+using Prometheus.Client.Services;
 
 namespace Prometheus.Client.Timeline;
 
@@ -43,7 +44,12 @@ public sealed class NestedInlineEditorControl : Control
     private string? _previewTrack;
     private double _previewStart;
     private double _previewDuration;
+    private (double X, double Y, bool Valid)? _transitionGuide;
 
+    internal sealed record VideoCut(Sequence Scope, Clip Left, Clip Right, Track Track, double X, double Y);
+    internal event Action<VideoCut>? VideoTransitionMenuRequested;
+    internal event Action<VideoCut, string, bool>? VideoTransitionDropped;
+    internal event Action<string>? TransitionNotice;
     public event Action? CloseRequested;
     public event Action<string, string, double, double, string>? ChildChanged;
     public event Action<string>? ChildPropertiesRequested;
@@ -57,6 +63,10 @@ public sealed class NestedInlineEditorControl : Control
         _timeline = timeline;
         ClipToBounds = true;
         Focusable = true;
+        DragDrop.SetAllowDrop(this, true);
+        AddHandler(DragDrop.DragOverEvent, TransitionDragOver);
+        AddHandler(DragDrop.DragLeaveEvent, (_, _) => SetTransitionGuide(null));
+        AddHandler(DragDrop.DropEvent, TransitionDrop);
     }
 
     public string? OuterId => _outer?.Id;
@@ -157,6 +167,28 @@ public sealed class NestedInlineEditorControl : Control
             using var textClip = context.PushClip(new Rect(rect.Left + 4, rect.Top + 2, available, rect.Height - 4));
             DrawText(context, name, rect.Left + 5, rect.Top + 7, Brushes.White, 10);
         }
+        DrawTransitions(_content, ChildRect, _outer.Speed.Seconds);
+        if (_expandedContent != null && _expandedChild != null)
+            DrawTransitions(_expandedContent, DeepChildRect, _outer.Speed.Seconds * _expandedChild.Speed.Seconds);
+        if (_transitionGuide is { } guide)
+            context.DrawLine(new Pen(guide.Valid ? Brushes.Plum : Brushes.OrangeRed, 2),
+                new Point(guide.X, guide.Y), new Point(guide.X, guide.Y + Row - 6));
+
+        void DrawTransitions(NestedContent content, Func<Clip, Rect> rectFor, double speed)
+        {
+            if (content.VideoTransitions.Count == 0 || _project?.ActiveSequence is not { } sequence) return;
+            var scope = VideoTransitionOperations.NestedSequence(content, sequence.Fps);
+            foreach (var transition in content.VideoTransitions)
+                if (VideoTransitionOperations.Window(scope, transition) is { } window && rectFor(window.Right) is { Width: > 0 } rect)
+                {
+                    var scale = _timeline.ZoomPixelsPerSecond / speed;
+                    var left = rect.Left - (window.Cut - window.Start) * scale;
+                    var badge = new Rect(left, rect.Top, Math.Max(12, (window.End - window.Start) * scale), 14);
+                    context.DrawRectangle(transition.RepeatEdgeFrames ? Brushes.DarkOrange : Brushes.Purple, null, badge, 3);
+                    using var badgeClip = context.PushClip(badge);
+                    DrawText(context, transition.RepeatEdgeFrames ? "↻" : "⇄", badge.X + 3, badge.Y + 1, Brushes.White, 10);
+                }
+        }
     }
 
     private Rect ChildRect(Clip child)
@@ -195,6 +227,71 @@ public sealed class NestedInlineEditorControl : Control
         ? null : _expandedContent?.Clips.Where(c => _expandedLanes.Any(t => t.Id == c.TrackId))
         .LastOrDefault(c => DeepChildRect(c).Contains(point));
 
+    private VideoCut? VideoCutAt(Point point)
+    {
+        if (!WithinParent(point) || _outer?.NestedRole != "video" ||
+            _project?.ActiveSequence is not { } sequence || _content == null || point.Y < Header) return null;
+        var row = (int)((point.Y - Header) / Row);
+        bool deep = row >= _lanes.Count;
+        var lanes = deep ? _expandedLanes : _lanes;
+        var lane = deep ? row - _lanes.Count : row;
+        var content = deep ? _expandedContent : _content;
+        if (content == null || lane >= lanes.Count) return null;
+        if (deep && (_expandedChild == null || point.X < ChildRect(_expandedChild).Left ||
+                point.X > ChildRect(_expandedChild).Right)) return null;
+        var track = lanes[lane];
+        var clips = content.Clips.Where(c => c.TrackId == track.Id).OrderBy(c => c.TimelineStart.Seconds).ToArray();
+        var match = clips.Zip(clips.Skip(1), (left, right) =>
+                (Left: left, Right: right, Rect: deep ? DeepChildRect(right) : ChildRect(right)))
+            .Where(pair => VideoTransitionOperations.IsCut(pair.Left, pair.Right) && Math.Abs(point.X - pair.Rect.Left) <= 16)
+            .OrderBy(pair => Math.Abs(point.X - pair.Rect.Left)).FirstOrDefault();
+        return match.Left == null ? null : new(VideoTransitionOperations.NestedSequence(content, sequence.Fps),
+            match.Left, match.Right, track, match.Rect.Left, match.Rect.Top);
+    }
+
+    private void SetTransitionGuide((double X, double Y, bool Valid)? value)
+    {
+        if (_transitionGuide == value) return;
+        _transitionGuide = value;
+        InvalidateVisual();
+    }
+
+    private (VideoCut? Cut, string? Kind, bool Repeat, bool Valid) TransitionDropTarget(DragEventArgs e)
+    {
+        var kind = EffectApplicationService.ReadDragIds(e.Data).FirstOrDefault(id => MgtTransitionCatalog.Supports(_project, id));
+        var cut = kind == null ? null : VideoCutAt(e.GetPosition(this));
+        if (_project == null || kind == null || cut == null || cut.Track.Locked) return (cut, kind, false, false);
+        var mgt = MgtTransitionCatalog.Find(_project, kind);
+        var minimum = VideoTransitionOperations.MinimumFrames(kind, cut.Scope.Fps.Seconds, mgt);
+        var maximum = VideoTransitionOperations.MaximumFrames(_project, cut.Scope, cut.Left.Id, cut.Right.Id, kind, mgt);
+        var repeat = kind == VideoTransitionOperations.Dissolve && maximum < Math.Round(cut.Scope.Fps.Seconds * 0.5);
+        if (repeat) maximum = VideoTransitionOperations.MaximumFrames(_project, cut.Scope, cut.Left.Id, cut.Right.Id, kind,
+            repeatEdgeFrames: true);
+        return (cut, kind, repeat, maximum >= minimum);
+    }
+
+    private void TransitionDragOver(object? sender, DragEventArgs e)
+    {
+        var (cut, kind, _, valid) = TransitionDropTarget(e);
+        if (kind == null) return;
+        var before = _transitionGuide;
+        SetTransitionGuide(cut == null ? null : (cut.X, cut.Y, valid));
+        if (before != _transitionGuide && !valid)
+            TransitionNotice?.Invoke(cut?.Track.Locked == true ? "Desbloquea la minipista." :
+                "La transición necesita un corte interno con margen suficiente.");
+        e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void TransitionDrop(object? sender, DragEventArgs e)
+    {
+        var (cut, kind, repeat, valid) = TransitionDropTarget(e);
+        SetTransitionGuide(null);
+        if (kind == null) return;
+        if (valid && cut != null) VideoTransitionDropped?.Invoke(cut, kind, repeat);
+        e.Handled = true;
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
@@ -212,6 +309,13 @@ public sealed class NestedInlineEditorControl : Control
         if (point.Y < Header)
         {
             if (buttons.IsLeftButtonPressed && CloseButtonRect().Contains(point)) CloseRequested?.Invoke();
+            e.Handled = true;
+            return;
+        }
+        if (buttons.IsRightButtonPressed && VideoCutAt(point) is { } cut)
+        {
+            Focus();
+            VideoTransitionMenuRequested?.Invoke(cut);
             e.Handled = true;
             return;
         }

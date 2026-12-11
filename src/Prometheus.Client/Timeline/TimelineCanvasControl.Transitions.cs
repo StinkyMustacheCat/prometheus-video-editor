@@ -17,6 +17,7 @@ public partial class TimelineCanvasControl
     private string? _selectedTransitionId;
     private double? _dropTransitionCut;
     private string? _dropTransitionTrack;
+    private bool _dropTransitionBlocked;
 
     public event Action<string?>? TransitionSelected;
     public event Action<string>? TransitionMenuRequested;
@@ -32,11 +33,12 @@ public partial class TimelineCanvasControl
         }
     }
 
-    public void SetTransitionDrop(string? trackId, double? cut)
+    public void SetTransitionDrop(string? trackId, double? cut, bool blocked = false)
     {
-        if (_dropTransitionTrack == trackId && _dropTransitionCut == cut) return;
+        if (_dropTransitionTrack == trackId && _dropTransitionCut == cut && _dropTransitionBlocked == blocked) return;
         _dropTransitionTrack = trackId;
         _dropTransitionCut = cut;
+        _dropTransitionBlocked = blocked;
         InvalidateVisual();
     }
 
@@ -78,7 +80,7 @@ public partial class TimelineCanvasControl
                 if (VideoTransitionOperations.Window(_sequence, t) is { } window)
                     DrawTransitionBadge(context, TransitionRect(window.Left.TrackId, window.Start, window.End),
                         videoViewport, t.Id, VideoTransitionOperations.Name(t),
-                        t.Mgt != null ? "M" : t.Kind == VideoTransitionOperations.Dissolve ? "⇄" : "◆", false);
+                        t.Mgt != null ? "M" : t.Kind == VideoTransitionOperations.Dissolve ? "⇄" : "◆", false, t.RepeatEdgeFrames);
 
         var audioViewport = TrackViewport("audio");
         using (context.PushClip(audioViewport))
@@ -93,22 +95,29 @@ public partial class TimelineCanvasControl
             using var scope = context.PushClip(TrackViewport(track.Kind));
             var x = TimeToPixels(cut);
             var top = TrackTop(id);
-            context.DrawLine(new Pen(track.Kind == "audio" ? AudioTransitionOutline : TransitionOutline, 3),
+            context.DrawLine(new Pen(_dropTransitionBlocked ? Brushes.OrangeRed :
+                    track.Kind == "audio" ? AudioTransitionOutline : TransitionOutline, 3),
                 new Point(x, top + 2), new Point(x, top + 27));
         }
     }
 
     private void DrawTransitionBadge(DrawingContext context, Rect rect, Rect viewport, string id, string name,
-        string symbol, bool audio)
+        string symbol, bool audio, bool repeatEdgeFrames = false)
     {
         if (!rect.Intersects(Bounds) || !rect.Intersects(viewport)) return;
         var outline = audio ? AudioTransitionOutline : TransitionOutline;
         var pen = new Pen(SelectedTransitionId == id ? SelectedClipBorderBrush : outline, 1);
         context.DrawRectangle(audio ? AudioTransitionFill : TransitionFill, pen, rect, 3);
+        using var textClip = context.PushClip(rect);
+        if (repeatEdgeFrames)
+        {
+            var stripes = new Pen(new SolidColorBrush(Color.Parse("#658F73A0")), 1);
+            for (var x = Math.Max(rect.Left, viewport.Left - rect.Height); x < Math.Min(rect.Right, viewport.Right); x += 6)
+                context.DrawLine(stripes, new Point(x, rect.Bottom), new Point(x + rect.Height, rect.Top));
+        }
         if (rect.Width < 16) return;
         var text = new FormattedText(rect.Width >= 128 ? name : symbol, CultureInfo.CurrentCulture,
             FlowDirection.LeftToRight, new Typeface("Inter, Segoe UI, sans-serif"), 10, Brushes.White);
-        using var textClip = context.PushClip(rect);
         context.DrawText(text, new Point(rect.X + 4, rect.Y + 1));
     }
 }

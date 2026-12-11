@@ -232,6 +232,9 @@ public class ClipVisualState
 
 public class NestedContent
 {
+    [JsonPropertyName("video_transitions")]
+    public List<VideoTransition> VideoTransitions { get; set; } = new();
+
     [JsonPropertyName("audio_transitions")]
     public List<AudioTransition> AudioTransitions { get; set; } = new();
 

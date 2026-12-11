@@ -10,6 +10,8 @@ namespace Prometheus.Client.Panels;
 
 public partial class TimelinePanelView
 {
+    private string? _transitionDropNotice;
+
     private (Clip Left, Clip Right)? FindMediaCut(Track? track, double time, string kind)
     {
         if (track == null || track.Kind != kind || track.Locked || track.Role == "subtitle" ||
@@ -29,22 +31,35 @@ public partial class TimelinePanelView
         return result;
     }
 
-    private IEnumerable<MenuItem> TransitionMenuChoices(string left, string right)
+    private IEnumerable<MenuItem> TransitionMenuChoices(string left, string right) =>
+        TransitionMenuChoices((kind, repeat) => ApplyVideoTransition(left, right, kind, repeat));
+
+    private IEnumerable<MenuItem> TransitionMenuChoices(Action<string, bool?> apply)
     {
-        foreach (var kind in new[] { VideoTransitionOperations.Dissolve, VideoTransitionOperations.DipBlack, VideoTransitionOperations.DipWhite })
-            yield return Menu(VideoTransitionOperations.Name(kind), () => ApplyVideoTransition(left, right, kind));
+        yield return Menu(VideoTransitionOperations.Name(VideoTransitionOperations.Dissolve),
+            () => apply(VideoTransitionOperations.Dissolve, false));
+        yield return Menu("Disolvencia con fotogramas repetidos",
+            () => apply(VideoTransitionOperations.Dissolve, true));
+        foreach (var kind in new[] { VideoTransitionOperations.DipBlack, VideoTransitionOperations.DipWhite })
+            yield return Menu(VideoTransitionOperations.Name(kind), () => apply(kind, null));
         var templates = MgtTransitionCatalog.All(_controller?.CurrentProject).ToArray();
         if (templates.Length > 0)
-            yield return Submenu("MGT", templates.Select(t => Menu(t.Name, () => ApplyVideoTransition(left, right, t.Id))));
+            yield return Submenu("MGT", templates.Select(t => Menu(t.Name, () => apply(t.Id, null))));
     }
 
-    private void ApplyVideoTransition(string left, string right, string kind)
+    private void ApplyVideoTransition(string left, string right, string kind, bool? repeatEdgeFrames = null)
     {
         string? id = null;
         if (CommitTimelineEdit(project => id = VideoTransitionOperations.Apply(project, left, right, kind,
-                mgt: MgtTransitionCatalog.Find(project, kind)).Id, "Aplicar transición") && id != null)
+                mgt: MgtTransitionCatalog.Find(project, kind), repeatEdgeFrames: repeatEdgeFrames).Id, "Aplicar transición") && id != null)
             SelectTransition(id);
     }
+
+    private static bool RepeatFramesForDrop(Project project, Sequence sequence, string left, string right, string kind) =>
+        kind == VideoTransitionOperations.Dissolve &&
+        VideoTransitionOperations.MaximumFrames(project, sequence, left, right, kind) < Math.Round(sequence.Fps.Seconds * 0.5) &&
+        VideoTransitionOperations.MaximumFrames(project, sequence, left, right, kind, repeatEdgeFrames: true) >=
+        VideoTransitionOperations.MinimumFrames(kind);
 
     private void SelectTransition(string? id)
     {

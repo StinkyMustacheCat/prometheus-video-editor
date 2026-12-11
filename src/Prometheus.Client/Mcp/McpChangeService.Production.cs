@@ -162,7 +162,8 @@ internal sealed partial class McpChangeService
         if (!VideoTransitionOperations.Supports(kind) && mgt == null)
             throw new ArgumentException("La transición no está en el catálogo.");
         var transition = VideoTransitionOperations.Apply(project, left.Id,
-            right ?? throw new ArgumentException("Falta right_clip_id."), kind, frames, mgt);
+            right ?? throw new ArgumentException("Falta right_clip_id."), kind, frames, mgt,
+            action.TryGetProperty("repeat_edge_frames", out _) ? McpJson.Bool(action, "repeat_edge_frames") : null);
         Alias(action, aliases, transition.Id);
     }
 

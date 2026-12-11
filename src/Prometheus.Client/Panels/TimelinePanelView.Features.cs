@@ -46,7 +46,13 @@ public partial class TimelinePanelView
         DragDrop.SetAllowDrop(TimelineCanvas, true);
         TimelineCanvas.AddHandler(DragDrop.DragOverEvent, TimelineDragOver);
         TimelineCanvas.AddHandler(DragDrop.DropEvent, TimelineDrop);
-        TimelineCanvas.AddHandler(DragDrop.DragLeaveEvent, (_, _) => { TimelineCanvas.DropPlaceholderId = null; TimelineCanvas.PreviewExternalNewTrack(null, 0); TimelineCanvas.SetTransitionDrop(null, null); });
+        TimelineCanvas.AddHandler(DragDrop.DragLeaveEvent, (_, _) =>
+        {
+            TimelineCanvas.DropPlaceholderId = null;
+            TimelineCanvas.PreviewExternalNewTrack(null, 0);
+            TimelineCanvas.SetTransitionDrop(null, null);
+            _transitionDropNotice = null;
+        });
     }
 
     private void SetTrackHeaderCompact(bool compact)
@@ -82,11 +88,23 @@ public partial class TimelinePanelView
         {
             var cut = FindMediaCut(TimelineCanvas.TrackAtY(point.Y), TimelineCanvas.PixelsToTime(point.X), "video");
             var mgt = MgtTransitionCatalog.Find(_controller?.CurrentProject, transition);
-            var valid = cut is { } pair && _controller?.CurrentProject is { ActiveSequence: { } seq } project &&
-                VideoTransitionOperations.MaximumFrames(project, seq, pair.Left.Id, pair.Right.Id, transition, mgt) >=
-                VideoTransitionOperations.MinimumFrames(transition, seq.Fps.Seconds, mgt);
-            TimelineCanvas.SetTransitionDrop(valid ? cut!.Value.Left.TrackId : null,
-                valid ? cut!.Value.Right.TimelineStart.Seconds : null);
+            var valid = false;
+            var repeated = false;
+            if (cut is { } pair && _controller?.CurrentProject is { ActiveSequence: { } seq } project)
+            {
+                repeated = RepeatFramesForDrop(project, seq, pair.Left.Id, pair.Right.Id, transition);
+                valid = VideoTransitionOperations.MaximumFrames(project, seq, pair.Left.Id, pair.Right.Id, transition, mgt, repeated) >=
+                    VideoTransitionOperations.MinimumFrames(transition, seq.Fps.Seconds, mgt);
+            }
+            TimelineCanvas.SetTransitionDrop(cut?.Left.TrackId, cut?.Right.TimelineStart.Seconds, blocked: !valid);
+            var notice = cut == null ? "Suelta la transición sobre un corte contiguo en una pista de video desbloqueada."
+                : !valid ? "El corte no tiene margen suficiente para esta transición."
+                : repeated ? "La disolvencia repetirá los fotogramas de borde." : "Suelta para aplicar la transición.";
+            if (_transitionDropNotice != notice)
+            {
+                _transitionDropNotice = notice;
+                _controller?.ReportStatus(notice);
+            }
             e.DragEffects = valid ? DragDropEffects.Copy : DragDropEffects.None;
             e.Handled = true;
             return;
@@ -192,8 +210,10 @@ public partial class TimelinePanelView
         }
         if (effectIds.FirstOrDefault(id => MgtTransitionCatalog.Supports(_controller?.CurrentProject, id)) is { } transition)
         {
-            if (FindMediaCut(TimelineCanvas.TrackAtY(point.Y), TimelineCanvas.PixelsToTime(point.X), "video") is { } cut)
-                ApplyVideoTransition(cut.Left.Id, cut.Right.Id, transition);
+            if (FindMediaCut(TimelineCanvas.TrackAtY(point.Y), TimelineCanvas.PixelsToTime(point.X), "video") is { } cut &&
+                _controller.CurrentProject is { ActiveSequence: { } sequence } project)
+                ApplyVideoTransition(cut.Left.Id, cut.Right.Id, transition,
+                    RepeatFramesForDrop(project, sequence, cut.Left.Id, cut.Right.Id, transition));
             e.Handled = true;
             return;
         }
