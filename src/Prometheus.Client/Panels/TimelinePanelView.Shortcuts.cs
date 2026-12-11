@@ -21,6 +21,7 @@ public partial class TimelinePanelView
         new("tool.hand", "Herramienta mano", Key.H), new("tool.zoom", "Herramienta zoom", Key.Z),
         new("tool.sam", "Máscara", Key.G),
         new("tool.text", "Herramienta texto", Key.T),
+        new("timeline.prerender", "Prerenderizar tramos rojos", Key.Enter),
         new("timeline.snap", "Encaje magnético", Key.S), new("edit.divide", "Dividir en el lector", Key.K, KeyModifiers.Control),
         new("edit.copy", "Copiar", Key.C, KeyModifiers.Control), new("edit.cut", "Cortar", Key.X, KeyModifiers.Control),
         new("edit.paste", "Pegar", Key.V, KeyModifiers.Control), new("edit.delete", "Eliminar", Key.Delete),
@@ -146,6 +147,7 @@ public partial class TimelinePanelView
             case "tool.text": SetTool(TimelineTool.Text); break;
             case "tool.sam": SetTool(TimelineCanvas.ActiveTool == Prometheus.Core.Timeline.TimelineTool.Sam
                 ? Prometheus.Core.Timeline.TimelineTool.Selection : Prometheus.Core.Timeline.TimelineTool.Sam); break;
+            case "timeline.prerender": StartPrerender(heavyOnly: true); break;
             case "timeline.snap": SnapToggle.IsChecked = !SnapToggle.IsChecked; break;
             case "edit.divide": DivideAtPlayhead(); break;
             case "edit.copy": CopySelection(); break;

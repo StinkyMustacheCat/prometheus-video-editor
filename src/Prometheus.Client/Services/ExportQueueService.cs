@@ -266,6 +266,7 @@ internal sealed class ExportQueueService : IDisposable
         try
         {
             _controller.Transport.Pause();
+            await _controller.Prerender.PauseForExportAsync();
             _controller.RecordAction(history, job.Options.Resume ? "Reanudar exportación" : "Iniciar exportación", name);
             var result = await Task.Run(async () =>
             {
@@ -275,7 +276,7 @@ internal sealed class ExportQueueService : IDisposable
                 return await SequenceExportService.ExportGpuAsync(project, job.OutputPath, path,
                     progress: activeProgress, cancellation: cancellation, options: job.Options);
             }, cancellation);
-            finished = job with { State = "completed", Encoder = result.Encoder,
+            finished = job with { State = "completed", Encoder = result.Encoder, ReusedVideoFrames = result.ReusedVideoFrames,
                 Inspection = job.Inspection with { Warnings = result.Warnings } };
         }
         catch (OperationCanceledException)

@@ -58,7 +58,7 @@ internal sealed class ExportSetupDialog : Window
     private int _validationVersion;
     private bool _closed;
     private sealed record Validation(ExportSetupResult? Request, string Issue, ExportInspection? Inspection,
-        RecoverableExport.Checkpoint? Checkpoint = null, RecoverableExport.Space? Space = null);
+        RecoverableExport.Checkpoint? Checkpoint = null, RecoverableExport.Space? Space = null, double? PreparedVideo = null);
     private readonly StackPanel _advancedPanel;
     private readonly Button _advancedButton;
 
@@ -250,10 +250,7 @@ internal sealed class ExportSetupDialog : Window
     private int PresetRate(int index)
     {
         var size = OutputSize();
-        var scale = SelectedFormat == ExportFormat.Hevc ? 0.65 : 1;
-        // 12 Mbps at 1080p30; scale with the actual output, capped at 60 for Equilibrada.
-        var baseline = Math.Clamp((int)((long)size.Width * size.Height * _sequence.Fps.Seconds * scale / 5_184_000),
-            SelectedFormat == ExportFormat.Hevc ? 8 : 12, 60);
+        var baseline = ExportPresentation.BalancedBitrate(size.Width, size.Height, _sequence.Fps.Seconds, SelectedFormat);
         return index switch { 0 => Math.Max(4, baseline / 2), 2 => Math.Min(100, baseline * 2), _ => baseline };
     }
 
@@ -299,7 +296,7 @@ internal sealed class ExportSetupDialog : Window
         var checkpoint = SequenceExportService.SupportsRecovery(request.Options.Format) ? RecoverableExport.Find(request.Path) : null;
         if (checkpoint != null)
             return new Validation(request with { Options = checkpoint.Options with { Recoverable = true, Resume = true } }, "", null, checkpoint, checkpoint.Space);
-        var inspection = SequenceExportService.Prepare(_project, _projectPath, request.Path, request.Options, cancellation).Inspection;
+        var (inspection, media) = SequenceExportService.Prepare(_project, _projectPath, request.Path, request.Options, cancellation);
         RecoverableExport.Space? space = null;
         var issue = string.Join(Environment.NewLine, inspection.Issues);
         if (request.Options.Recoverable && inspection.Ready)
@@ -309,7 +306,18 @@ internal sealed class ExportSetupDialog : Window
             if (!space.Fits) issue = "Espacio insuficiente para el MP4 y sus tramos.";
         }
         cancellation.ThrowIfCancellationRequested();
-        return new Validation(issue.Length == 0 ? request : null, issue, inspection, Space: space);
+        double? prepared = null;
+        if (inspection.Ready && !request.Options.Recoverable && request.Options.Format == ExportFormat.Mp4 &&
+            PrerenderSettings.Load().Enabled && Directory.Exists(H264PrerenderCache.Root))
+        {
+            var output = ExportPresentation.OutputSequence(_sequence, request.Options);
+            var spans = PrerenderPlan.Build(_project, _projectPath, media!, output, request.Options,
+                inspection.StartSeconds, inspection.EndSeconds);
+            if (spans.Count > 0)
+                prepared = spans.Where(span => H264PrerenderCache.Find(span) != null).Sum(span => span.Frames) /
+                    (double)spans.Sum(span => span.Frames);
+        }
+        return new Validation(issue.Length == 0 ? request : null, issue, inspection, Space: space, PreparedVideo: prepared);
     }, cancellation);
 
     private async void Refresh()
@@ -386,6 +394,8 @@ internal sealed class ExportSetupDialog : Window
             _summary.Text = $"Se reanudará la exportación con su resolución y ajustes guardados" +
                 (savedRange.Options.Width is { } sw ? $" · {sw} × {savedRange.Options.Height}" : "") +
                 $". Rango: {ExportMediaPlan.Timecode(savedRange.StartSeconds)}–{ExportMediaPlan.Timecode(savedRange.EndSeconds)}.";
+        if (validation.PreparedVideo is { } coverage)
+            _summary.Text += Environment.NewLine + $"Vídeo prerenderizado para este perfil: {coverage:P0}";
         if (_space != null) _summary.Text += Environment.NewLine + _space.Description;
     }
 

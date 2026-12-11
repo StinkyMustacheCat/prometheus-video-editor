@@ -181,13 +181,14 @@ public partial class MainWindow : Window
             finally { _closePromptOpen = false; }
             return;
         }
-        if (_projectController.ExportQueue.HasActiveWork)
+        if (_projectController.ExportQueue.HasActiveWork || _projectController.Prerender.Busy)
         {
             e.Cancel = true;
             if (_closingExportQueue) return;
             _closingExportQueue = true;
             try
             {
+                await _projectController.Prerender.CloseAsync();
                 await _projectController.ExportQueue.SuspendAsync();
                 Close();
             }
@@ -195,6 +196,7 @@ public partial class MainWindow : Window
             return;
         }
         _closed = true;
+        _ = _projectController.Prerender.CloseAsync();
         _projectController.ExportQueue.Dispose();
         TimelinePanelView.ShelfShortcutChanged -= UpdateShelfHotkey;
         _shelfHotkey?.Dispose();
@@ -262,6 +264,7 @@ public partial class MainWindow : Window
         };
         MenuWebDownloads.Click += async (_, _) => await OpenWebDownloadsAsync();
         MenuPreviewSettings.Click += async (_, _) => await OpenPreviewSettingsAsync();
+        MenuPrerenderSettings.Click += async (_, _) => await new PrerenderSettingsDialog(_projectController.Prerender).ShowDialog(this);
         MenuProcessingSettings.Click += async (_, _) =>
         {
             await ProcessingService.InitializeAsync();

@@ -3,7 +3,7 @@
              xmlns:timeline="using:Prometheus.Client.Timeline"
              x:Class="Prometheus.Client.Panels.TimelinePanelView"
              MinWidth="900" MinHeight="270">
-    <Grid RowDefinitions="Auto,Auto,*,Auto" Background="{StaticResource BackgroundPureBlackBrush}">
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Background="{StaticResource BackgroundPureBlackBrush}">
         <!-- 1. BARRA DE HERRAMIENTAS EDITORIALES -->
         <Border Grid.Row="0" Background="{StaticResource BackgroundPanelHeaderBrush}" Padding="8,4" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,0,1">
             <Grid ColumnDefinitions="Auto,*,Auto">
@@ -70,8 +70,14 @@
             </Grid>
         </Border>
 
+        <Grid Grid.Row="2" Name="PrerenderGrid" ColumnDefinitions="150,*">
+            <Border Background="#121212" />
+            <timeline:TimelinePrerenderStrip Grid.Column="1" Name="PrerenderStrip"
+                                             AutomationProperties.Name="Estado de prerender" />
+        </Grid>
+
         <!-- 3. PISTAS Y LIENZO VIRTUALIZADO SKIA -->
-        <Grid Grid.Row="2" Name="TrackBodyGrid" ColumnDefinitions="150,*">
+        <Grid Grid.Row="3" Name="TrackBodyGrid" ColumnDefinitions="150,*">
             <!-- CABECERAS DE PISTAS (TRACK HEADERS) -->
             <Border Grid.Column="0" Background="#0C0C0C" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0">
                 <Canvas Name="TrackHeaderPanel" ClipToBounds="True" />
@@ -94,7 +100,7 @@
         </Grid>
 
         <!-- NAVEGADOR DEL MONTAJE -->
-        <Border Grid.Row="3" Background="#121212" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0">
+        <Border Grid.Row="4" Background="#121212" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,1,0,0">
             <Grid Name="OverviewGrid" ColumnDefinitions="150,*">
                 <Border Grid.Column="0" Background="#0C0C0C" BorderBrush="{StaticResource BorderSubtleBrush}" BorderThickness="0,0,1,0" Padding="6,0">
                     <TextBlock Text="NAVEGADOR" FontSize="8" FontWeight="Bold" Foreground="{StaticResource TextMutedBrush}" VerticalAlignment="Center" HorizontalAlignment="Center" />

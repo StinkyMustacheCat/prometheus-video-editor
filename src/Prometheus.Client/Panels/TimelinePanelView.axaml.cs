@@ -50,6 +50,7 @@ public partial class TimelinePanelView : UserControl
         SetupNestedInline();
         SetupRuler();
         InitializeTimelineFeatures();
+        SetupPrerender();
 
         TimelineCanvas.PlayheadMoved += OnPlayheadMoved;
         TimelineCanvas.SelectionChanged += OnSelectionChanged;
@@ -78,6 +79,7 @@ public partial class TimelinePanelView : UserControl
 
             UpdatePlayheadUI(TimelineCanvas.PlayheadSeconds);
             UpdateRulerVisuals();
+            PrerenderStrip.InvalidateVisual();
             OverviewScrollBar.InvalidateVisual();
         };
 
@@ -100,6 +102,8 @@ public partial class TimelinePanelView : UserControl
     public void AttachController(ProjectController controller)
     {
         _controller = controller;
+        controller.Prerender.Changed += UpdatePrerenderStrip;
+        controller.Prerender.Refresh();
         controller.SamToolChanged += () =>
         {
             if (!controller.SamToolEnabled && controller.ShapeMaskTool == null &&
@@ -594,8 +598,9 @@ public partial class TimelinePanelView : UserControl
         if (e.Handled) return;
         if (e.Key == Key.Escape && _pendingShelfInsertion != null)
         { CancelShelfPlacement(); _controller?.ReportStatus("Inserción desde la bandeja cancelada"); e.Handled = true; return; }
-        if (SpaceShortcutPolicy.IsTextInput(e.Source) || e.Source is ComboBox)
+        if (SpaceShortcutPolicy.IsTextInput(e.Source) || e.Source is ComboBox or MenuItem)
             return;
+        if (e.Key == Key.Enter && e.Source is Button) return;
         if (_controller?.SelectedTransitionId is { } transitionId && e.Key == Key.Delete)
         {
             RemoveTransition(transitionId);

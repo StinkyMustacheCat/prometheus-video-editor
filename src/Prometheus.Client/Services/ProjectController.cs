@@ -34,6 +34,7 @@ public partial class ProjectController
     public PlaybackTransport Transport { get; }
     internal HeavyAnalysisWork AnalysisWork { get; }
     internal ExportQueueService ExportQueue { get; }
+    internal PrerenderController Prerender { get; }
     public Project CurrentProject => _undoRedoManager.CurrentProject;
     public string? CurrentProjectPath => _currentProjectPath;
     public string? ResourceProjectPath => _resourceProjectPath ?? _currentProjectPath;
@@ -230,6 +231,7 @@ public partial class ProjectController
         Transport = new PlaybackTransport(() => CurrentProject);
         AnalysisWork = new HeavyAnalysisWork(ownerWindow, Transport);
         ExportQueue = new ExportQueueService(this);
+        Prerender = new PrerenderController(this);
         Transport.AudioError += message =>
         {
             var projectId = CurrentProject.Id;

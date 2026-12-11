@@ -61,6 +61,7 @@ public partial class TimelinePanelView
         _compactTrackHeader = compact;
         var width = new GridLength(TrackHeaderWidth);
         RulerGrid.ColumnDefinitions[0].Width = width;
+        PrerenderGrid.ColumnDefinitions[0].Width = width;
         TrackBodyGrid.ColumnDefinitions[0].Width = width;
         OverviewGrid.ColumnDefinitions[0].Width = width;
         AddTrackBtn.IsVisible = !compact;

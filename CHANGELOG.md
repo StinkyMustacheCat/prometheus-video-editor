@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.29.0
+
+- Enter en la línea de tiempo prerenderiza los tramos pesados del rango o selección. La franja superior muestra los tramos pesados en rojo o verde y los sencillos en amarillo punteado o continuo.
+- La exportación MP4 H.264 reutiliza tramos compatibles ya verificados. Ajustes de prerenderización permite elegir resolución, codificador, bitrate y límite de disco.
+
 ## 3.28.1
 
 - El navegador horizontal de la línea de tiempo vuelve a situarse debajo de las pistas.

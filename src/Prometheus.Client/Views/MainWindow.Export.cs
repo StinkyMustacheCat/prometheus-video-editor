@@ -44,6 +44,7 @@ public partial class MainWindow
                 return;
             }
             queue.BeginInline(path);
+            await _projectController.Prerender.PauseForExportAsync();
         }
         catch (Exception error)
         {
@@ -121,6 +122,7 @@ public partial class MainWindow
             resultBody.Children.Add(new TextBlock { Text = failure ?? ("Archivo exportado: " + Path.GetFileName(path) +
                 (export?.Encoder is { } encoder ? $" · {encoder.ToString().ToUpperInvariant()}" : "") +
                 (export?.VideoEncoder is { } backend ? $" ({backend})" : "") +
+                (export?.ReusedVideoFrames > 0 ? $" · {export.ReusedVideoFrames} fotogramas reutilizados" : "") +
                 (export?.Warnings.Count > 0 ? $" · {export.Warnings.Count} aviso(s) de medios" : "")),
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap });
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,

@@ -157,7 +157,8 @@ internal sealed class McpExportService(ProjectController controller)
         progress = Queue.Progress(job), output_path = job.OutputPath, project_id = job.ProjectId, project_name = job.ProjectName,
         sequence_id = job.SequenceId, sequence_name = job.SequenceName, revision = job.Revision, error = job.Error,
         width = job.Width, height = job.Height, format = job.Options.Format.ToString().ToLowerInvariant(),
-        encoder = job.Encoder?.ToString().ToLowerInvariant(), warnings = Warnings(job.Inspection),
+        encoder = job.Encoder?.ToString().ToLowerInvariant(), reused_video_frames = job.ReusedVideoFrames,
+        warnings = Warnings(job.Inspection),
         recovery_directory = job.Options.Recoverable && job.State != "completed" ? RecoverableExport.Folder(job.OutputPath) : null,
         start_seconds = job.Inspection.StartSeconds, end_seconds = job.Inspection.EndSeconds,
         created_utc = job.CreatedUtc, finished_utc = job.FinishedUtc };

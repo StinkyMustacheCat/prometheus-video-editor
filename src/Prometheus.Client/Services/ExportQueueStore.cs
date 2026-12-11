@@ -11,7 +11,7 @@ internal sealed record ExportQueueJob(string Id, string OutputPath, string Proje
     string SequenceId, string SequenceName, string? ProjectPath, int Revision, GpuExportOptions Options,
     ExportInspection Inspection, int? Width, int? Height, DateTime CreatedUtc,
     string State = "prepared", string? Error = null, DateTime? FinishedUtc = null,
-    ExportEncoder? Encoder = null);
+    ExportEncoder? Encoder = null, int ReusedVideoFrames = 0);
 
 internal sealed record ExportQueueFailure(string EventId, string JobId, int Revision, DateTime FailedUtc, string Error);
 
