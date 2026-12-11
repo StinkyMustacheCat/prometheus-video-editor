@@ -16,6 +16,11 @@ internal sealed record PrerenderSpan(int FirstFrame, int Frames, double Start, d
 internal static class PrerenderPlan
 {
     private const int ChunkSeconds = 8;
+    // Preserve cache keys across UI and scheduling releases. Bump this when rendered pixels change.
+    private const string RenderVersion = "3.29.0.0";
+
+    internal static IOrderedEnumerable<PrerenderSpan> Prioritize(IEnumerable<PrerenderSpan> spans) =>
+        spans.OrderByDescending(span => span.Heavy).ThenBy(span => span.FirstFrame);
     private sealed record Input(Clip Clip, bool Heavy, string Signature);
     private sealed record Window(VideoTransitionWindow Cut, string Signature);
 
@@ -72,7 +77,7 @@ internal static class PrerenderPlan
         }) : null;
         var profile = Fingerprint(new
         {
-            Schema = 1, Version = typeof(PrerenderPlan).Assembly.GetName().Version?.ToString(),
+            Schema = 1, Version = RenderVersion,
             Project = project.Id, Montage = design.Id, design.Width, design.Height, design.ColorSpace,
             OutputWidth = output.Width, OutputHeight = output.Height, output.Fps, options.VideoBitrateMbps, options.Encoder,
             FFmpeg = Stamp(LocalMediaService.Tool("ffmpeg"), includePath: false),

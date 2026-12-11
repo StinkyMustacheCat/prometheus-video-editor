@@ -15,7 +15,7 @@ public partial class TimelinePanelView
         var settings = new MenuItem { Header = "Ajustes de prerenderización…" };
         red.Click += (_, _) => StartPrerender(heavyOnly: true);
         all.Click += (_, _) => StartPrerender(heavyOnly: false);
-        cancel.Click += (_, _) => _controller?.Prerender.Cancel();
+        cancel.Click += (_, _) => _controller?.Prerender.Stop();
         settings.Click += async (_, _) =>
         {
             if (_controller != null)
@@ -25,7 +25,7 @@ public partial class TimelinePanelView
         menu.Opening += (_, _) =>
         {
             var busy = _controller?.Prerender.Busy == true;
-            red.IsEnabled = all.IsEnabled = !busy;
+            red.IsEnabled = all.IsEnabled = _controller?.Prerender.CanStartManual == true;
             cancel.IsEnabled = busy;
         };
         PrerenderStrip.ContextMenu = menu;
@@ -38,6 +38,9 @@ public partial class TimelinePanelView
         PrerenderStrip.Update(_controller.Prerender.Bars);
     }
 
-    private void StartPrerender(bool heavyOnly) =>
-        _controller?.Prerender.Start(heavyOnly, TimelineCanvas.Selection.SelectedClipIds.ToArray());
+    private void StartPrerender(bool heavyOnly)
+    {
+        if (_controller != null)
+            _ = _controller.Prerender.StartManualAsync(heavyOnly, TimelineCanvas.Selection.SelectedClipIds.ToArray());
+    }
 }

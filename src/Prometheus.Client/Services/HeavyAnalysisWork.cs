@@ -13,6 +13,7 @@ internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transpor
 {
     internal const string BusyMessage = "Hay un análisis en curso. Espera a que termine o cancélalo en la ventana de progreso.";
     internal Session? Active { get; private set; }
+    internal event Action? Changed;
 
     internal void EnsureIdle(Session? permitted = null)
     {
@@ -26,6 +27,7 @@ internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transpor
         Active = session;
         try
         {
+            Changed?.Invoke();
             transport.Pause();
             session.Show(owner, title, clip);
             return session;
@@ -34,6 +36,7 @@ internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transpor
         {
             session.DisposeSource();
             Active = null;
+            Changed?.Invoke();
             throw;
         }
     }
@@ -103,6 +106,7 @@ internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transpor
                 {
                     DisposeSource();
                     work.Active = null;
+                    work.Changed?.Invoke();
                 }
             }
         }

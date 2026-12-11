@@ -197,12 +197,14 @@ internal sealed class ExportQueueService : IDisposable
         destination = Path.GetFullPath(destination);
         EnsureDestinationFree(destination);
         _inlineDestination = destination;
+        Changed?.Invoke();
     }
 
     internal void EndInline()
     {
         _inlineDestination = null;
         Pump();
+        Changed?.Invoke();
     }
 
     private void EnsureAvailable()

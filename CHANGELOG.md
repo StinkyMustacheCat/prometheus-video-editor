@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.30.0
+
+- El prerender H.264 en reposo se puede desactivar desde sus ajustes. La espera base es de cinco segundos y aumenta con las ediciones seguidas. La edición, reproducción, exportación y análisis tienen prioridad.
+- El prerender automático y el manual procesan primero los tramos rojos y luego los amarillos punteados. El automático cubre el montaje activo. Enter usa el rango marcado, la selección o el montaje completo.
+
 ## 3.29.0
 
 - Enter en la línea de tiempo prerenderiza los tramos pesados del rango o selección. La franja superior muestra los tramos pesados en rojo o verde y los sencillos en amarillo punteado o continuo.

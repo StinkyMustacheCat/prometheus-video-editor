@@ -1,8 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Prometheus.Core.Model;
 using Prometheus.Core.Storage;
@@ -14,25 +18,57 @@ internal sealed record PrerenderBar(PrerenderSpan Span, bool Ready);
 internal sealed class PrerenderController
 {
     private readonly ProjectController _controller;
+    private readonly DispatcherTimer _timer = new(DispatcherPriority.Background);
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private PrerenderIdleDelay _idle = new();
+    private (string Project, string? Sequence, long Version, string? Path) _view;
     private CancellationTokenSource? _refresh;
     private CancellationTokenSource? _render;
+    private Task? _cancelling;
     private Task _work = Task.CompletedTask;
+    private bool _automaticRun;
+    private bool _automaticSettled;
+    private bool _hasPendingBars;
+    private bool _manualStarting;
+    private bool _foregroundBusy;
+    private bool _pointerDown;
     private bool _closed;
+
     internal PrerenderSettings Settings { get; private set; } = PrerenderSettings.Load();
     internal IReadOnlyList<PrerenderBar> Bars { get; private set; } = [];
     internal bool Busy => _render != null;
+    internal bool CanStartManual => Settings.Enabled && !_manualStarting && (!Busy || _automaticRun);
     internal event Action? Changed;
+
+    private TimeSpan IdleBaseline => TimeSpan.FromSeconds(Settings.IdleSeconds);
+    private (string Project, string? Sequence, long Version, string? Path) CurrentView =>
+        (_controller.CurrentProject.Id, _controller.CurrentProject.ActiveSequenceId,
+            _controller.StateVersion, _controller.ResourceProjectPath);
 
     internal PrerenderController(ProjectController controller)
     {
         _controller = controller;
+        _view = CurrentView;
+        _timer.Tick += (_, _) => CheckIdle();
+        WatchInput(controller.OwnerWindow);
         controller.StateChanged += OnProjectChanged;
-        controller.Transport.PlayingChanged += playing => { if (playing) Cancel(); };
+        controller.Transport.PlayingChanged += _ => OnForegroundChanged();
+        controller.Transport.Seeked += NoteActivity;
+        controller.ExportQueue.Changed += OnForegroundChanged;
+        controller.AnalysisWork.Changed += OnForegroundChanged;
     }
 
     private void OnProjectChanged()
     {
-        Cancel();
+        var current = CurrentView;
+        if (_view == current) return;
+        var sameSequence = _view.Project == current.Project && _view.Sequence == current.Sequence;
+        var edit = sameSequence && _view.Version != current.Version;
+        _view = current;
+        if (!sameSequence) _idle = new();
+        _idle.RecordActivity(_clock.Elapsed, IdleBaseline, edit);
+        _automaticSettled = false;
+        CancelCurrent();
         Refresh();
     }
 
@@ -40,16 +76,108 @@ internal sealed class PrerenderController
     {
         settings.Save();
         Settings = settings;
-        OnProjectChanged();
+        _idle = new();
+        _idle.RecordActivity(_clock.Elapsed, IdleBaseline, edited: false);
+        _automaticSettled = false;
+        CancelCurrent();
+        Refresh();
     }
 
-    internal async void Refresh()
+    private void OnForegroundChanged()
+    {
+        var busy = _controller.Transport.IsPlaying || _controller.ExportQueue.IsRendering ||
+            _controller.AnalysisWork.Active != null;
+        if (_foregroundBusy == busy) return;
+        _foregroundBusy = busy;
+        if (busy)
+        {
+            if (_automaticRun && _controller.Transport.IsPlaying && !_controller.ExportQueue.IsRendering &&
+                _controller.AnalysisWork.Active == null)
+                _controller.ReportStatus("Prerender en reposo · en pausa durante la reproducción");
+            CancelCurrent();
+        }
+        NoteActivity();
+    }
+
+    private void NoteActivity()
+    {
+        if (_closed || !Settings.Enabled || !Settings.Automatic) return;
+        _idle.RecordActivity(_clock.Elapsed, IdleBaseline, edited: false);
+        if (_automaticRun) CancelCurrent();
+        ArmAutomatic();
+    }
+
+    internal void WatchInput(Window window)
+    {
+        window.AddHandler(InputElement.KeyDownEvent, (_, _) => NoteActivity(), RoutingStrategies.Tunnel, true);
+        window.AddHandler(InputElement.TextInputEvent, (_, _) => NoteActivity(), RoutingStrategies.Tunnel, true);
+        window.AddHandler(InputElement.PointerPressedEvent, (_, _) =>
+        {
+            _pointerDown = true;
+            NoteActivity();
+        }, RoutingStrategies.Tunnel, true);
+        window.AddHandler(InputElement.PointerReleasedEvent, (_, _) =>
+        {
+            _pointerDown = false;
+            NoteActivity();
+        }, RoutingStrategies.Tunnel, true);
+        window.AddHandler(InputElement.PointerMovedEvent, (_, _) =>
+        {
+            if (_pointerDown) NoteActivity();
+        }, RoutingStrategies.Tunnel, true);
+        window.AddHandler(InputElement.PointerCaptureLostEvent, (_, _) => ReleasePointer(),
+            RoutingStrategies.Direct | RoutingStrategies.Bubble, true);
+        window.AddHandler(InputElement.PointerWheelChangedEvent, (_, _) => NoteActivity(), RoutingStrategies.Tunnel, true);
+        window.Deactivated += (_, _) => ReleasePointer();
+        window.Activated += (_, _) => ArmAutomatic();
+    }
+
+    private void ReleasePointer()
+    {
+        if (!_pointerDown) return;
+        _pointerDown = false;
+        NoteActivity();
+    }
+
+    private bool CanSchedule => !_closed && Settings.Enabled && Settings.Automatic && !_automaticSettled &&
+        !_foregroundBusy && !_pointerDown && !Busy && !_manualStarting && _refresh == null && _hasPendingBars;
+
+    private void ArmAutomatic()
+    {
+        if (!CanSchedule)
+        {
+            _timer.Stop();
+            return;
+        }
+        if (_timer.IsEnabled) return;
+        var remaining = _idle.Remaining(_clock.Elapsed, IdleBaseline);
+        _timer.Interval = remaining > TimeSpan.Zero ? remaining : TimeSpan.FromMilliseconds(1);
+        _timer.Start();
+    }
+
+    private void CheckIdle()
+    {
+        _timer.Stop();
+        if (!CanSchedule) return;
+        if (_idle.Remaining(_clock.Elapsed, IdleBaseline) > TimeSpan.Zero)
+        {
+            ArmAutomatic();
+            return;
+        }
+        Start(automatic: true, heavyOnly: false, []);
+    }
+
+    internal async void Refresh(bool clear = true)
     {
         if (_closed) return;
+        _timer.Stop();
         _refresh?.Cancel();
-        // Hide stale results while a new revision is being evaluated.
-        Bars = [];
-        Changed?.Invoke();
+        if (clear)
+        {
+            Bars = [];
+            _hasPendingBars = false;
+            Changed?.Invoke();
+        }
         if (!Settings.Enabled || _controller.CurrentProject.ActiveSequence?.DurationSeconds is not > 0) return;
         using var work = new CancellationTokenSource();
         _refresh = work;
@@ -62,6 +190,7 @@ internal sealed class PrerenderController
             var bars = await Task.Run(() => InspectBars(project, path, settings, work.Token), work.Token);
             if (work.IsCancellationRequested) return;
             Bars = bars;
+            _hasPendingBars = bars.Any(bar => !bar.Ready);
             Changed?.Invoke();
         }
         catch (OperationCanceledException) { }
@@ -71,7 +200,11 @@ internal sealed class PrerenderController
         }
         finally
         {
-            if (_refresh == work) _refresh = null;
+            if (_refresh == work)
+            {
+                _refresh = null;
+                ArmAutomatic();
+            }
         }
     }
 
@@ -86,33 +219,57 @@ internal sealed class PrerenderController
             .Select(span => new PrerenderBar(span, H264PrerenderCache.Find(span) != null)).ToArray();
     }
 
-    internal void Start(bool heavyOnly, IReadOnlyCollection<string> selected)
+    internal async Task StartManualAsync(bool heavyOnly, string[] selected)
     {
-        if (!Settings.Enabled) { _controller.ReportStatus("El prerender manual está desactivado."); return; }
-        if (Busy) { _controller.ReportStatus("Ya hay un prerender en curso."); return; }
+        if (_closed) return;
+        if (!Settings.Enabled) { _controller.ReportStatus("El prerender está desactivado."); return; }
+        if (!CanStartManual) { _controller.ReportStatus("Ya hay un prerender manual en curso."); return; }
         if (_controller.ExportQueue.IsRendering || _controller.AnalysisWork.Active != null)
         { _controller.ReportStatus("Espera a que termine la exportación o el análisis para prerenderizar."); return; }
-        var project = ProjectStore.Clone(_controller.CurrentProject);
-        if (project.ActiveSequence?.DurationSeconds is not > 0) return;
-        var path = _controller.ResourceProjectPath;
-        _controller.Transport.Pause();
-        _render = new CancellationTokenSource();
-        _controller.ReportStatus("Preparando prerender H.264…");
-        Changed?.Invoke();
-        _work = RunAsync(project, path, Settings, heavyOnly, selected.ToArray(), _render);
-    }
-
-    private async Task RunAsync(Project project, string? path, PrerenderSettings settings, bool heavyOnly,
-        string[] selected, CancellationTokenSource source)
-    {
+        _manualStarting = true;
+        var view = CurrentView;
+        var settings = Settings;
         try
         {
-            var progress = new Progress<PrerenderSpan>(span =>
+            _controller.Transport.Pause();
+            CancelCurrent();
+            await _work;
+            if (!_closed && CurrentView == view && Settings == settings &&
+                !_foregroundBusy && !_controller.Transport.IsPlaying)
+                Start(automatic: false, heavyOnly, selected);
+        }
+        finally
+        {
+            _manualStarting = false;
+            ArmAutomatic();
+        }
+    }
+
+    private void Start(bool automatic, bool heavyOnly, string[] selected)
+    {
+        if (_controller.CurrentProject.ActiveSequence?.DurationSeconds is not > 0) return;
+        var project = ProjectStore.Clone(_controller.CurrentProject);
+        _timer.Stop();
+        _render = new CancellationTokenSource();
+        _automaticRun = automatic;
+        _controller.ReportStatus(automatic ? "Prerender en reposo · preparando H.264…" : "Preparando prerender H.264…");
+        Changed?.Invoke();
+        _work = RunAsync(project, _controller.ResourceProjectPath, Settings, automatic, heavyOnly, selected, _render);
+    }
+
+    private async Task RunAsync(Project project, string? path, PrerenderSettings settings, bool automatic,
+        bool heavyOnly, string[] selected, CancellationTokenSource source)
+    {
+        var prefix = automatic ? "Prerender en reposo" : "Prerender manual";
+        try
+        {
+            IProgress<PrerenderSpan> progress = new Progress<PrerenderSpan>(span =>
             {
-                if (source.IsCancellationRequested) return;
+                if (source.IsCancellationRequested || _render != source) return;
                 Bars = Bars.Select(bar => bar.Span.Key == span.Key ? bar with { Ready = true } : bar).ToArray();
                 Changed?.Invoke();
-                _controller.ReportStatus("Prerender H.264 · listo hasta " + ExportMediaPlan.Timecode(span.End));
+                _controller.ReportStatus($"{prefix} · {(span.Heavy ? "rojos" : "amarillos")} · listo hasta " +
+                    ExportMediaPlan.Timecode(span.End));
             });
             var count = await Task.Run(async () =>
             {
@@ -123,50 +280,87 @@ internal sealed class PrerenderController
                 if (!inspection.Ready) throw new InvalidOperationException(string.Join(Environment.NewLine, inspection.Issues));
                 var output = ExportPresentation.OutputSequence(design, options);
                 var spans = PrerenderPlan.Build(project, path, media!, output, options, 0, design.DurationSeconds);
-                var scope = design.MarkInSeconds is { } start && design.MarkOutSeconds is { } end && end > start
-                    ? new[] { (Start: start, End: end) }
-                    : design.Clips.Where(clip => selected.Contains(clip.Id))
-                        .Select(clip => (Start: clip.TimelineStart.Seconds, End: clip.EndSeconds)).ToArray();
-                var requested = spans.Where(span => span.HasPicture && (!heavyOnly || span.Heavy) &&
+                var scope = automatic ? [] : SelectedRanges(design, selected);
+                var requested = PrerenderPlan.Prioritize(spans.Where(span => span.HasPicture && (!heavyOnly || span.Heavy) &&
                     (scope.Length == 0 || scope.Any(range => span.Start < range.End && span.End > range.Start)) &&
-                    H264PrerenderCache.Find(span) == null).OrderByDescending(span => span.Heavy).ToArray();
+                    H264PrerenderCache.Find(span) == null)).ToArray();
                 var available = requested.Where(span => !media!.Warnings.Any(w => w.Kind == "video" &&
                     w.StartSeconds < span.End && w.EndSeconds > span.Start)).ToArray();
                 if (available.Length == 0 && requested.Length > 0)
                     throw new InvalidOperationException("Los tramos pendientes requieren medios originales o finales conectados.");
-                await SequenceExportService.PrerenderH264Async(project, path, output, media!, available, options,
-                    settings.DiskMiB * 1024L * 1024, span => ((IProgress<PrerenderSpan>)progress).Report(span), source.Token);
+                if (available.Length > 0)
+                {
+                    var heavyKeys = spans.Where(span => span.HasPicture && span.Heavy).Select(span => span.Key);
+                    await SequenceExportService.PrerenderH264Async(project, path, output, media!, available, heavyKeys,
+                        options, settings.DiskMiB * 1024L * 1024, progress.Report, source.Token);
+                }
                 return (Done: available.Length, Missing: requested.Length - available.Length);
             }, source.Token);
+
+            source.Token.ThrowIfCancellationRequested();
+            if (automatic) _automaticSettled = true;
             _controller.ReportStatus(count.Done > 0
-                ? $"Prerender H.264 terminado · {count.Done} tramo(s)" +
+                ? $"{prefix} terminado · {count.Done} tramo(s)" +
                     (count.Missing > 0 ? $" · {count.Missing} pendiente(s) por medios" : "")
                 : heavyOnly ? "El rango no tiene tramos rojos pendientes." : "El rango ya está prerenderizado.");
         }
-        catch (OperationCanceledException) { _controller.ReportStatus("Prerender detenido."); }
-        catch (Exception error) { _controller.ReportStatus("Prerender: " + error.Message); }
+        catch (OperationCanceledException)
+        {
+            if (!_closed && !_foregroundBusy)
+                _controller.ReportStatus(automatic ? "Prerender en reposo · en pausa" : "Prerender manual detenido.");
+        }
+        catch (Exception error)
+        {
+            if (!source.IsCancellationRequested)
+            {
+                if (automatic) _automaticSettled = true;
+                _controller.ReportStatus($"{prefix}: {error.Message}");
+            }
+        }
         finally
         {
+            if (_cancelling != null)
+            {
+                try { await _cancelling; }
+                catch (AggregateException) { }
+            }
+            _cancelling = null;
             _render = null;
+            _automaticRun = false;
             source.Dispose();
-            Refresh();
+            if (_refresh == null) Refresh(clear: false);
         }
     }
 
-    internal void Cancel()
+    private static (double Start, double End)[] SelectedRanges(Sequence design, string[] selected) =>
+        design.MarkInSeconds is { } start && design.MarkOutSeconds is { } end && end > start
+            ? [(start, end)]
+            : design.Clips.Where(clip => selected.Contains(clip.Id))
+                .Select(clip => (clip.TimelineStart.Seconds, clip.EndSeconds)).ToArray();
+
+    private void CancelCurrent()
     {
-        if (_render is { IsCancellationRequested: false } operation) _ = operation.CancelAsync();
+        if (_render != null && _cancelling == null) _cancelling = _render.CancelAsync();
+    }
+
+    internal void Stop()
+    {
+        // An explicit stop also suppresses the automatic retry until the next edit or settings change.
+        _automaticSettled = true;
+        CancelCurrent();
+        ArmAutomatic();
     }
 
     internal async Task PauseForExportAsync()
     {
-        Cancel();
+        CancelCurrent();
         await _work;
     }
 
     internal async Task CloseAsync()
     {
         _closed = true;
+        _timer.Stop();
         _refresh?.Cancel();
         await PauseForExportAsync();
     }

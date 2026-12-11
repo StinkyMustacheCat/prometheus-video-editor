@@ -39,12 +39,13 @@ internal static class H264PrerenderCache
     }
 
     internal static async Task RenderAsync(Project project, string? projectPath, Sequence output,
-        ExportMediaPlan media, IReadOnlyList<PrerenderSpan> spans, GpuExportOptions options,
-        long budget, Action<PrerenderSpan> finished, CancellationToken cancellation)
+        ExportMediaPlan media, IReadOnlyList<PrerenderSpan> spans, IEnumerable<string> heavyKeys,
+        GpuExportOptions options, long budget, Action<PrerenderSpan> finished, CancellationToken cancellation)
     {
         if (spans.Count == 0) return;
         Directory.CreateDirectory(Root);
-        var active = spans.Select(span => span.Key).ToHashSet(StringComparer.Ordinal);
+        // Filling the light spans must never evict a prepared heavy span in this montage.
+        var active = spans.Select(span => span.Key).Concat(heavyKeys).ToHashSet(StringComparer.Ordinal);
         using var renderer = new GpuExportFrameRenderer(project, projectPath, media, output.Width, output.Height);
         foreach (var span in spans)
         {

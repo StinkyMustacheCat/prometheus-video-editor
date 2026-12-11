@@ -123,13 +123,13 @@ public static class SequenceExportService
     };
 
     internal static async Task PrerenderH264Async(Project snapshot, string? projectPath, Sequence output,
-        ExportMediaPlan media, IReadOnlyList<PrerenderSpan> spans, GpuExportOptions options,
-        long budget, Action<PrerenderSpan> finished, CancellationToken cancellation)
+        ExportMediaPlan media, IReadOnlyList<PrerenderSpan> spans, IEnumerable<string> heavyKeys,
+        GpuExportOptions options, long budget, Action<PrerenderSpan> finished, CancellationToken cancellation)
     {
         if (!await ExportSlot.WaitAsync(0, cancellation))
             throw new InvalidOperationException("Ya hay una exportación o un prerender en curso.");
         try { await H264PrerenderCache.RenderAsync(snapshot, projectPath, output, media,
-            spans, options, budget, finished, cancellation); }
+            spans, heavyKeys, options, budget, finished, cancellation); }
         finally { ExportSlot.Release(); }
     }
 

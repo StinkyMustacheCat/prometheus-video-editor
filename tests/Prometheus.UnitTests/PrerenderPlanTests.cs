@@ -31,6 +31,8 @@ public class PrerenderPlanTests
         Assert.All(export, span => Assert.Contains(timeline, item => item.Key == span.Key));
         Assert.Contains(timeline, span => !span.Heavy && span.Start == 5 && span.End == 6);
         Assert.All(timeline.Where(span => span.Start < 5), span => Assert.True(span.Heavy));
+        Assert.Equal(new[] { 0d, 6d, 8d, 5d, 11d }, PrerenderPlan.Prioritize(timeline.Reverse())
+            .Where(span => span.HasPicture).Select(span => span.Start));
 
         GeneratedText.UpdateClip(project, first, new TextOverlay { Content = "Editado" });
         var changed = Build(options, 0, 12);

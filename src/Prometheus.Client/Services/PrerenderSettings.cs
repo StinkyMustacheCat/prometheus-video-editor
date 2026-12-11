@@ -7,7 +7,7 @@ using Prometheus.Core.Model;
 namespace Prometheus.Client.Services;
 
 internal sealed record PrerenderSettings(bool Enabled = true, int ShortEdge = 0, int VideoMbps = 0,
-    ExportEncoder Encoder = ExportEncoder.Automatic, int DiskMiB = 4096)
+    ExportEncoder Encoder = ExportEncoder.Automatic, int DiskMiB = 4096, bool Automatic = true, int IdleSeconds = 5)
 {
     private static string FilePath => Environment.GetEnvironmentVariable("PROMETHEUS_PRERENDER_SETTINGS_PATH") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "prerender.json");
@@ -19,7 +19,7 @@ internal sealed record PrerenderSettings(bool Enabled = true, int ShortEdge = 0,
             var value = JsonSerializer.Deserialize<PrerenderSettings>(File.ReadAllText(FilePath));
             if (value != null && (value.ShortEdge == 0 || CanvasResolutions.Levels.Contains(value.ShortEdge)) &&
                 value.VideoMbps is >= 0 and <= 100 && Enum.IsDefined(value.Encoder) &&
-                value.DiskMiB is >= 128 and <= 32768)
+                value.DiskMiB is >= 128 and <= 32768 && value.IdleSeconds is >= 1 and <= 60)
                 return value;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
