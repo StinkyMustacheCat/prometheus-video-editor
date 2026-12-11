@@ -418,6 +418,7 @@ public partial class TimelinePanelView : UserControl
                 e.Handled = true;
                 return;
             }
+            TimelineCanvas.Focus();
             _isScrubbingRuler = true;
             e.Pointer.Capture(RulerCanvas);
             ScrubToPosition(pos.X);

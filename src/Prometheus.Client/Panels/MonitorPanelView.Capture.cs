@@ -6,8 +6,6 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Threading;
 using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
 using Prometheus.Client.Services;
 using Prometheus.Core.Model;
@@ -42,14 +40,9 @@ public partial class MonitorPanelView
             var bytes = await EncodeCaptureAsync(frame, jpeg);
             if (action == CaptureAction.Copy)
             {
-                var clipboard = TopLevel.GetTopLevel(this)?.Clipboard
+                var owner = TopLevel.GetTopLevel(this)
                     ?? throw new InvalidOperationException("No hay portapapeles disponible.");
-                using var bitmapStream = new MemoryStream(bytes);
-                using var bitmap = new Avalonia.Media.Imaging.Bitmap(bitmapStream);
-                var data = new DataObject();
-                data.Set("Bitmap", bitmap);
-                data.Set("image/png", bytes);
-                await clipboard.SetDataObjectAsync(data);
+                await FrameClipboard.CopyAsync(owner, frame, bytes);
                 controller.ReportStatus("Fotograma copiado al portapapeles");
                 return;
             }
@@ -60,12 +53,12 @@ public partial class MonitorPanelView
             }
             var storage = TopLevel.GetTopLevel(this)?.StorageProvider
                 ?? throw new InvalidOperationException("No hay selector de archivos disponible.");
-            var safeName = string.Concat(sequence.Name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch));
             var timecode = TimelinePanelView.FormatTimecode(time, sequence.Fps.Seconds).Replace(':', '-');
+            var safeName = ExportPresentation.SafeFileName($"{project.Name.Trim()}-{sequence.Name.Trim()}-{timecode}");
             var file = await storage.SaveFilePickerAsync(new FilePickerSaveOptions
             {
                 Title = "Guardar fotograma de previsualización",
-                SuggestedFileName = $"{safeName}-{timecode}.{(jpeg ? "jpg" : "png")}",
+                SuggestedFileName = $"{safeName}.{(jpeg ? "jpg" : "png")}",
                 DefaultExtension = jpeg ? "jpg" : "png",
                 FileTypeChoices = jpeg
                     ? [new FilePickerFileType("Imagen JPEG") { Patterns = ["*.jpg", "*.jpeg"] }]

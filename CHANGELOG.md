@@ -1,5 +1,12 @@
 # Cambios
 
+## 3.24.1
+
+- Hacer clic en la regla devuelve el foco a la línea de tiempo para avanzar o retroceder con las flechas.
+- El tirador de Roll Edit resalta el corte y comparte una sola zona de dibujo y detección del puntero.
+- Velocidad/Duración sigue disponible para el clip señalado y sus medios vinculados. El menú de transición permite elegir el lado del corte.
+- Copiar fotograma ofrece una imagen al portapapeles de Windows. El nombre sugerido al guardar incluye proyecto, montaje y código de tiempo.
+
 ## 3.24.0 | .NET 10 LTS
 
 - El editor, MCP y MgtLive se publican como aplicaciones autónomas Windows x64 con .NET 10.0.15. El SDK de compilación se fija en 10.0.404.

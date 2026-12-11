@@ -36,8 +36,11 @@ public partial class TimelineCanvasControl : Control
     private static readonly IBrush ShortTailBrush = new SolidColorBrush(Color.Parse("#33DE3934"));
     private static readonly Pen ShortTailPen = new Pen(new SolidColorBrush(Color.Parse("#DE3934")), 1);
 
-    private static readonly IBrush RollPieBrush = new SolidColorBrush(Color.Parse("#C0834E"));
-    private static readonly IBrush RollPieHoverBrush = new SolidColorBrush(Color.Parse("#FF8A00"));
+    private static readonly IBrush RollHandleBrush = new SolidColorBrush(Color.Parse("#935A35"));
+    private static readonly IBrush RollHandleHoverBrush = new SolidColorBrush(Color.Parse("#FF8A00"));
+    private static readonly Pen RollHandleOutline = new(Brushes.Black, 1);
+    private static readonly Pen RollHandleIcon = new(Brushes.White, 1.2);
+    private static readonly Pen RollCutGuide = new(RollHandleHoverBrush, 2);
     private static readonly IBrush RangeCutFillBrush = new SolidColorBrush(Color.Parse("#38DE3934"));
     private static readonly Pen RangeCutStrokePen = new Pen(new SolidColorBrush(Color.Parse("#DE3934")), 1.5, DashStyle.Dash);
     private static readonly Pen LockedBarPen = new Pen(new SolidColorBrush(Color.Parse("#1B1B1B")), 2);
@@ -644,13 +647,16 @@ public partial class TimelineCanvasControl : Control
     }
 
     private const double MinimumRollWidth = 20;
+    private const double RollHandleHalfWidth = 9;
     private bool CanShowRoll(Clip left, Clip right) =>
         Math.Min(left.Duration.Seconds, right.Duration.Seconds) * _zoomPixelsPerSecond >= MinimumRollWidth;
 
+    private Rect RollHandleBounds(Track track, double trackY, double cutX) =>
+        new(cutX - RollHandleHalfWidth, trackY + TrackBaseHeight(track) - 15, RollHandleHalfWidth * 2, 14);
+
     private void DrawRollEditHandles(DrawingContext context, List<Track> videoTracks, List<Track> audioTracks)
     {
-        if (_sequence == null) return;
-        double radius = 7.0;
+        if (_sequence == null || (EffectiveTool != TimelineTool.Selection && !_isRolling)) return;
 
         foreach (var track in _sequence.Tracks)
         {
@@ -659,8 +665,8 @@ public partial class TimelineCanvasControl : Control
             if (trackY + TrackHeight(track) <= TrackViewport(track.Kind).Top || trackY >= TrackViewport(track.Kind).Bottom) continue;
             using var viewportScope = context.PushClip(TrackViewport(track.Kind));
 
-            var nearStart = PixelsToTime(-radius);
-            var nearEnd = PixelsToTime(Bounds.Width + radius);
+            var nearStart = PixelsToTime(-RollHandleHalfWidth);
+            var nearEnd = PixelsToTime(Bounds.Width + RollHandleHalfWidth);
             var candidates = _isDraggingClip && !_isAltDuplicating ? _sequence.Clips :
                 GetDrawingData().VisibleClips(track.Id, nearStart, nearEnd);
             var trackClips = candidates
@@ -689,20 +695,18 @@ public partial class TimelineCanvasControl : Control
                 bool isHovered = (string.Equals(_hoverRollLeftId, left.Clip.Id) && string.Equals(_hoverRollRightId, right.Clip.Id)) ||
                                  (_isRolling && string.Equals(_activeRollLeftId, left.Clip.Id));
 
-                double bottomY = trackY + TrackBaseHeight(track) - 2;
-
-                var geometry = new StreamGeometry();
-                using (var ctx = geometry.Open())
-                {
-                    ctx.BeginFigure(new Point(cutX - radius, bottomY), isFilled: true);
-                    ctx.ArcTo(new Point(cutX + radius, bottomY), new Size(radius, radius), 0, false, SweepDirection.Clockwise);
-                    ctx.EndFigure(isClosed: true);
-                }
-
-                var brush = isHovered ? RollPieHoverBrush : RollPieBrush;
-                var pen = isHovered ? new Pen(Brushes.White, 1.5) : new Pen(new SolidColorBrush(Color.Parse("#442F2824")), 1);
-
-                context.DrawGeometry(brush, pen, geometry);
+                var handle = RollHandleBounds(track, trackY, cutX);
+                if (isHovered)
+                    context.DrawLine(RollCutGuide, new Point(cutX, trackY), new Point(cutX, handle.Bottom));
+                context.DrawRectangle(isHovered ? RollHandleHoverBrush : RollHandleBrush,
+                    RollHandleOutline, handle, 3);
+                var y = handle.Center.Y;
+                context.DrawLine(RollHandleIcon, new Point(cutX, y - 4), new Point(cutX, y + 4));
+                context.DrawLine(RollHandleIcon, new Point(cutX - 7, y), new Point(cutX + 7, y));
+                context.DrawLine(RollHandleIcon, new Point(cutX - 7, y), new Point(cutX - 4, y - 3));
+                context.DrawLine(RollHandleIcon, new Point(cutX - 7, y), new Point(cutX - 4, y + 3));
+                context.DrawLine(RollHandleIcon, new Point(cutX + 7, y), new Point(cutX + 4, y - 3));
+                context.DrawLine(RollHandleIcon, new Point(cutX + 7, y), new Point(cutX + 4, y + 3));
             }
         }
     }

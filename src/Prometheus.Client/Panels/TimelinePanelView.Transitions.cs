@@ -76,7 +76,10 @@ public partial class TimelinePanelView
         replace.IsEnabled = mutable;
         var remove = Menu("Quitar transición", () => RemoveTransition(id));
         remove.IsEnabled = mutable;
-        ShowMenu(TimelineCanvas, new[] { replace, remove });
+        var items = new List<MenuItem> { replace, remove };
+        if (SpeedMenu(window.Left, "Velocidad del clip saliente") is { } left) items.Add(left);
+        if (SpeedMenu(window.Right, "Velocidad del clip entrante") is { } right) items.Add(right);
+        ShowMenu(TimelineCanvas, items);
     }
 
     private void RemoveTransition(string id)

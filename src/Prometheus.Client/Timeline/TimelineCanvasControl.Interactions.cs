@@ -119,15 +119,15 @@ public partial class TimelineCanvasControl
             _gesturePointer = e.Pointer;
             e.Pointer.Capture(this);
 
-            // Comprobar si se hace clic sobre un tirador semicircular de Roll Edit
-            var rollPair = HitTestRollPair(pos);
-            if (rollPair != null && tool == TimelineTool.Selection)
+            if (tool == TimelineTool.Selection && EffectiveTool == TimelineTool.Selection &&
+                HitTestRollPair(pos) is { } rollPair)
             {
                 _isRolling = true;
-                _activeRollLeftId = rollPair.Value.Left.Id;
-                _activeRollRightId = rollPair.Value.Right.Id;
-                _rollOriginalCutTime = rollPair.Value.Left.EndSeconds;
+                _activeRollLeftId = rollPair.Left.Id;
+                _activeRollRightId = rollPair.Right.Id;
+                _rollOriginalCutTime = rollPair.Left.EndSeconds;
                 _previewRollCut = _rollOriginalCutTime;
+                InvalidateVisual();
                 e.Handled = true;
                 return;
             }
@@ -367,46 +367,28 @@ public partial class TimelineCanvasControl
         _hoverPointerX = pos.X;
         PointerHoveredXChanged?.Invoke(_hoverPointerX);
 
-        // Comprobación de hover sobre tiradores de Roll Edit
-        var rollHover = HitTestRollPair(pos);
-        if (rollHover != null)
-        {
-            _hoverRollLeftId = rollHover.Value.Left.Id;
-            _hoverRollRightId = rollHover.Value.Right.Id;
-            Cursor = new Cursor(StandardCursorType.SizeWestEast);
-        }
-        else
-        {
-            _hoverRollLeftId = null;
-            _hoverRollRightId = null;
-        }
-
-        // Comprobación de hover sobre bordes de clip para glow interno
-        var edgeHit = EffectiveTool == TimelineTool.Selection ? HitTestTrimEdge(pos) : (null, 0);
-        if (edgeHit.Clip != null)
-        {
-            _hoverTrimClipId = edgeHit.Clip.Id;
-            _hoverTrimSide = edgeHit.Side;
-            Cursor = new Cursor(StandardCursorType.SizeWestEast);
-        }
-        else if (rollHover != null)
-        {
-            Cursor = new Cursor(StandardCursorType.SizeWestEast);
-        }
-        else
-        {
-            _hoverTrimClipId = null;
-            _hoverTrimSide = 0;
-            UpdateCursor();
-        }
-        if (previousTrimId != _hoverTrimClipId || previousTrimSide != _hoverTrimSide) InvalidateVisual();
-
         if (_isRolling && !string.IsNullOrEmpty(_activeRollLeftId) && !string.IsNullOrEmpty(_activeRollRightId))
         {
-            _previewRollCut = ClampRollCut(currentTime);
+            _previewRollCut = ClampRollCut(_rollOriginalCutTime + currentTime - _dragStartTime);
             InvalidateVisual();
             return;
         }
+
+        var canHoverEdit = !HasActiveEditGesture && EffectiveTool == TimelineTool.Selection &&
+            TransitionAt(pos) == null;
+        var rollHover = canHoverEdit ? HitTestRollPair(pos) : null;
+        var previousRoll = (_hoverRollLeftId, _hoverRollRightId);
+        _hoverRollLeftId = rollHover?.Left.Id;
+        _hoverRollRightId = rollHover?.Right.Id;
+        (Clip? Clip, int Side) edgeHit = canHoverEdit && rollHover == null ? HitTestTrimEdge(pos) : (null, 0);
+        _hoverTrimClipId = edgeHit.Clip?.Id;
+        _hoverTrimSide = edgeHit.Side;
+        if (rollHover != null || edgeHit.Clip != null)
+            Cursor = new Cursor(StandardCursorType.SizeWestEast);
+        else
+            UpdateCursor();
+        if (previousRoll != (_hoverRollLeftId, _hoverRollRightId) ||
+            previousTrimId != _hoverTrimClipId || previousTrimSide != _hoverTrimSide) InvalidateVisual();
 
         if (_isRangeCutting)
         {
@@ -706,7 +688,7 @@ public partial class TimelineCanvasControl
             _activeRollRightId = null;
             _previewRollCut = null;
 
-            if (Math.Abs(cut - _rollOriginalCutTime) >= 1.0 / 120.0)
+            if (Math.Abs(cut - _rollOriginalCutTime) > 1e-6)
                 CommitRequested?.Invoke(p => RollEditOperations.Apply(p, p.ActiveSequence!, lId, rId, cut), "Edición de rodillo (Roll Edit)");
 
             InvalidateVisual();
@@ -1186,12 +1168,12 @@ public partial class TimelineCanvasControl
     private (Clip Left, Clip Right)? HitTestRollPair(Point pos)
     {
         var track = GetTrackAtY(pos.Y);
-        if (_sequence == null || track == null || track.Locked) return null;
-        var bottomY = TrackTop(track.Id) + TrackBaseHeight(track) - 2;
-        if (pos.Y < bottomY - 12 || pos.Y > bottomY + 4) return null;
+        if (_sequence == null || track == null || track.Locked || !TrackViewport(track.Kind).Contains(pos)) return null;
+        var trackY = TrackTop(track.Id);
+        if (!RollHandleBounds(track, trackY, pos.X).Contains(pos)) return null;
 
         var near = PixelsToTime(pos.X);
-        var tolerance = 10 / _zoomPixelsPerSecond;
+        var tolerance = RollHandleHalfWidth / _zoomPixelsPerSecond;
         var trackClips = _sequence.Clips.Where(c => c.TrackId == track.Id &&
             c.TimelineStart.Seconds <= near + tolerance + 0.001 && c.EndSeconds >= near - tolerance)
             .OrderBy(c => c.TimelineStart.Seconds).ToArray();
@@ -1200,7 +1182,7 @@ public partial class TimelineCanvasControl
             var left = trackClips[index];
             var right = trackClips[index + 1];
             if (CanShowRoll(left, right) && Math.Abs(left.EndSeconds - right.TimelineStart.Seconds) <= 0.001 &&
-                Math.Abs(pos.X - TimeToPixels(left.EndSeconds)) <= 10)
+                RollHandleBounds(track, trackY, TimeToPixels(left.EndSeconds)).Contains(pos))
                 return (left, right);
         }
         return null;

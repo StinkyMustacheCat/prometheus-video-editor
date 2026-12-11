@@ -12,6 +12,11 @@ public static class ExportPresentation
         var name = sequence.Name.Trim();
         if (Regex.IsMatch(name, @"^(Montaje|Secuencia|Sequence)\s+\d+$", RegexOptions.IgnoreCase))
             name = $"{project.Name.Trim()} - {name}";
+        return SafeFileName(name);
+    }
+
+    internal static string SafeFileName(string name)
+    {
         foreach (var character in Path.GetInvalidFileNameChars()) name = name.Replace(character, '_');
         name = name.Trim().TrimEnd('.', ' ');
         if (name.Length == 0) name = "Exportación";

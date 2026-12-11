@@ -694,7 +694,8 @@ public partial class TimelinePanelView
                 items.Add(Menu("Anidar medios seleccionados", NestSelection));
             if (editable) items.Add(Submenu("Color del clip", new[] { Menu("Predeterminado", () => SetClipLabel(id, null)) }
                 .Concat(MediaLabelPalette.Options.Select(option => Menu(option.Name, () => SetClipLabel(id, option.Id))))));
-            if (editable && PlaceholderService.IsPlaceholder(_controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == clip.AssetId)))
+            var asset = _controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == clip.AssetId);
+            if (editable && PlaceholderService.IsPlaceholder(asset))
             {
                 items.Add(Submenu("Definir contenido", new[] {
                     Menu("Medio del proyecto…", async () => await FillPlaceholderFromLibraryAsync(id)),
@@ -702,20 +703,9 @@ public partial class TimelinePanelView
                     Menu("Enlace web…", async () => await FillPlaceholderFromWebAsync(id))
                 }));
             }
-            var asset = _controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == clip.AssetId);
-            var stream = asset?.Streams.FirstOrDefault(s => s.Id == clip.StreamId);
             if (editable && FindSilenceAudio(_controller.CurrentProject.ActiveSequence!, clip) != null)
                 items.Add(Menu("Eliminar silencios…", async () => await ShowSilenceDialogAsync(id)));
-            if (editable && stream?.Kind is ("video" or "audio") && SelectedIds().Length == 1)
-                items.Add(new MenuItem
-                {
-                    Header = "Velocidad",
-                    ItemsSource = new[]
-                    {
-                        Menu("Velocidad/Duración…", async () => await ChangeClipSpeedAsync(id)),
-                        Menu("Adaptar velocidad al siguiente clip", () => FitSpeedToNextClip(id))
-                    }
-                });
+            if (SpeedMenu(clip) is { } speedMenu) items.Add(speedMenu);
             items.Add(Menu("Copiar", CopySelection));
             items.Add(Menu("Copiar atributos", () => CopyAttributes(id)));
             if (editable && _copiedAttributes != null) items.Add(Menu("Pegar atributos", PasteAttributes));
@@ -797,6 +787,27 @@ public partial class TimelinePanelView
 
     private string[] SelectedIds() => TimelineCanvas.Selection.SelectedClipIds.ToArray();
 
+    private MenuItem? SpeedMenu(Clip clip, string label = "Velocidad")
+    {
+        var project = _controller?.CurrentProject;
+        if (project?.ActiveSequence is not { } sequence ||
+            project.Assets.FirstOrDefault(a => a.Id == clip.AssetId)?.Streams
+                .FirstOrDefault(s => s.Id == clip.StreamId)?.Kind is not ("video" or "audio"))
+            return null;
+        var linked = sequence.LinkGroups.FirstOrDefault(group => group.ClipIds.Contains(clip.Id));
+        Clip[] targets = linked == null ? [clip] : sequence.Clips.Where(c => linked.ClipIds.Contains(c.Id)).ToArray();
+        return new MenuItem
+        {
+            Header = label,
+            IsEnabled = !targets.Any(c => sequence.Tracks.Any(t => t.Id == c.TrackId && t.Locked)),
+            ItemsSource = new[]
+            {
+                Menu("Velocidad/Duración…", async () => await ChangeClipSpeedAsync(clip.Id)),
+                Menu("Adaptar velocidad al siguiente clip", () => FitSpeedToNextClip(clip.Id))
+            }
+        };
+    }
+
     private void FitSpeedToNextClip(string clipId)
     {
         if (_controller == null) return;
@@ -813,8 +824,9 @@ public partial class TimelinePanelView
     private async Task ChangeClipSpeedAsync(string clipId)
     {
         if (_controller == null || TopLevel.GetTopLevel(this) is not Window parent) return;
-        var clip = _controller.CurrentProject.ActiveSequence?.Clips.FirstOrDefault(c => c.Id == clipId);
-        if (clip == null) return;
+        var project = _controller.CurrentProject;
+        if (project.ActiveSequence is not { } sequence ||
+            sequence.Clips.FirstOrDefault(c => c.Id == clipId) is not { } clip) return;
         var mode = new ComboBox { ItemsSource = new[] { "Velocidad (%)", "Duración (segundos)" }, SelectedIndex = 0, Margin = new Thickness(12, 8, 12, 0) };
         var input = new TextBox { Text = (clip.Speed.Seconds * 100).ToString("0.##", CultureInfo.CurrentCulture), Margin = new Thickness(12, 4) };
         mode.SelectionChanged += (_, _) => input.Text = mode.SelectedIndex == 0
@@ -832,10 +844,16 @@ public partial class TimelinePanelView
         cancel.Click += (_, _) => dialog.Close(null);
         var answer = await dialog.ShowDialog<string?>(parent);
         if (answer == null) return;
+        if (_controller.CurrentProject.Id != project.Id || _controller.CurrentProject.ActiveSequenceId != sequence.Id ||
+            _controller.CurrentProject.ActiveSequence?.Clips.FirstOrDefault(c => c.Id == clipId) is not { } current)
+        {
+            _controller.ReportStatus("El clip ya no está en el montaje activo.");
+            return;
+        }
         if (!double.TryParse(answer, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) &&
             !double.TryParse(answer, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
         { _controller.ReportStatus("Introduce un número válido"); return; }
-        var ratio = mode.SelectedIndex == 0 ? value / 100 : clip.Speed.Seconds * clip.Duration.Seconds / value;
+        var ratio = mode.SelectedIndex == 0 ? value / 100 : current.Speed.Seconds * current.Duration.Seconds / value;
         try
         {
             var limited = false;
