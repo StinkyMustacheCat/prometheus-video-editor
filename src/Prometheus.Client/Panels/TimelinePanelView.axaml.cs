@@ -120,6 +120,7 @@ public partial class TimelinePanelView : UserControl
             if (topTrack != null && sequence!.Clips.Any(clip => clip.Id == clipId && clip.TrackId == topTrack.Id))
                 TimelineCanvas.VideoScrollOffset = TimelineCanvas.VideoScrollMaximum;
         };
+        TimelineCanvas.TextClipEditRequested += controller.RequestTitleEdit;
         controller.CaptureSequenceView = () => (TimelineCanvas.PlayheadSeconds, TimelineCanvas.HorizontalOffsetSeconds, TimelineCanvas.ZoomPixelsPerSecond);
         _transport = controller.Transport;
         _transport.PositionChanged += OnTransportPositionChanged;

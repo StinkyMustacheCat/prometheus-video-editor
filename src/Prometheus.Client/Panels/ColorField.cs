@@ -12,12 +12,23 @@ public sealed class ColorField : Grid
 {
     private readonly TextBox _hex;
     private readonly Button _swatch;
+    private readonly Button _eyedropper;
     private readonly ColorView _picker;
     private bool _syncing;
     private bool _allowAlpha;
 
     public event EventHandler? HexChanged;
     public event EventHandler? PickRequested;
+
+    public bool ShowEyedropper
+    {
+        get => _eyedropper.IsVisible;
+        set
+        {
+            _eyedropper.IsVisible = value;
+            ColumnDefinitions[2].Width = new GridLength(value ? 58 : 0);
+        }
+    }
 
     public string Hex
     {
@@ -51,12 +62,12 @@ public sealed class ColorField : Grid
         Grid.SetColumn(_hex, 1);
         Children.Add(_hex);
 
-        var eyedropper = new Button { Content = "Gotero", FontSize = 10, Height = 25,
+        _eyedropper = new Button { Content = "Gotero", FontSize = 10, Height = 25,
             Padding = new Thickness(4, 1) };
-        ToolTip.SetTip(eyedropper, "Elegir un color en la previsualización; Esc o clic derecho cancela");
-        Grid.SetColumn(eyedropper, 2);
-        Children.Add(eyedropper);
-        eyedropper.Click += (_, _) => PickRequested?.Invoke(this, EventArgs.Empty);
+        ToolTip.SetTip(_eyedropper, "Elegir un color en la previsualización; Esc o clic derecho cancela");
+        Grid.SetColumn(_eyedropper, 2);
+        Children.Add(_eyedropper);
+        _eyedropper.Click += (_, _) => PickRequested?.Invoke(this, EventArgs.Empty);
 
         _picker = new ColorView { Width = 290, MinHeight = 300,
             IsAlphaEnabled = false, IsAlphaVisible = false,

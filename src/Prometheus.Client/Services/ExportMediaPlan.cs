@@ -67,7 +67,7 @@ internal sealed class ExportMediaPlan
 
     public string? VideoPath(Asset? asset, int? outputWidth = null, int? outputHeight = null)
     {
-        if (asset?.TextOverlay != null) return TextMediaService.Resolve(_project, asset, outputWidth, outputHeight);
+        if (TextMediaService.IsGeneratedVisual(asset)) return TextMediaService.Resolve(_project, asset, outputWidth, outputHeight);
         return Locate(asset).Path;
     }
 
@@ -115,7 +115,7 @@ internal sealed class ExportMediaPlan
             }
 
             var asset = _project.Assets.FirstOrDefault(item => item.Id == clip.AssetId);
-            if (asset?.TextOverlay != null) continue;
+            if (TextMediaService.IsGeneratedVisual(asset)) continue;
             var source = Locate(asset);
             AddWarning(clip, asset, "video", source, from, to);
         }

@@ -129,6 +129,7 @@ public partial class TimelineCanvasControl : Control
     private double _newTrackPointerY;
 
     public event Action<double>? PlayheadMoved;
+    public event Action<string>? TextClipEditRequested;
     public event Action<double?>? PointerHoveredXChanged;
     public event Action<Action<Project>, string>? CommitRequested;
     public event Action? SelectionChanged;

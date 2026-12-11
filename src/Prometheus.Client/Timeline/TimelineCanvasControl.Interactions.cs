@@ -89,6 +89,12 @@ public partial class TimelineCanvasControl
         {
             Focus();
             PlayheadSeconds = clickTime;
+            if (HitTestClip(pos) is { } title && _project?.Assets.Any(asset =>
+                    asset.Id == title.AssetId && asset.TextOverlay?.Kind == "title") == true)
+            {
+                _selection.SelectClip(title.Id);
+                if (e.ClickCount > 1) TextClipEditRequested?.Invoke(title.Id);
+            }
             e.Handled = true;
             return;
         }

@@ -27,7 +27,7 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Row="1" Name="ViewportHost" Background="#040404" ClipToBounds="True">
+        <Grid Grid.Row="1" Name="ViewportHost" Background="#040404" ClipToBounds="True" Focusable="True">
             <Border Name="SequenceFrame" Background="Black" ClipToBounds="True"
                     HorizontalAlignment="Left" VerticalAlignment="Top">
                 <Grid>
@@ -54,6 +54,13 @@
                     <Canvas ClipToBounds="True" IsHitTestVisible="False">
                         <Rectangle Name="TextDraftRectangle" IsVisible="False" Stroke="#FFAC45"
                                    StrokeThickness="1.5" StrokeDashArray="4,3" Fill="#18FFAC45" />
+                    </Canvas>
+                    <Canvas Name="TitleEntryCanvas" ClipToBounds="True">
+                        <TextBox Name="TitleEntryBox" IsVisible="False" AcceptsReturn="True"
+                                 TextWrapping="Wrap" MaxLength="2000" Background="#F01A1A1A"
+                                 Foreground="White" BorderBrush="#FF8A00" BorderThickness="1" Padding="6"
+                                 AutomationProperties.Name="Editar texto en previsualización"
+                                 ToolTip.Tip="Ctrl+Enter para aplicar · Esc para cancelar" />
                     </Canvas>
                 </Grid>
             </Border>

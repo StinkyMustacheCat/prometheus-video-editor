@@ -32,7 +32,8 @@ public partial class MediaPoolPanelView
     {
         AddButton.ContextMenu = new ContextMenu { ItemsSource = new MenuItem[] {
             Menu("Importar archivos…", async () => await ImportAsync()),
-            Menu("Importar enlace…", async () => await ImportLinkAsync())
+            Menu("Importar enlace…", async () => await ImportLinkAsync()),
+            Menu("Crear color sólido…", async () => { if (_controller != null) await _controller.EditSolidColorAsync(); })
         }};
         AddButton.ContextMenu.Open(AddButton);
     }

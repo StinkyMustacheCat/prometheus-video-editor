@@ -61,13 +61,16 @@ public partial class ProjectController
     }
 
     public event Action<string>? TitleCreated;
+    public event Action<string>? TitleEditRequested;
 
-    public void CreateTitle(TitleBox box, double atSeconds)
+    public void RequestTitleEdit(string clipId) => TitleEditRequested?.Invoke(clipId);
+
+    public void CreateTitle(TitleBox box, double atSeconds, string content = "Nuevo texto")
     {
         Clip? clip = null;
         try
         {
-            UndoRedo.Commit(project => clip = TitlePlacement.Add(project, atSeconds, box), "Crear texto");
+            UndoRedo.Commit(project => clip = TitlePlacement.Add(project, atSeconds, box, content), "Crear texto");
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException)
         {
@@ -77,7 +80,7 @@ public partial class ProjectController
         if (clip == null) return;
         SetSelectedClip(clip.Id);
         TitleCreated?.Invoke(clip.Id);
-        ReportStatus("Texto creado · edita su contenido en Controles de medio");
+        ReportStatus("Texto creado");
     }
     public string? SelectedMaskId { get; private set; }
     public void SelectMask(string? id)

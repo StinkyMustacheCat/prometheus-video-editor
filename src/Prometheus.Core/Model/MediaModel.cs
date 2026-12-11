@@ -160,6 +160,10 @@ public class Asset
     [JsonPropertyName("text_overlay")]
     public TextOverlay? TextOverlay { get; set; }
 
+    [JsonPropertyName("solid_color")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SolidColor { get; set; }
+
     [JsonPropertyName("representations")]
     public List<MediaRepresentation> Representations { get; set; } = new();
 

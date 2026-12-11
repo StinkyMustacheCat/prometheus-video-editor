@@ -1,5 +1,11 @@
 # Cambios
 
+## 3.26.0
+
+- La herramienta Texto permite escribir y editar en la previsualización. Un doble clic en un título de la línea de tiempo con la herramienta activa abre su texto directamente.
+- Controles de medio ofrece una lista de fuentes instaladas con búsqueda y muestras en cada tipografía.
+- Los colores sólidos se crean en la bandeja de medios y se pueden colocar, recortar, editar y exportar desde el montaje.
+
 ## 3.25.0
 
 - Las disolvencias pueden repetir los fotogramas de borde cuando no hay suficiente material de origen. La transición se señala en la línea de tiempo y el corte mantiene su posición.

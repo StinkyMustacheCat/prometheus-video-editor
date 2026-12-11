@@ -128,7 +128,7 @@ public partial class MonitorPanelView
             else if (NestedLayerHost.IsVisible)
             {
                 var valid = plan.Select(layer => (Layer: layer,
-                        Path: SubtitleRenderPlan.Asset(project, layer.Clip)?.EffectiveLocator?.Path))
+                        Path: TextMediaService.Resolve(project, layer.Clip)))
                     .Where(item => !string.IsNullOrWhiteSpace(item.Path) && File.Exists(item.Path)).ToList();
                 if (valid.Count != _nestedLayers.Count || _nestedLayers.Any(layer => layer.Failed))
                     throw new InvalidOperationException("Una capa aún no está lista para capturar.");
@@ -147,7 +147,7 @@ public partial class MonitorPanelView
             else
             {
                 var layer = plan[^1];
-                var path = SubtitleRenderPlan.Asset(project, layer.Clip)?.EffectiveLocator?.Path;
+                var path = TextMediaService.Resolve(project, layer.Clip);
                 if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
                 {
                     var source = await DecodeFallbackCaptureAsync(path, layer.SourceSeconds);

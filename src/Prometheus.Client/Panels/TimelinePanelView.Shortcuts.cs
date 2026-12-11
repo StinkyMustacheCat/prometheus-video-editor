@@ -84,7 +84,7 @@ public partial class TimelinePanelView
             "polygon" => "Pluma", _ => "Recorte inteligente SAM"
         };
         ToolTip.SetTip(ToolSamBtn, $"Máscara: {maskName} ({ShortcutLabel(_shortcutBindings["tool.sam"])}) · la flecha cambia de herramienta");
-        ToolTip.SetTip(ToolTextBtn, $"Texto ({ShortcutLabel(_shortcutBindings["tool.text"])}) · clic o arrastre en Previsualización");
+        ToolTip.SetTip(ToolTextBtn, $"Texto ({ShortcutLabel(_shortcutBindings["tool.text"])}) · editar un título en Previsualización");
         ToolTip.SetTip(SnapToggle, $"Encaje magnético ({ShortcutLabel(_shortcutBindings["timeline.snap"])})");
     }
 
@@ -110,6 +110,24 @@ public partial class TimelinePanelView
         if (binding.Modifiers.HasFlag(KeyModifiers.Shift)) parts.Add("Mayús");
         parts.Add(binding.Key.ToString());
         return string.Join("+", parts);
+    }
+
+    internal bool TryHandleTextModeShortcut(KeyEventArgs e)
+    {
+        if (Services.SpaceShortcutPolicy.IsTextInput(e.Source) || e.Source is ComboBox or MenuItem) return false;
+        var key = (e.Key, e.KeyModifiers);
+        if (_shortcutBindings.TryGetValue("tool.text", out var text) && key == text)
+        {
+            SetTool(TimelineTool.Text);
+            return true;
+        }
+        if (TimelineCanvas.ActiveTool == TimelineTool.Text &&
+            _shortcutBindings.TryGetValue("tool.select", out var select) && key == select)
+        {
+            SetTool(TimelineTool.Selection);
+            return true;
+        }
+        return false;
     }
 
     private bool TryHandleTimelineShortcut(KeyEventArgs e)

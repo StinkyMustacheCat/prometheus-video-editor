@@ -715,6 +715,8 @@ public partial class TimelinePanelView
             if (editable) items.Add(Submenu("Color del clip", new[] { Menu("Predeterminado", () => SetClipLabel(id, null)) }
                 .Concat(MediaLabelPalette.Options.Select(option => Menu(option.Name, () => SetClipLabel(id, option.Id))))));
             var asset = _controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == clip.AssetId);
+            if (editable && asset?.SolidColor != null)
+                items.Add(Menu("Editar color sólido…", async () => await _controller.EditSolidColorAsync(asset.Id)));
             if (editable && PlaceholderService.IsPlaceholder(asset))
             {
                 items.Add(Submenu("Definir contenido", new[] {

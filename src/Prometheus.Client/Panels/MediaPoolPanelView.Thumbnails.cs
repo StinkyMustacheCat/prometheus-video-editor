@@ -39,7 +39,9 @@ public partial class MediaPoolPanelView
         var nameArea = new Grid { ColumnDefinitions = new ColumnDefinitions("3,52,*") };
         nameArea.Children.Add(new Border { Width = 3, Background = new SolidColorBrush(MediaLabelPalette.ForAsset(asset)) });
         var image = Thumbnail(asset);
-        Control thumbnail = image != null
+        Control thumbnail = Color.TryParse(asset.SolidColor ?? "", out var solid)
+            ? new Border { Width = 49, Height = 43, Background = new SolidColorBrush(solid), BorderBrush = Brushes.Gray, BorderThickness = new Avalonia.Thickness(1) }
+            : image != null
             ? new Image { Source = image, Width = 49, Height = 43, Stretch = Stretch.UniformToFill }
             : new Border { Width = 49, Height = 43, Background = new SolidColorBrush(Color.Parse("#1B1B1B")),
                 Child = new TextBlock { Text = type == "Audio" ? "A" : type == "Imagen" ? "I" : type == "MGT" ? "M" : "V",
@@ -78,7 +80,10 @@ public partial class MediaPoolPanelView
         var imageHeight = details ? Math.Max(32, _viewSizes[0] - 12) : Math.Max(65, _viewSizes[1] * 0.52);
         var panel = new StackPanel { Orientation = details ? Orientation.Horizontal : Orientation.Vertical, Spacing = 5 };
         var image = Thumbnail(asset);
-        if (image != null) panel.Children.Add(new Image { Source = image, Width = imageWidth, Height = imageHeight, Stretch = Stretch.UniformToFill });
+        if (Color.TryParse(asset.SolidColor ?? "", out var solid))
+            panel.Children.Add(new Border { Width = imageWidth, Height = imageHeight, Background = new SolidColorBrush(solid),
+                BorderBrush = Brushes.Gray, BorderThickness = new Avalonia.Thickness(1) });
+        else if (image != null) panel.Children.Add(new Image { Source = image, Width = imageWidth, Height = imageHeight, Stretch = Stretch.UniformToFill });
         else panel.Children.Add(new Border { Width = imageWidth, Height = imageHeight, Background = new SolidColorBrush(Color.Parse("#171717")), Child = new TextBlock { Text = asset.TextOverlay != null ? "T" : asset.Source.Kind == "web" ? "WEB" : asset.Source.Kind == "generated" ? "RESERVA" : "▶", HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center } });
         var labels = new StackPanel { Spacing = 2 };
         labels.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = details ? 280 : Math.Max(70, _viewSizes[1] - 14), FontSize = 10 });

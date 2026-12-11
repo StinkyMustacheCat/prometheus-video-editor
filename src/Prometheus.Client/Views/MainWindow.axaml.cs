@@ -356,6 +356,12 @@ public partial class MainWindow : Window
 
     private void TransportKeyDown(object? sender, KeyEventArgs e)
     {
+        if (PanelRegistry.GetExistingPanelContent("timeline") is TimelinePanelView textTimeline &&
+            textTimeline.TryHandleTextModeShortcut(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control &&
             !SpaceShortcutPolicy.IsTextInput(e.Source) && e.Source is not ComboBox)
         {
