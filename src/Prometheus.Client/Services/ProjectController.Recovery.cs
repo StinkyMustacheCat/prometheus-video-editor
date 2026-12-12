@@ -69,7 +69,7 @@ public partial class ProjectController
     }
 
     private async Task<bool> AdoptWithDialogAsync(Project project, string? originalPath, string resourcePath,
-        string? recoveryFile, bool recoveredVersion, OpenGuard? expected = null)
+        string? recoveryFile, bool recoveredVersion, OpenGuard? expected = null, bool imported = false)
     {
         var guard = expected ?? BeginOpen();
         ProjectRecoveryStore.ResolveRelativeMedia(project, originalPath ?? resourcePath);
@@ -90,10 +90,11 @@ public partial class ProjectController
             }
         }
         VerifyOpen(guard);
-        AdoptProject(project, originalPath, resourcePath, recoveryFile, recoveredVersion || relinked > 0);
-        RecordAction(recoveredVersion ? "Recuperar proyecto" : "Abrir proyecto",
+        AdoptProject(project, originalPath, resourcePath, recoveryFile, imported || recoveredVersion || relinked > 0);
+        RecordAction(imported ? "Importar XML de Premiere" : recoveredVersion ? "Recuperar proyecto" : "Abrir proyecto",
             relinked > 0 ? $"{relinked} medios reconectados" : null);
-        ReportStatus(recoveredVersion ? "Sesión recuperada · guarda para conservar los cambios" :
+        ReportStatus(imported ? "XML importado · guarda el nuevo proyecto Prometheus" :
+            recoveredVersion ? "Sesión recuperada · guarda para conservar los cambios" :
             relinked > 0 ? "Proyecto abierto · guarda las rutas reconectadas" : "Proyecto cargado: " + project.Name);
         return true;
     }

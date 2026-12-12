@@ -40,7 +40,9 @@ public partial class ProjectController
     public string? ResourceProjectPath => _resourceProjectPath ?? _currentProjectPath;
     public bool IsDirty => _undoRedoManager.IsDirty;
 
-    private static readonly string ClientVersion = typeof(ProjectController).Assembly.GetName().Version!.ToString(3);
+    internal static readonly string ClientVersion = (Attribute.GetCustomAttribute(typeof(ProjectController).Assembly,
+        typeof(System.Reflection.AssemblyInformationalVersionAttribute)) as System.Reflection.AssemblyInformationalVersionAttribute)
+        ?.InformationalVersion.Split('+')[0] ?? typeof(ProjectController).Assembly.GetName().Version!.ToString(3);
 
     public string WindowTitle =>
         $"{CurrentProject.Name}{(IsDirty ? "*" : "")} - Prometheus {ClientVersion}";

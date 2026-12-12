@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.35.0-beta.1
+
+- Proyecto permite importar un montaje desde el XML de intercambio de Premiere. Conserva cortes, pistas, vínculos de audio y video y marcadores del montaje, con reenlace de los medios movidos.
+
 ## 3.34.0
 
 - MCP permite cargar o reemplazar una imagen de un clip MGT con `mgt.set_image`. La evaluación comprueba el archivo y la aplicación lo copia a los recursos del proyecto.

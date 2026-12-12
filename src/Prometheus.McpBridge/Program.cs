@@ -1,9 +1,12 @@
 using System.IO.Pipes;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 
 internal static class Program
 {
+private static readonly string Version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+    ?.InformationalVersion.Split('+')[0] ?? typeof(Program).Assembly.GetName().Version!.ToString(3);
 // stdout belongs exclusively to the MCP JSON-RPC transport.
 public static async Task Main()
 {
@@ -36,8 +39,7 @@ public static async Task Main()
                             ? requested.GetString()! : "2025-11-25",
                     capabilities = new { tools = new { listChanged = false }, logging = new { } },
                     instructions = "Para crear o adaptar una animación MGT, llama una vez a mgt_guide con los temas del encargo y su destino. El destino predeterminado es el motor en vivo de Prometheus.",
-                    serverInfo = new { name = "prometheus-v3-2",
-                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.32.0" }
+                    serverInfo = new { name = "prometheus-v3-2", version = Version }
                 }),
                 "ping" => Result(id, new { }),
                 "logging/setLevel" => SetLogLevel(id, root, ref logLevel),

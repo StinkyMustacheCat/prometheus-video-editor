@@ -4,6 +4,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Prometheus.Client.Services;
 
 namespace Prometheus.Client.Views;
 
@@ -17,7 +18,6 @@ internal sealed class AboutWindow : Window
         MinWidth = 640;
         MinHeight = 360;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var version = typeof(AboutWindow).Assembly.GetName().Version;
         var content = new TextBox { IsReadOnly = true, AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         void Read(string relative)
@@ -36,7 +36,7 @@ internal sealed class AboutWindow : Window
             buttons.Children.Add(button);
         }
         var layout = new Grid { RowDefinitions = new RowDefinitions("Auto,Auto,Auto,*"), Margin = new Thickness(18) };
-        layout.Children.Add(new TextBlock { Text = $"Prometheus {version?.ToString(3)}", FontSize = 22, FontWeight = FontWeight.Bold });
+        layout.Children.Add(new TextBlock { Text = $"Prometheus {ProjectController.ClientVersion}", FontSize = 22, FontWeight = FontWeight.Bold });
         var description = new TextBlock { Text = "Copyright © 2026 Nicolas & Prometheus Contributors.\nGPL-3.0-or-later. Sin garantía. Los componentes de terceros conservan sus propias licencias.",
             TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 12) };
         Grid.SetRow(description, 1); layout.Children.Add(description);

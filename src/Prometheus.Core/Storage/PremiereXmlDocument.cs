@@ -1,0 +1,313 @@
+using System.Globalization;
+using System.Xml;
+using System.Xml.Linq;
+using Prometheus.Core.Model;
+using Prometheus.Core.Primitives;
+
+namespace Prometheus.Core.Storage;
+
+public sealed record PremiereXmlImport(Project Project, IReadOnlyList<string> Warnings);
+
+/// <summary>Reads the Final Cut Pro XML interchange format exported by Premiere.</summary>
+public sealed class PremiereXmlDocument
+{
+    private const long PremiereTicksPerSecond = 254016000000;
+    private const string DefaultSequenceName = "Montaje importado";
+    private readonly string _directory;
+    private readonly string _name;
+    private readonly XElement[] _sequences;
+    private readonly Dictionary<string, XElement> _files;
+    private sealed record ImportedClip(Clip Clip, XElement Node, string Kind, int Track, int Index);
+
+    private PremiereXmlDocument(string path, XElement root)
+    {
+        _directory = Path.GetDirectoryName(path)!;
+        _name = Path.GetFileNameWithoutExtension(path);
+        _sequences = root.Descendants("sequence").Where(sequence => sequence.Element("media") != null &&
+            !sequence.Ancestors().Any(ancestor => ancestor.Name.LocalName is "clipitem" or "clip" or "sequence")).ToArray();
+        if (_sequences.Length == 0)
+            throw new InvalidDataException("El XML no contiene montajes de Premiere que se puedan importar.");
+        _files = root.Descendants("file").Where(file => file.Attribute("id") != null)
+            .GroupBy(file => file.Attribute("id")!.Value, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key,
+                group => group.OrderByDescending(file => file.Element("pathurl") != null)
+                    .ThenByDescending(file => file.HasElements).First(), StringComparer.Ordinal);
+    }
+
+    public IReadOnlyList<string> SequenceNames => _sequences.Select(node => Name(node, DefaultSequenceName)).ToArray();
+
+    public static PremiereXmlDocument Read(string path)
+    {
+        var full = Path.GetFullPath(path);
+        using var reader = XmlReader.Create(full, new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Ignore,
+            XmlResolver = null,
+            MaxCharactersInDocument = 64 * 1024 * 1024
+        });
+        var root = XDocument.Load(reader).Root;
+        if (root == null || root.Name != "xmeml" || (string?)root.Attribute("version") is not ("4" or "5"))
+            throw new InvalidDataException("Selecciona un XML de intercambio de Premiere (xmeml, versión 4 o 5).");
+        return new(full, root);
+    }
+
+    public PremiereXmlImport ConvertSequence(int index)
+    {
+        var source = _sequences[index];
+        var project = ProjectStore.CreateNew(_name);
+        var target = project.ActiveSequence!;
+        target.Name = Name(source, DefaultSequenceName);
+        target.Fps = ReadRate(source) ?? throw new InvalidDataException("El montaje no declara una tasa de fotogramas válida.");
+        var media = source.Element("media")!;
+        var format = media.Element("video")?.Element("format")?.Element("samplecharacteristics");
+        target.Width = PositiveInt(format, "width") ?? target.Width;
+        target.Height = PositiveInt(format, "height") ?? target.Height;
+        target.MixSampleRate = PositiveInt(media.Element("audio")?.Element("format")?.Element("samplecharacteristics"),
+            "samplerate") ?? target.MixSampleRate;
+        target.Tracks.Clear();
+
+        var warnings = new HashSet<string>(StringComparer.Ordinal);
+        var assets = new Dictionary<string, Asset>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var clips = new List<ImportedClip>();
+        foreach (var kind in new[] { "video", "audio" })
+        {
+            var tracks = media.Element(kind)?.Elements("track").ToArray() ?? [];
+            for (var position = 0; position < tracks.Length; position++)
+            {
+                var trackNode = tracks[position];
+                var track = new Track
+                {
+                    Kind = kind, Order = position,
+                    Name = Name(trackNode, (kind == "video" ? "V" : "A") + (position + 1)),
+                    Locked = IsTrue(trackNode.Element("locked")),
+                    Enabled = !IsFalse(trackNode.Element("enabled"))
+                };
+                target.Tracks.Add(track);
+                var entries = trackNode.Elements().Where(e => e.Name.LocalName is "clipitem" or "transitionitem" or "generatoritem").ToArray();
+                var clipIndex = 0;
+                for (var i = 0; i < entries.Length; i++)
+                {
+                    var entry = entries[i];
+                    if (entry.Name == "transitionitem")
+                    {
+                        warnings.Add("Las transiciones se importaron como cortes.");
+                        continue;
+                    }
+                    clipIndex++;
+                    var previous = i > 0 && entries[i - 1].Name == "transitionitem" ? entries[i - 1] : null;
+                    var next = i + 1 < entries.Length && entries[i + 1].Name == "transitionitem" ? entries[i + 1] : null;
+                    var clip = ReadClip(entry, track, target.Fps, previous, next, assets, warnings);
+                    if (clip == null) continue;
+                    target.Clips.Add(clip);
+                    clips.Add(new(clip, entry, kind, position + 1, clipIndex));
+                }
+            }
+        }
+        if (target.Tracks.All(track => track.Kind != "video")) target.Tracks.Add(new Track { Kind = "video", Name = "V1" });
+        if (target.Tracks.All(track => track.Kind != "audio")) target.Tracks.Add(new Track { Kind = "audio", Name = "A1" });
+        project.Assets.AddRange(assets.Values);
+        RestoreLinks(target, clips, warnings);
+        foreach (var marker in source.Elements("marker").Concat(source.Element("markers")?.Elements("marker") ?? []))
+        {
+            if (Number(marker, "in") is not >= 0) continue;
+            target.Markers.Add(new SequenceMarker
+            {
+                Name = Name(marker, "Marcador"), Time = AtFrame(Number(marker, "in")!.Value, target.Fps)
+            });
+        }
+        return new(project, warnings.ToArray());
+    }
+
+    private Clip? ReadClip(XElement entry, Track track, Rational sequenceRate, XElement? previous, XElement? next,
+        Dictionary<string, Asset> assets, HashSet<string> warnings)
+    {
+        var name = Name(entry, "Medio de Premiere");
+        var start = Number(entry, "start");
+        var end = Number(entry, "end");
+        var headAdvance = 0L;
+        if (start == -1)
+        {
+            start = CutAt(previous, sequenceRate);
+            if (start != null && Number(previous, "start") is { } head)
+                headAdvance = Math.Max(0, start.Value - head);
+        }
+        if (end == -1) end = CutAt(next, sequenceRate);
+        if (start is not >= 0 || end == null || end <= start)
+        {
+            warnings.Add($"«{name}» quedó fuera porque su posición en el montaje no es válida.");
+            return null;
+        }
+
+        var file = entry.Element("file");
+        var fileId = (string?)file?.Attribute("id");
+        if (fileId != null && _files.TryGetValue(fileId, out var declared) && file?.Element("pathurl") == null)
+            file = declared;
+        var sourceRate = ReadRate(entry) ?? ReadRate(file) ?? sequenceRate;
+        var duration = AtFrame(end.Value - start.Value, sequenceRate);
+        var sourceIn = Number(entry, "pproTicksIn") is >= 0 and var ticks
+            ? new Rational(ticks, PremiereTicksPerSecond) : AtFrame(Math.Max(0, Number(entry, "in") ?? 0), sourceRate);
+        sourceIn += AtFrame(headAdvance, sequenceRate);
+
+        if (entry.Elements("filter").Any()) warnings.Add("Los filtros y cambios de velocidad requieren revisión.");
+        if (entry.Elements("marker").Any()) warnings.Add("Se importaron los marcadores del montaje. Los marcadores de clip requieren revisión.");
+        if (entry.Name == "generatoritem" || entry.Element("sequence") != null)
+            warnings.Add("Los generadores y anidados sin archivos se conservan como medios desconectados.");
+
+        var expectedPath = LocalMediaPath(file?.Element("pathurl")?.Value);
+        var assetName = Name(file, name);
+        if (expectedPath == null)
+        {
+            var missingFolder = Path.Combine(_directory, ".medios-premiere-sin-ruta",
+                Guid.NewGuid().ToString("N"));
+            var leaf = Path.GetFileName(assetName.Replace('/', '_').Replace('\\', '_'));
+            expectedPath = Path.Combine(missingFolder, SafeFileName(leaf));
+        }
+        var assetKey = fileId != null && file?.Element("pathurl") == null ? "id:" + fileId : expectedPath;
+        if (!assets.TryGetValue(assetKey, out var asset))
+        {
+            asset = new Asset
+            {
+                Id = Guid.NewGuid().ToString("N"), Name = assetName, Source = new MediaSource { Uri = expectedPath },
+                Representations = [new MediaRepresentation { Locator = new Locator(expectedPath) }]
+            };
+            assets.Add(assetKey, asset);
+        }
+
+        var still = track.Kind == "video" && (IsTrue(entry.Element("stillframe")) || IsTrue(file?.Element("stillframe")) ||
+            Path.GetExtension(expectedPath).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp");
+        var kind = still ? "image" : track.Kind;
+        var fileMedia = file?.Element("media");
+        var streamInfo = fileMedia?.Element(track.Kind)?.Element("samplecharacteristics");
+        var audioTracks = fileMedia?.Element("audio")?.Elements("track").Count() ?? 0;
+        var sourceTrack = PositiveInt(entry.Element("sourcetrack"), "trackindex") ?? 1;
+        var ordinal = kind == "audio" && audioTracks > 1 ? Math.Min(sourceTrack, audioTracks) - 1 : 0;
+        if (kind == "audio" && sourceTrack > 1 && ordinal == 0)
+            warnings.Add("Algunos canales de audio comparten el archivo de origen. Revisa el enrutamiento de canales.");
+        var stream = asset.Streams.Find(s => s.Kind == kind && s.Ordinal == ordinal);
+        if (stream == null)
+        {
+            stream = new StreamInfo
+            {
+                Id = Guid.NewGuid().ToString("N"), Kind = kind, Ordinal = ordinal, NominalFps = sourceRate,
+                Width = PositiveInt(streamInfo, "width"), Height = PositiveInt(streamInfo, "height"),
+                Channels = PositiveInt(fileMedia?.Element("audio"), "channelcount"),
+                SampleRate = PositiveInt(streamInfo, "samplerate")
+            };
+            asset.Streams.Add(stream);
+        }
+        var sourceEnd = still ? Rational.One : sourceIn + duration;
+        if (Number(file, "duration") is > 0 and var frames)
+        {
+            var declaredDuration = AtFrame(frames, ReadRate(file) ?? sourceRate);
+            if (declaredDuration > sourceEnd) sourceEnd = declaredDuration;
+        }
+        if (sourceEnd > stream.Duration) stream.Duration = sourceEnd;
+        return new Clip
+        {
+            Name = name, TrackId = track.Id, AssetId = asset.Id, StreamId = stream.Id,
+            TimelineStart = AtFrame(start.Value, sequenceRate), Duration = duration, SourceIn = sourceIn,
+            Enabled = !IsFalse(entry.Element("enabled"))
+        };
+    }
+
+    private static void RestoreLinks(Sequence sequence, List<ImportedClip> items, HashSet<string> warnings)
+    {
+        var byId = items.Where(item => item.Node.Attribute("id") != null)
+            .GroupBy(item => item.Node.Attribute("id")!.Value, StringComparer.Ordinal)
+            .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single(), StringComparer.Ordinal);
+        var byPosition = items.ToDictionary(item => (item.Kind, item.Track, item.Index));
+        var neighbours = items.ToDictionary(item => item.Clip.Id, _ => new HashSet<string>(StringComparer.Ordinal));
+        foreach (var item in items)
+        foreach (var link in item.Node.Elements("link"))
+        {
+            var id = link.Element("linkclipref")?.Value;
+            ImportedClip? other = null;
+            if (!string.IsNullOrWhiteSpace(id)) byId.TryGetValue(id, out other);
+            if (other == null && link.Element("mediatype")?.Value is { } kind &&
+                PositiveInt(link, "trackindex") is { } track && PositiveInt(link, "clipindex") is { } index)
+                byPosition.TryGetValue((kind, track, index), out other);
+            if (other == null) { warnings.Add("Algunos vínculos apuntan a clips ausentes."); continue; }
+            if (other.Clip.Id == item.Clip.Id) continue;
+            neighbours[item.Clip.Id].Add(other.Clip.Id);
+            neighbours[other.Clip.Id].Add(item.Clip.Id);
+        }
+        var visited = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            if (!visited.Add(item.Clip.Id)) continue;
+            var pending = new Queue<string>();
+            var group = new LinkGroup();
+            pending.Enqueue(item.Clip.Id);
+            while (pending.TryDequeue(out var id))
+            {
+                group.ClipIds.Add(id);
+                foreach (var other in neighbours[id])
+                    if (visited.Add(other)) pending.Enqueue(other);
+            }
+            if (group.ClipIds.Count > 1) sequence.LinkGroups.Add(group);
+        }
+    }
+
+    private string? LocalMediaPath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var raw = value.Trim();
+        if (Path.IsPathFullyQualified(raw) && !raw.StartsWith(@"\\", StringComparison.Ordinal))
+            return Path.GetFullPath(raw);
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri))
+            return Path.GetFullPath(Path.Combine(_directory, raw));
+        if (!uri.IsFile || !uri.IsLoopback) return null;
+        // Premiere uses file://localhost/C%3a/...; Uri.LocalPath may treat
+        // that authority as a UNC share and the drive letter as a directory.
+        var local = Uri.UnescapeDataString(uri.AbsolutePath);
+        if (OperatingSystem.IsWindows())
+        {
+            if (local.Length < 4 || local[0] != '/' || !char.IsAsciiLetter(local[1]) ||
+                local[2] is not (':' or '|') || local[3] != '/') return null;
+            local = local[1] + ":" + local[3..];
+        }
+        return Path.GetFullPath(local);
+    }
+
+    private static string SafeFileName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name is "." or "..") return "Medio";
+        var invalid = Path.GetInvalidFileNameChars();
+        return new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+    }
+
+    private static long? CutAt(XElement? transition, Rational rate)
+    {
+        if (Number(transition, "start") is not { } start || Number(transition, "end") is not { } end || end < start)
+            return null;
+        if (Number(transition, "cutPointTicks") is { } ticks)
+        {
+            var frames = new Rational(ticks, PremiereTicksPerSecond) * rate;
+            if (frames.D == 1 && frames.N >= start && frames.N <= end) return frames.N;
+        }
+        return transition!.Element("alignment")?.Value.ToLowerInvariant() switch
+        {
+            "start" or "start-black" => start,
+            "end" or "end-black" => end,
+            _ => start + (end - start) / 2
+        };
+    }
+
+    private static Rational? ReadRate(XElement? node)
+    {
+        var rate = node?.Element("rate");
+        return PositiveInt(rate, "timebase") is { } nominal
+            ? IsTrue(rate!.Element("ntsc")) ? new Rational(nominal * 1000L, 1001) : new Rational(nominal, 1)
+            : null;
+    }
+
+    private static Rational AtFrame(long frame, Rational fps) => new Rational(frame, 1) / fps;
+    private static string Name(XElement? node, string fallback) =>
+        node?.Element("name")?.Value.Trim() is { Length: > 0 } name ? name : fallback;
+    private static bool IsTrue(XElement? node) => string.Equals(node?.Value.Trim(), "TRUE", StringComparison.OrdinalIgnoreCase);
+    private static bool IsFalse(XElement? node) => string.Equals(node?.Value.Trim(), "FALSE", StringComparison.OrdinalIgnoreCase);
+    private static long? Number(XElement? node, string name) =>
+        long.TryParse(node?.Element(name)?.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : null;
+    private static int? PositiveInt(XElement? node, string name) =>
+        Number(node, name) is > 0 and <= int.MaxValue and var number ? (int)number : null;
+}
