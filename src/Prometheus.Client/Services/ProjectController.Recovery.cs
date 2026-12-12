@@ -101,6 +101,7 @@ public partial class ProjectController
     private void AdoptProject(Project project, string? originalPath, string resourcePath,
         string? recoveryFile, bool dirty)
     {
+        MgtImageStore.Open(project, resourcePath, recovered: recoveryFile != null);
         ForgetRecovery(recoveryFile);
         // Recovering this process' own autosave must not let its next autosave
         // overwrite the original recovery that remains available until save.

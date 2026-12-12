@@ -22,7 +22,7 @@ public partial class PropertiesPanelView
     {
         var asset = clip == null ? null : _controller?.CurrentProject.Assets
             .FirstOrDefault(item => item.Id == clip.AssetId && item.Source.Kind == "mgt");
-        var key = clip == null || asset == null ? null : clip.Id + ":" + asset.Id;
+        var key = clip == null || asset == null ? null : _controller!.CurrentProject.Id + ":" + clip.Id + ":" + asset.Id;
         if (_mgtEditorKey != key)
         {
             _mgtEditorKey = key;
@@ -53,6 +53,8 @@ public partial class PropertiesPanelView
                         combo.SelectedIndex = parameter.Options.IndexOf(value.GetString() ?? ""); break;
                     case ColorField color when value.ValueKind == JsonValueKind.String:
                         color.Hex = value.GetString() ?? ""; break;
+                    case MgtImageField image:
+                        image.Refresh(value, clip.MgtOverrides.ContainsKey(parameter.Id)); break;
                     case TextBox box when !box.IsFocused:
                         box.Text = value.ValueKind == JsonValueKind.String ? value.GetString() : value.GetRawText(); break;
                 }
@@ -84,13 +86,16 @@ public partial class PropertiesPanelView
                 };
                 input = check;
                 break;
-            case "select" or "image":
+            case "select":
                 var combo = new ComboBox { ItemsSource = parameter.Options, FontSize = 10, Height = 26 };
                 combo.SelectionChanged += (_, _) => {
                     if (!_mgtSyncing && combo.SelectedItem is string selected)
                         SaveMgtParameter(parameter, selected);
                 };
                 input = combo;
+                break;
+            case "image":
+                input = CreateMgtImageField(parameter);
                 break;
             case "color":
                 var color = new ColorField { AllowAlpha = true,

@@ -457,6 +457,7 @@ public partial class ProjectController
         try
         {
             CopyLutResources(snapshot, ResourceProjectPath, full);
+            MgtImageStore.CopyReferenced(snapshot, ResourceProjectPath, full);
             SamMaskTrackStore.CopyReferenced(snapshot, ResourceProjectPath, full);
             ProjectStore.SaveTransactional(snapshot, full);
         }
@@ -466,6 +467,7 @@ public partial class ProjectController
             throw;
         }
         _projectStateVersion++;
+        MgtImageStore.Open(snapshot, full);
         CurrentProject.Name = snapshot.Name;
         CurrentProject.EffectResources = snapshot.EffectResources;
         CurrentProject.Assets = snapshot.Assets;
@@ -517,6 +519,7 @@ public partial class ProjectController
             var autosavePath = _recoveries.FileFor(recovery.Id, _recoverySessionId);
             ProjectRecoveryStore.ResolveRelativeMedia(recovery, ResourceProjectPath);
             CopyLutResources(recovery, ResourceProjectPath, autosavePath);
+            MgtImageStore.CopyReferenced(recovery, ResourceProjectPath, autosavePath);
             SamMaskTrackStore.CopyReferenced(recovery, ResourceProjectPath, autosavePath);
             _recoveries.Save(recovery, _currentProjectPath, _recoverySessionId);
             if (!_loggedAutosave)

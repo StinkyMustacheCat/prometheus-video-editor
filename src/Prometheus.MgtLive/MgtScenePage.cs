@@ -6,6 +6,23 @@ namespace Prometheus.MgtLive;
 /// <summary>Builds one persistent CEF scene. Frame changes only call renderAt.</summary>
 internal static class MgtScenePage
 {
+    internal const string ImportedImages = """
+        let importedImages = Object.create(null);
+        window.mgtImagesReady = null;
+        window.mgtSetImages = sources => {
+          window.mgtImagesReady = null;
+          Promise.all(Object.entries(sources).map(async ([id, src]) => {
+            const element = new Image();
+            element.src = src;
+            await element.decode();
+            return [id, {src, width:element.naturalWidth, height:element.naturalHeight, element}];
+          })).then(entries => {
+            importedImages = Object.assign(Object.create(null), Object.fromEntries(entries));
+            window.mgtImagesReady = true;
+          }, () => { window.mgtImagesReady = false; });
+        };
+        """;
+
     // Playback contract from the MGT engine. Index the cues once per scene.
     internal const string SubtitleContext = """
         function prepareSubtitles(data) {
@@ -65,6 +82,7 @@ internal static class MgtScenePage
             (()=>{
               'use strict';
               __SUBTITLE_CONTEXT__
+              __IMPORTED_IMAGES__
               const source=__SOURCE__;
               const root=document.getElementById('mgt-root');
               root.innerHTML=source.html;
@@ -94,10 +112,10 @@ internal static class MgtScenePage
                   time:at,duration:len,progress:liveClock?Math.min(1,Math.max(0,at/Math.max(1/rate,len-1/rate))):frame/Math.max(1,count-1),seed,
                   editingStop:null,random(index){let n=((seed>>>0)^Math.imul((index>>>0)+1,0x9e3779b1))>>>0;
                     n=Math.imul(n^(n>>>16),0x21f0aaad);n=Math.imul(n^(n>>>15),0x735a2d97);
-                    return ((n^(n>>>15))>>>0)/4294967296;},image(id){return images[id]??null;}};
+                    return ((n^(n>>>15))>>>0)/4294967296;},image(id){return importedImages[id]??images[id]??null;}};
                 for(const node of root.querySelectorAll('img[data-mgt-image]')){
                   const id=params[node.getAttribute('data-mgt-image')];
-                  const image=images[id];
+                  const image=ctx.image(id);
                   node.style.display=image?'':'none';
                   if(image&&node.src!==image.src)node.src=image.src;
                 }
@@ -121,6 +139,7 @@ internal static class MgtScenePage
                .Replace("__SCALE_X__", ((double)width / logicalWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
                .Replace("__SCALE_Y__", ((double)height / logicalHeight).ToString("R", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
                .Replace("__SUBTITLE_CONTEXT__", SubtitleContext, StringComparison.Ordinal)
+               .Replace("__IMPORTED_IMAGES__", ImportedImages, StringComparison.Ordinal)
                .Replace("__SOURCE__", embedded, StringComparison.Ordinal);
     }
 }

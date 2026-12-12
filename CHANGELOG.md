@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.33.0
+
+- Básicos permite cargar, reemplazar y restablecer imágenes PNG, JPEG y WebP en los parámetros de un clip MGT. La imagen se guarda en los recursos del proyecto y conserva la animación de la plantilla.
+
 ## 3.32.1
 
 - El selector de títulos y plantillas MGT muestra cada nombre en su familia tipográfica. También está disponible en los controles de subtítulos MGT.

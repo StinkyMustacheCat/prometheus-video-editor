@@ -62,6 +62,7 @@ internal sealed class ExportQueueStore : IDisposable
         var path = SnapshotPath(id);
         ProjectRecoveryStore.ResolveRelativeMedia(project, resourcePath);
         ProjectController.CopyLutResources(project, resourcePath, path);
+        MgtImageStore.CopyReferenced(project, resourcePath, path);
         SamMaskTrackStore.CopyReferenced(project, resourcePath, path);
         ProjectStore.SaveTransactional(project, path);
     }
