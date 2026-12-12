@@ -51,12 +51,19 @@ public sealed class PremiereXmlDocument
         return new(full, root);
     }
 
-    public PremiereXmlImport ConvertSequence(int index)
+    public PremiereXmlImport ConvertSequence(int index) => ConvertSequences([index]);
+
+    public PremiereXmlImport ConvertSequences(IReadOnlyList<int> indexes)
     {
-        var source = _sequences[index];
-        var project = ProjectStore.CreateNew(_name);
-        var target = project.ActiveSequence!;
-        target.Name = Name(source, DefaultSequenceName);
+        var assets = new Dictionary<string, Asset>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var result = PremiereSequenceImport.Convert(_name, SequenceNames, indexes,
+            (index, _, sequence, warnings) => ReadSequence(_sequences[index], sequence, assets, warnings));
+        result.Project.Assets.AddRange(assets.Values);
+        return result;
+    }
+
+    private void ReadSequence(XElement source, Sequence target, Dictionary<string, Asset> assets, HashSet<string> warnings)
+    {
         target.Fps = ReadRate(source) ?? throw new InvalidDataException("El montaje no declara una tasa de fotogramas válida.");
         var media = source.Element("media")!;
         var format = media.Element("video")?.Element("format")?.Element("samplecharacteristics");
@@ -64,11 +71,7 @@ public sealed class PremiereXmlDocument
         target.Height = PositiveInt(format, "height") ?? target.Height;
         target.MixSampleRate = PositiveInt(media.Element("audio")?.Element("format")?.Element("samplecharacteristics"),
             "samplerate") ?? target.MixSampleRate;
-        target.Tracks.Clear();
-
         var fromPremiere = source.Attribute("MZ.Sequence.EditingModeGUID") != null;
-        var warnings = new HashSet<string>(StringComparer.Ordinal);
-        var assets = new Dictionary<string, Asset>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var clips = new List<ImportedClip>();
         foreach (var kind in new[] { "video", "audio" })
         {
@@ -106,7 +109,6 @@ public sealed class PremiereXmlDocument
         }
         if (target.Tracks.All(track => track.Kind != "video")) target.Tracks.Add(new Track { Kind = "video", Name = "V1" });
         if (target.Tracks.All(track => track.Kind != "audio")) target.Tracks.Add(new Track { Kind = "audio", Name = "A1" });
-        project.Assets.AddRange(assets.Values);
         RestoreLinks(target, clips, warnings);
         ConsolidateStereoTracks(target, media.Element("audio"));
         foreach (var marker in source.Elements("marker").Concat(source.Element("markers")?.Elements("marker") ?? []))
@@ -117,7 +119,6 @@ public sealed class PremiereXmlDocument
                 Name = Name(marker, "Marcador"), Time = AtFrame(Number(marker, "in")!.Value, target.Fps)
             });
         }
-        return new(project, warnings.ToArray());
     }
 
     private Clip? ReadClip(XElement entry, Track track, XElement trackNode, Sequence sequence, XElement? previous, XElement? next,

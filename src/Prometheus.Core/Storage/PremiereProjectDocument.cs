@@ -49,14 +49,19 @@ public sealed class PremiereProjectDocument
         return new PremiereProjectDocument(path, data);
     }
 
-    public PremiereXmlImport ConvertSequence(int index)
+    public PremiereXmlImport ConvertSequence(int index) => ConvertSequences([index]);
+
+    public PremiereXmlImport ConvertSequences(IReadOnlyList<int> indexes)
     {
-        var root = _sequences[index];
-        var project = ProjectStore.CreateNew(Path.GetFileNameWithoutExtension(_path));
+        var assets = new Dictionary<string, Asset>(StringComparer.Ordinal);
+        return PremiereSequenceImport.Convert(Path.GetFileNameWithoutExtension(_path), SequenceNames, indexes,
+            (index, project, sequence, warnings) => ReadSequence(_sequences[index], project, sequence, assets, warnings));
+    }
+
+    private void ReadSequence(XElement root, Project project, Sequence sequence, Dictionary<string, Asset> assets,
+        HashSet<string> warnings)
+    {
         var transitions = new List<(Track Lane, XElement Source)>();
-        var sequence = project.ActiveSequence!;
-        sequence.Name = Name(root, "Montaje importado");
-        sequence.Tracks.Clear();
         var groups = Walk(root, "TrackGroups", "TrackGroup")
             .Select(item => Resolve(item.Element("Second"))).OfType<XElement>().ToArray();
         var videoGroup = groups.FirstOrDefault(group => group.Name == "VideoTrackGroup");
@@ -73,9 +78,7 @@ public sealed class PremiereProjectDocument
         if (Rate(audioGroup?.Element("TrackGroup")) is { } sampleRate && sampleRate.D == 1 && sampleRate.N is >= 8000 and <= 192000)
             sequence.MixSampleRate = (int)sampleRate.N;
 
-        var assets = new Dictionary<string, Asset>(StringComparer.Ordinal);
         var clips = new Dictionary<string, Clip>(StringComparer.Ordinal);
-        var warnings = new HashSet<string>(StringComparer.Ordinal);
         if ((string?)_data.Element("Project")?.Attribute("Version") is { } version && version != "42")
             warnings.Add("El proyecto usa una revisión distinta de la verificada en Premiere 24.6.1.");
         foreach (var (group, kind) in new[] { (videoGroup, "video"), (audioGroup, "audio") })
@@ -98,7 +101,7 @@ public sealed class PremiereProjectDocument
                 {
                     var item = Resolve(clipRef);
                     var id = (string?)item?.Attribute("ObjectID");
-                    if (id == null || clips.ContainsKey(id) || ReadClip(item!, lane, sequence, assets, warnings) is not { } clip)
+                    if (id == null || clips.ContainsKey(id) || ReadClip(item!, lane, project, sequence, assets, warnings) is not { } clip)
                     {
                         warnings.Add("Se omitió un clip sin posición o sin referencia válida.");
                         continue;
@@ -116,14 +119,13 @@ public sealed class PremiereProjectDocument
 
         if (sequence.Tracks.All(track => track.Kind != "video")) sequence.Tracks.Add(new Track { Name = "V1" });
         if (sequence.Tracks.All(track => track.Kind != "audio")) sequence.Tracks.Add(new Track { Kind = "audio", Name = "A1" });
-        project.Assets.AddRange(assets.Values);
         RestoreLinks(sequence, root, clips, warnings);
         foreach (var (lane, source) in transitions) RestoreTransition(project, sequence, lane, source, warnings);
         RestoreMarkers(sequence, root, warnings);
-        return new PremiereXmlImport(project, warnings.ToArray());
     }
 
-    private Clip? ReadClip(XElement item, Track track, Sequence sequence, Dictionary<string, Asset> assets, HashSet<string> warnings)
+    private Clip? ReadClip(XElement item, Track track, Project project, Sequence sequence, Dictionary<string, Asset> assets,
+        HashSet<string> warnings)
     {
         var clipItem = item.Element("ClipTrackItem");
         var placement = clipItem?.Element("TrackItem");
@@ -150,6 +152,7 @@ public sealed class PremiereProjectDocument
             asset = new Asset { Id = Guid.NewGuid().ToString("N"), Name = media?.Element("Title")?.Value ?? name,
                 Source = new MediaSource { Uri = path }, Representations = [new MediaRepresentation { Locator = new Locator(path) }] };
             assets.Add(mediaId, asset);
+            project.Assets.Add(asset);
         }
 
         var kind = track.Kind;

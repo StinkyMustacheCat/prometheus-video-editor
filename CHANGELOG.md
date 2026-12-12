@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.41.0
+
+- Al importar un PRPROJ o un XML de Premiere puedes elegir una, varias o todas sus secuencias. Cada una se abre como un montaje del mismo proyecto, con una bandeja de medios compartida.
+
 ## 3.40.0
 
 - Proyecto agrupa «Importar de otro editor…» y «Exportar a otro editor…». La importación acepta XML de intercambio y proyectos nativos de Premiere Pro 24.

@@ -91,9 +91,10 @@ public partial class ProjectController
         }
         VerifyOpen(guard);
         AdoptProject(project, originalPath, resourcePath, recoveryFile, imported || recoveredVersion || relinked > 0);
-        RecordAction(imported ? "Importar XML de Premiere" : recoveredVersion ? "Recuperar proyecto" : "Abrir proyecto",
+        RecordAction(imported ? "Importar de otro editor" : recoveredVersion ? "Recuperar proyecto" : "Abrir proyecto",
             relinked > 0 ? $"{relinked} medios reconectados" : null);
-        ReportStatus(imported ? "Montaje importado · guarda el nuevo proyecto Prometheus" :
+        var importStatus = project.Sequences.Count == 1 ? "Montaje importado" : $"{project.Sequences.Count} montajes importados";
+        ReportStatus(imported ? importStatus + " · guarda el nuevo proyecto Prometheus" :
             recoveredVersion ? "Sesión recuperada · guarda para conservar los cambios" :
             relinked > 0 ? "Proyecto abierto · guarda las rutas reconectadas" : "Proyecto cargado: " + project.Name);
         return true;

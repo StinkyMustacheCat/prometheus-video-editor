@@ -30,26 +30,27 @@ public partial class ProjectController
             });
             if (files.Count == 0) return;
             var path = files[0].TryGetLocalPath() ?? throw new IOException("Selecciona un archivo local.");
-            var document = await Task.Run<(IReadOnlyList<string> Names, Func<int, PremiereXmlImport> Convert)>(() =>
+            var document = await Task.Run<(IReadOnlyList<string> Names, Func<IReadOnlyList<int>, PremiereXmlImport> Convert)>(() =>
             {
                 if (string.Equals(Path.GetExtension(path), ".prproj", StringComparison.OrdinalIgnoreCase))
                 {
                     var native = PremiereProjectDocument.Read(path);
-                    return (native.SequenceNames, native.ConvertSequence);
+                    return (native.SequenceNames, native.ConvertSequences);
                 }
                 var interchange = PremiereXmlDocument.Read(path);
-                return (interchange.SequenceNames, interchange.ConvertSequence);
+                return (interchange.SequenceNames, interchange.ConvertSequences);
             });
             VerifyOpen(guard);
             var names = document.Names;
-            var index = names.Count == 1 ? 0 : await ChoosePremiereSequenceAsync(names);
-            if (index < 0) return;
+            var indexes = names.Count == 1 ? [0] : await ChoosePremiereSequencesAsync(names);
+            if (indexes == null) return;
             VerifyOpen(guard);
-            if (!await ConfirmDiscardChangesAsync("importar un montaje de Premiere")) return;
+            var multiple = indexes.Length > 1;
+            if (!await ConfirmDiscardChangesAsync(multiple ? "importar montajes de Premiere" : "importar un montaje de Premiere")) return;
             guard = AfterOpenConsent(guard);
 
-            ReportStatus("Importando montaje de Premiere…");
-            var result = await Task.Run(() => document.Convert(index));
+            ReportStatus(multiple ? "Importando montajes de Premiere…" : "Importando montaje de Premiere…");
+            var result = await Task.Run(() => document.Convert(indexes));
             var warnings = result.Warnings.ToList();
             foreach (var asset in result.Project.Assets)
             {
@@ -214,23 +215,58 @@ public partial class ProjectController
         return path;
     }
 
-    private async Task<int> ChoosePremiereSequenceAsync(IReadOnlyList<string> names)
+    private Task<int[]?> ChoosePremiereSequencesAsync(IReadOnlyList<string> names)
     {
-        var choices = new ListBox { ItemsSource = names, SelectedIndex = 0, MinHeight = 120, MaxHeight = 360 };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        var choices = new StackPanel { Spacing = 4 };
+        var checks = names.Select((name, index) => new CheckBox
+        {
+            Content = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap },
+            IsChecked = index == 0
+        }).ToArray();
+        var all = new Button { Content = "Seleccionar todas", Classes = { "nle-btn" } };
+        var clear = new Button { Content = "Limpiar selección", Classes = { "nle-btn" } };
         var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
-        var open = new Button { Content = "Importar montaje", Classes = { "nle-accent" } };
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(open);
+        var open = new Button { Classes = { "nle-accent" } };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { all, clear } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8, Children = { cancel, open } };
         var dialog = new Window
         {
-            Title = "Elegir montaje de Premiere", Width = 500, SizeToContent = SizeToContent.Height,
+            Title = "Elegir secuencias de Premiere", Width = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Content = new StackPanel { Margin = new Thickness(18), Spacing = 12, Children = { choices, buttons } }
+            Content = new StackPanel { Margin = new Thickness(18), Spacing = 12, Children =
+            {
+                actions, new ScrollViewer { Content = choices, MaxHeight = 360 }, buttons
+            } }
         };
+        var selectedCount = 1;
+        foreach (var check in checks)
+        {
+            choices.Children.Add(check);
+            check.IsCheckedChanged += (_, _) =>
+            {
+                selectedCount += check.IsChecked == true ? 1 : -1;
+                UpdateSelection();
+            };
+        }
+        all.Click += (_, _) => SetAll(true);
+        clear.Click += (_, _) => SetAll(false);
         cancel.Click += (_, _) => dialog.Close();
-        open.Click += (_, _) => dialog.Close((int?)choices.SelectedIndex);
-        return await dialog.ShowDialog<int?>(_ownerWindow) ?? -1;
+        open.Click += (_, _) => dialog.Close(Enumerable.Range(0, checks.Length).Where(index => checks[index].IsChecked == true).ToArray());
+        UpdateSelection();
+        return dialog.ShowDialog<int[]?>(_ownerWindow);
+
+        void SetAll(bool selected)
+        {
+            foreach (var check in checks) check.IsChecked = selected;
+        }
+
+        void UpdateSelection()
+        {
+            all.IsEnabled = selectedCount < checks.Length;
+            clear.IsEnabled = open.IsEnabled = selectedCount > 0;
+            open.Content = selectedCount <= 1 ? "Importar montaje" : $"Importar {selectedCount} montajes";
+        }
     }
 
     private Task ShowPremiereWarningsAsync(IReadOnlyList<string> warnings, string title = "Revisión de importación")

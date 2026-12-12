@@ -30,6 +30,17 @@ public sealed class PremiereProjectImportTests
                         <PersistentGroupContainer><LinkContainer><Links><Link ObjectRef="12"/></Links></LinkContainer></PersistentGroupContainer>
                         <MarkerOwner><Markers ObjectRef="13"/></MarkerOwner>
                       </Sequence>
+                      <Sequence ObjectUID="alternate"><Name>Corte alternativo</Name>
+                        <TrackGroups><TrackGroup Index="0"><Second ObjectRef="21"/></TrackGroup></TrackGroups>
+                      </Sequence>
+                      <VideoTrackGroup ObjectID="21"><TrackGroup><Tracks><Track ObjectURef="alternate-video"/></Tracks>
+                        <FrameRate>10160640000</FrameRate></TrackGroup><FrameRect>0,0,640,480</FrameRect></VideoTrackGroup>
+                      <VideoClipTrack ObjectUID="alternate-video"><ClipTrack><Track/>
+                        <ClipItems><TrackItems><TrackItem ObjectRef="22"/></TrackItems></ClipItems>
+                      </ClipTrack></VideoClipTrack>
+                      <VideoClipTrackItem ObjectID="22"><ClipTrackItem>
+                        <TrackItem><Start>508032000000</Start><End>1016064000000</End></TrackItem><SubClip ObjectRef="6"/>
+                      </ClipTrackItem></VideoClipTrackItem>
                       <VideoTrackGroup ObjectID="2"><TrackGroup><Tracks><Track ObjectURef="video"/></Tracks>
                         <FrameRate>8475667200</FrameRate></TrackGroup><FrameRect>0,0,640,360</FrameRect></VideoTrackGroup>
                       <AudioTrackGroup ObjectID="3"><TrackGroup><Tracks><Track ObjectURef="audio"/></Tracks>
@@ -62,7 +73,8 @@ public sealed class PremiereProjectImportTests
 
             var before = File.ReadAllBytes(file);
             var parsed = PremiereProjectDocument.Read(file);
-            Assert.Equal("Montaje nativo", Assert.Single(parsed.SequenceNames));
+            Assert.Equal(new[] { "Montaje nativo", "Corte alternativo" }, parsed.SequenceNames);
+            Assert.Equal("Corte alternativo", Assert.Single(parsed.ConvertSequences([1]).Project.Sequences).Name);
             var result = parsed.ConvertSequence(0);
             Assert.Empty(result.Warnings);
             var sequence = result.Project.ActiveSequence!;
@@ -81,6 +93,20 @@ public sealed class PremiereProjectImportTests
             Assert.Equal(AudioTransitionOperations.FadeOut, transition.Kind);
             Assert.Equal(1, transition.DurationSeconds);
             Assert.Equal(new Rational(2, 1), Assert.Single(sequence.Markers).Time);
+            var combined = parsed.ConvertSequences([1, 0, 1]);
+            Assert.Empty(combined.Warnings);
+            Assert.Equal(parsed.SequenceNames, combined.Project.Sequences.Select(item => item.Name));
+            Assert.Same(combined.Project.Sequences[0], combined.Project.ActiveSequence);
+            var shared = Assert.Single(combined.Project.Assets);
+            var alternate = combined.Project.Sequences[1];
+            Assert.Equal((640, 480, new Rational(25, 1)), (alternate.Width, alternate.Height, alternate.Fps));
+            var secondClip = Assert.Single(alternate.Clips);
+            Assert.Equal(new Rational(2, 1), secondClip.TimelineStart);
+            Assert.Equal(shared.Id, secondClip.AssetId);
+            Assert.Equal(combined.Project.Sequences[0].Clips.First(clip => clip.Name == "Video").StreamId, secondClip.StreamId);
+            Assert.Empty(alternate.LinkGroups);
+            Assert.Single(combined.Project.Sequences[0].AudioTransitions);
+            Assert.Single(combined.Project.Sequences[0].Markers);
             Assert.Equal(before, File.ReadAllBytes(file));
         }
         finally { directory.Delete(recursive: true); }

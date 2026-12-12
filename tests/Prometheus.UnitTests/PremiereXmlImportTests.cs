@@ -73,6 +73,46 @@ public sealed class PremiereXmlImportTests
         finally { folder.Delete(recursive: true); }
     }
 
+    [Fact]
+    public void SelectedXmlSequencesSaveAsSeparateMontagesSharingTheirSource()
+    {
+        var folder = Directory.CreateTempSubdirectory("premiere-xml-multiple-");
+        try
+        {
+            var input = Path.Combine(folder.FullName, "Varias.xml");
+            File.WriteAllText(input, """
+                <xmeml version="4"><project><children>
+                  <sequence><name>Corte</name><rate><timebase>25</timebase></rate><media><video><track>
+                    <clipitem><start>0</start><end>25</end><file id="source"><pathurl>video.mp4</pathurl></file></clipitem>
+                  </track></video></media></sequence>
+                  <sequence><name>Omitir</name><media/></sequence>
+                  <sequence><name>Corte</name><rate><timebase>60</timebase></rate><media><video><track>
+                    <clipitem><start>120</start><end>180</end><file id="source"/></clipitem>
+                  </track></video></media><marker><name>Entrada</name><in>120</in></marker></sequence>
+                </children></project></xmeml>
+                """);
+            var document = PremiereXmlDocument.Read(input);
+            Assert.Equal(new[] { "Corte", "Omitir", "Corte" }, document.SequenceNames);
+            Assert.Throws<ArgumentOutOfRangeException>(() => document.ConvertSequences([]));
+            Assert.Contains("Omitir", Assert.Throws<InvalidDataException>(() => document.ConvertSequences([0, 1])).Message);
+
+            var imported = document.ConvertSequences([0, 2]);
+            Assert.Empty(imported.Warnings);
+            var file = Path.Combine(folder.FullName, "Importado.pthproj");
+            ProjectStore.SaveTransactional(imported.Project, file);
+            var reopened = ProjectStore.LoadTransactional(file, out _);
+            Assert.Equal(new[] { "Corte", "Corte 2" }, reopened.Sequences.Select(sequence => sequence.Name));
+            Assert.Same(reopened.Sequences[0], reopened.ActiveSequence);
+            var media = Assert.Single(reopened.Assets);
+            Assert.All(reopened.Sequences, sequence => Assert.Equal(media.Id, Assert.Single(sequence.Clips).AssetId));
+            Assert.NotEqual(reopened.Sequences[0].Clips[0].Id, reopened.Sequences[1].Clips[0].Id);
+            Assert.Equal(new Rational(25, 1), reopened.Sequences[0].Fps);
+            Assert.Equal(new Rational(60, 1), reopened.Sequences[1].Fps);
+            Assert.Equal(new Rational(2, 1), Assert.Single(reopened.Sequences[1].Markers).Time);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
     [Theory]
     [InlineData(0, 1, 2)]
     [InlineData(5, 2, 3)]
