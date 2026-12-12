@@ -276,7 +276,7 @@ internal sealed class McpLiveHost : IDisposable
             "constants" => constants,
             "dependencies" => RuntimeDependencies.Describe(),
             "all" => new { effects, transitions, constants, actions, editor_actions = editorActions,
-                supported_tools = new[] { "get_state", "inspect_clip", "get_catalog",
+                supported_tools = new[] { "get_state", "inspect_clip", "get_catalog", "mgt_guide",
                     "evaluate_changelist", "apply_changelist", "editor_action", "editor_history",
                     "capture_frame", "project_file", "export_sequence", "media_analysis" },
                 dependencies = RuntimeDependencies.Describe(),

@@ -35,8 +35,9 @@ public static async Task Main()
                         requested.GetString() is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25"
                             ? requested.GetString()! : "2025-11-25",
                     capabilities = new { tools = new { listChanged = false }, logging = new { } },
+                    instructions = "Para crear o adaptar una animación MGT, llama una vez a mgt_guide con los temas del encargo y su destino. El destino predeterminado es el motor en vivo de Prometheus.",
                     serverInfo = new { name = "prometheus-v3-2",
-                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.29.0" }
+                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.32.0" }
                 }),
                 "ping" => Result(id, new { }),
                 "logging/setLevel" => SetLogLevel(id, root, ref logLevel),
@@ -159,6 +160,13 @@ static async Task<object> CallAsync(JsonElement id, JsonElement root, string ses
         return Error(id, -32602, "Falta el nombre de la herramienta");
     var name = nameElement.GetString() ?? "";
     if (!Tools.Any(t => t.name == name)) return Error(id, -32602, "Herramienta desconocida: " + name);
+    var arguments = parameters.TryGetProperty("arguments", out var a) ? a : JsonSerializer.SerializeToElement(new { });
+    if (name == MgtAuthoringGuide.ToolName)
+    {
+        try { return GuideResult(MgtAuthoringGuide.Read(arguments), false); }
+        catch (ArgumentException error) { return GuideResult(error.Message, true); }
+        catch (InvalidOperationException error) { return GuideResult(error.Message, true); }
+    }
     try
     {
         using var pipe = ConnectPipe();
@@ -166,7 +174,6 @@ static async Task<object> CallAsync(JsonElement id, JsonElement root, string ses
         await pipe.ConnectAsync(2000, timeout.Token);
         using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
         using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-        var arguments = parameters.TryGetProperty("arguments", out var a) ? a : JsonSerializer.SerializeToElement(new { });
         await writer.WriteLineAsync(JsonSerializer.Serialize(new { tool = name, arguments, session, clientName }));
         var reply = await reader.ReadLineAsync(timeout.Token)
             ?? throw new IOException("El editor cerró la conexión MCP");
@@ -187,6 +194,8 @@ static async Task<object> CallAsync(JsonElement id, JsonElement root, string ses
                     ? "Se agotó el tiempo de conexión o respuesta. Abre el editor y vuelve a configurar MCP desde su carpeta actual."
                     : ex.Message) } }, isError = true });
     }
+
+    object GuideResult(string text, bool isError) => Result(id, new { content = new[] { new { type = "text", text } }, isError });
 }
 
 static object Result(JsonElement? id, object result) => new { jsonrpc = "2.0", id, result };
@@ -204,6 +213,11 @@ static readonly (string name, string description, object inputSchema)[] Tools =
         Schema(new { clip_id = new { type = "string" }, compact = new { type = "boolean" } })),
     ("get_catalog", "Consulta las acciones disponibles en esta versión del editor.",
         Schema(new { kind = new { type = "string" }, filter = new { type = "string" } })),
+    (MgtAuthoringGuide.ToolName, "Guía de creación de animaciones MGT. Antes de generar un título animado, una imagen en movimiento, subtítulos o una transición, pide en una sola llamada los temas relevantes. Incluye un contrato compatible con el destino y funciona con el editor cerrado.",
+        Schema(new { topics = new { type = "array", minItems = 1, maxItems = MgtAuthoringGuide.TopicNames.Length,
+                description = "Temas del encargo. Combina text e images para animar una foto con un título.",
+                items = new { type = "string", @enum = MgtAuthoringGuide.TopicNames } },
+            target = new { type = "string", @enum = MgtAuthoringGuide.Targets, @default = "prometheus_live" } }, ["topics"])),
     ("evaluate_changelist", "Valida un lote sin modificar el proyecto y devuelve un plan.",
         Schema(new { actions = new { type = "array", items = new { type = "object" } }, expected_revision = new { type = "integer" } }, ["actions"])),
     ("apply_changelist", "Confirma un plan evaluado en un único paso de Undo.",

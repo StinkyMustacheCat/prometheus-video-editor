@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.32.0
+
+- MCP ofrece `mgt_guide` para consultar en una sola llamada las reglas de creación MGT, los temas del encargo y los límites del motor elegido. La guía está disponible con el editor cerrado.
+
 ## 3.31.0
 
 - Ajustes de prerenderización ofrece ProRes 4444 en MOV con canal alfa para el prerender manual y en reposo. H.264 sigue siendo el formato predeterminado.
