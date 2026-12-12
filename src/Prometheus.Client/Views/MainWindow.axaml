@@ -31,6 +31,7 @@
                                 <MenuItem Name="MenuNewProject" Header="Nuevo Proyecto (Ctrl+N)" />
                                 <MenuItem Name="MenuOpenProject" Header="Abrir Proyecto... (Ctrl+O)" />
                                 <MenuItem Name="MenuImportPremiereXml" Header="Importar XML de Premiere…" />
+                                <MenuItem Name="MenuImportPremiereProject" Header="Importar proyecto de Premiere (.prproj)…" />
                                 <MenuItem Name="MenuRecentProjects" Header="Proyectos recientes" />
                                 <MenuItem Name="MenuCloseProject" Header="Cerrar proyecto" />
                                 <MenuItem Name="MenuRecoverProject" Header="Recuperar sesión…" />

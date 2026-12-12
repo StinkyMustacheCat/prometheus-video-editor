@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.39.0
+
+- Lectura directa de proyectos .prproj de Premiere Pro 24, con selección de secuencia, cortes, pistas, audio vinculado, marcadores y reenlace de medios.
+
 ## 3.38.0
 
 - El XML de intercambio puede llevar cápsulas MGT como medios ProRes con transparencia y transiciones de video o audio como tramos renderizados. Se incluyen en una carpeta junto al XML.

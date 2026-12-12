@@ -149,7 +149,8 @@ public sealed class PremiereXmlDocument
             ? new Rational(ticks, PremiereTicksPerSecond) : AtFrame(Math.Max(0, Number(entry, "in") ?? 0), sourceRate);
         sourceIn += AtFrame(headAdvance, sequenceRate);
 
-        if (entry.Elements("filter").Any()) warnings.Add("Los filtros y cambios de velocidad requieren revisión.");
+        if (entry.Elements("filter").Any(filter => !NeutralAudioLevel(filter)))
+            warnings.Add("Los filtros y cambios de velocidad requieren revisión.");
         if (entry.Elements("marker").Any()) warnings.Add("Se importaron los marcadores del montaje. Los marcadores de clip requieren revisión.");
         if (entry.Name == "generatoritem" || entry.Element("sequence") != null)
             warnings.Add("Los generadores y anidados sin archivos se conservan como medios desconectados.");
@@ -316,7 +317,19 @@ public sealed class PremiereXmlDocument
     private static bool NeutralStereoTrack(XElement track) =>
         (string?)track.Attribute("PannerCurrentValue") is null or "0.5" &&
         (string?)track.Attribute("PannerStartKeyframe") is null or "-91445760000000000,0.5,0,0,0,0,0,0" &&
-        !track.Descendants("filter").Any() && !track.Elements("transitionitem").Any();
+        track.Descendants("filter").All(NeutralAudioLevel) && !track.Elements("transitionitem").Any();
+
+    private static bool NeutralAudioLevel(XElement filter)
+    {
+        var effect = filter.Element("effect");
+        if (effect?.Element("effectid")?.Value != "audiolevels") return false;
+        var parameters = effect.Elements("parameter").ToArray();
+        if (parameters.Length != 1 || parameters[0].Element("parameterid")?.Value != "level" ||
+            parameters[0].Elements().Any(node => node.Name.LocalName is not ("parameterid" or "name" or "value" or "valuemin" or "valuemax")))
+            return false;
+        return double.TryParse(parameters[0].Element("value")?.Value, NumberStyles.Float, CultureInfo.InvariantCulture,
+            out var level) && level == 1;
+    }
 
     private static void RestoreLinks(Sequence sequence, List<ImportedClip> items, HashSet<string> warnings)
     {

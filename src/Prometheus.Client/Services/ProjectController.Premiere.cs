@@ -16,22 +16,37 @@ namespace Prometheus.Client.Services;
 
 public partial class ProjectController
 {
-    public async Task ImportPremiereXmlAsync()
+    public Task ImportPremiereXmlAsync() => ImportPremiereAsync(nativeProject: false);
+
+    public Task ImportPremiereProjectAsync() => ImportPremiereAsync(nativeProject: true);
+
+    private async Task ImportPremiereAsync(bool nativeProject)
     {
         try
         {
             var guard = BeginOpen();
             var files = await _ownerWindow.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = "Importar XML de Premiere",
+                Title = nativeProject ? "Importar proyecto de Premiere" : "Importar XML de Premiere",
                 AllowMultiple = false,
-                FileTypeFilter = [new FilePickerFileType("XML de intercambio (*.xml)") { Patterns = ["*.xml"] }]
+                FileTypeFilter = nativeProject
+                    ? [new FilePickerFileType("Proyecto de Premiere (*.prproj)") { Patterns = ["*.prproj"] }]
+                    : [new FilePickerFileType("XML de intercambio (*.xml)") { Patterns = ["*.xml"] }]
             });
             if (files.Count == 0) return;
-            var path = files[0].TryGetLocalPath() ?? throw new IOException("Selecciona un archivo XML local.");
-            var document = await Task.Run(() => PremiereXmlDocument.Read(path));
+            var path = files[0].TryGetLocalPath() ?? throw new IOException("Selecciona un archivo local.");
+            var document = await Task.Run<(IReadOnlyList<string> Names, Func<int, PremiereXmlImport> Convert)>(() =>
+            {
+                if (nativeProject)
+                {
+                    var native = PremiereProjectDocument.Read(path);
+                    return (native.SequenceNames, native.ConvertSequence);
+                }
+                var interchange = PremiereXmlDocument.Read(path);
+                return (interchange.SequenceNames, interchange.ConvertSequence);
+            });
             VerifyOpen(guard);
-            var names = document.SequenceNames;
+            var names = document.Names;
             var index = names.Count == 1 ? 0 : await ChoosePremiereSequenceAsync(names);
             if (index < 0) return;
             VerifyOpen(guard);
@@ -39,7 +54,7 @@ public partial class ProjectController
             guard = AfterOpenConsent(guard);
 
             ReportStatus("Importando montaje de Premiere…");
-            var result = await Task.Run(() => document.ConvertSequence(index));
+            var result = await Task.Run(() => document.Convert(index));
             var warnings = result.Warnings.ToList();
             foreach (var asset in result.Project.Assets)
             {
@@ -73,7 +88,7 @@ public partial class ProjectController
         }
         catch (Exception error)
         {
-            ReportStatus("Error al importar XML de Premiere: " + error.Message);
+            ReportStatus("Error al importar desde Premiere: " + error.Message);
         }
     }
 

@@ -91,7 +91,10 @@ public sealed class PremiereXmlImportTests
                         <track premiereTrackType="Stereo" totalExplodedTrackCount="2" currentExplodedTrackIndex="0">
                             <outputchannelindex>1</outputchannelindex>
                             <clipitem id="l"><start>0</start><end>60</end><file id="media"/>
-                                <sourcetrack><trackindex>2</trackindex></sourcetrack></clipitem></track>
+                                <sourcetrack><trackindex>2</trackindex></sourcetrack>
+                                <filter><effect><effectid>audiolevels</effectid>
+                                  <parameter><parameterid>level</parameterid><value>1</value></parameter>
+                                </effect></filter></clipitem></track>
                         <track premiereTrackType="Stereo" totalExplodedTrackCount="2" currentExplodedTrackIndex="1">
                             <outputchannelindex>2</outputchannelindex>
                             <clipitem id="r"><start>{{rightStart}}</start><end>60</end><file id="media"/>
