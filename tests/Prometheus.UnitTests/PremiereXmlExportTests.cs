@@ -22,9 +22,9 @@ public sealed class PremiereXmlExportTests
             var audio = sequence.Tracks.First(item => item.Kind == "audio");
             var mediaPath = Path.Combine(directory.FullName, "Fuente # estéreo.mp4");
             File.WriteAllBytes(mediaPath, [1]);
-            var picture = new StreamInfo { Kind = "video", Duration = Rational.Time(15), NominalFps = sequence.Fps };
-            var sound = new StreamInfo { Kind = "audio", Ordinal = 1, Channels = 2, Duration = Rational.Time(15) };
-            var asset = new Asset { Name = "Fuente", Streams = [picture, sound],
+            var picture = new StreamInfo { Id = "picture", Kind = "video", Duration = Rational.Time(15), NominalFps = sequence.Fps };
+            var sound = new StreamInfo { Id = "sound", Kind = "audio", Ordinal = 1, Channels = 2, Duration = Rational.Time(15) };
+            var asset = new Asset { Id = "asset", Name = "Fuente", Streams = [picture, sound],
                 Source = new MediaSource { Kind = "local", Uri = mediaPath } };
             project.Assets.Add(asset);
             foreach (var start in new[] { 0, 50 })

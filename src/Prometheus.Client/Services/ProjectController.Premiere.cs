@@ -2,12 +2,14 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Prometheus.Core.Model;
 using Prometheus.Core.Storage;
 
 namespace Prometheus.Client.Services;
@@ -91,6 +93,12 @@ public partial class ProjectController
             });
             if (file == null) return;
             var destination = file.TryGetLocalPath() ?? throw new IOException("Elige una carpeta local.");
+            var renderSettings = await ChoosePremiereRenderAsync(project);
+            if (renderSettings == null) return;
+            var renderWarnings = renderSettings.Mgt || renderSettings.Transitions
+                ? await RenderForPremiereAsync(project, projectPath, destination, renderSettings)
+                : Array.Empty<string>();
+            if (renderWarnings == null) { ReportStatus("Exportación XML cancelada."); return; }
             var result = await Task.Run(() =>
             {
                 var output = PremiereXmlExport.Create(project, projectPath);
@@ -111,12 +119,79 @@ public partial class ProjectController
             });
             ReportStatus(result.Subtitles == null ? "XML exportado para Premiere." :
                 $"XML y subtítulos exportados. SRT: {Path.GetFileName(result.Subtitles)}");
-            if (result.Warnings.Count > 0) await ShowPremiereWarningsAsync(result.Warnings, "Revisión de exportación");
+            var warnings = renderWarnings.Concat(result.Warnings).ToArray();
+            if (warnings.Length > 0) await ShowPremiereWarningsAsync(warnings, "Revisión de exportación");
         }
         catch (Exception error)
         {
             ReportStatus("Error al exportar el XML de Premiere: " + error.Message);
         }
+    }
+
+    private async Task<PremiereRenderOptions?> ChoosePremiereRenderAsync(Project project)
+    {
+        var sequence = project.ActiveSequence!;
+        var templateAssets = project.Assets.Where(asset => asset.Source.Kind == "mgt").Select(asset => asset.Id).ToHashSet();
+        var hasMgt = sequence.Clips.Any(clip => templateAssets.Contains(clip.AssetId));
+        var hasTransitions = sequence.VideoTransitions.Count != 0 || sequence.AudioTransitions.Count != 0;
+        if (!hasMgt && !hasTransitions) return new(false, false);
+        var mgt = new CheckBox { IsVisible = hasMgt, Content = "Renderizar MGT como medios con transparencia", IsChecked = hasMgt };
+        var transitions = new CheckBox { IsVisible = hasTransitions, Content = "Renderizar transiciones de video y audio" };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+        var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
+        var accept = new Button { Content = "Exportar", Classes = { "nle-accent" } };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(accept);
+        var dialog = new Window { Title = "Medios para Premiere", Width = 510, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Margin = new Thickness(18), Spacing = 10,
+                Children = { mgt, transitions, new TextBlock { Text = "Las transiciones sin render se exportan como cortes." }, buttons } } };
+        cancel.Click += (_, _) => dialog.Close();
+        accept.Click += (_, _) => dialog.Close(new PremiereRenderOptions(mgt.IsChecked == true, transitions.IsChecked == true));
+        return await dialog.ShowDialog<PremiereRenderOptions?>(_ownerWindow);
+    }
+
+    private async Task<IReadOnlyList<string>?> RenderForPremiereAsync(Project project, string? projectPath,
+        string destination, PremiereRenderOptions options)
+    {
+        ExportQueue.BeginInline(destination);
+        try
+        {
+            await Prerender.PauseForExportAsync();
+            Transport.Pause();
+            using var cancellation = new CancellationTokenSource();
+            var label = new TextBlock { Text = "Preparando medios…" };
+            var cancel = new Button { Content = "Cancelar", HorizontalAlignment = HorizontalAlignment.Right };
+            var dialog = new Window { Title = "Renderizando medios para Premiere", Width = 440, SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Content = new StackPanel { Margin = new Thickness(18), Spacing = 12, Children = { label, cancel } } };
+            var finished = false;
+            IReadOnlyList<string>? result = null;
+            Exception? failure = null;
+            cancel.Click += (_, _) => cancellation.Cancel();
+            dialog.Closing += (_, args) =>
+            {
+                if (finished) return;
+                args.Cancel = true;
+                cancellation.Cancel();
+            };
+            dialog.Opened += async (_, _) =>
+            {
+                try
+                {
+                    var progress = new Progress<string>(message => label.Text = message);
+                    result = await Task.Run(() => PremiereRenderService.PrepareAsync(project, projectPath, destination, options,
+                        progress, cancellation.Token));
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error) { failure = error; }
+                finally { finished = true; dialog.Close(); }
+            };
+            await dialog.ShowDialog(_ownerWindow);
+            if (failure != null) throw new InvalidOperationException(failure.Message, failure);
+            return result;
+        }
+        finally { ExportQueue.EndInline(); }
     }
 
     private static string UnusedSubtitlePath(string destination)

@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.38.0
+
+- El XML de intercambio puede llevar cápsulas MGT como medios ProRes con transparencia y transiciones de video o audio como tramos renderizados. Se incluyen en una carpeta junto al XML.
+
 ## 3.37.0
 
 - Exportación de la secuencia activa a XML de intercambio para Premiere con medios, cortes, pistas, marcas y audio vinculado. Los subtítulos activos se pueden acompañar con un archivo SRT.
