@@ -12,6 +12,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Prometheus.Core.Model;
 using Prometheus.Core.Storage;
+using Prometheus.Core.Timeline;
 
 namespace Prometheus.Client.Services;
 
@@ -109,7 +110,7 @@ public partial class ProjectController
                 throw new IOException("Elige un nombre que termine en .xml.");
             var renderSettings = await ChoosePremiereRenderAsync(project);
             if (renderSettings == null) return;
-            var renderWarnings = renderSettings.Mgt || renderSettings.Transitions
+            var renderWarnings = renderSettings.Mgt || renderSettings.Transitions || renderSettings.Nested
                 ? await RenderForPremiereAsync(project, projectPath, destination, renderSettings)
                 : Array.Empty<string>();
             if (renderWarnings == null) { ReportStatus("Exportación XML cancelada."); return; }
@@ -148,9 +149,15 @@ public partial class ProjectController
         var templateAssets = project.Assets.Where(asset => asset.Source.Kind == "mgt").Select(asset => asset.Id).ToHashSet();
         var hasMgt = sequence.Clips.Any(clip => templateAssets.Contains(clip.AssetId));
         var hasTransitions = sequence.VideoTransitions.Count != 0 || sequence.AudioTransitions.Count != 0;
-        if (!hasMgt && !hasTransitions) return new(false, false);
+        var hasNested = sequence.Clips.Any(NestedMediaOperations.IsNested);
+        if (!hasMgt && !hasTransitions && !hasNested) return new(false, false);
         var mgt = new CheckBox { IsVisible = hasMgt, Content = "Renderizar MGT como medios con transparencia", IsChecked = hasMgt };
-        var transitions = new CheckBox { IsVisible = hasTransitions, Content = "Renderizar transiciones de video y audio" };
+        var transitions = new CheckBox { IsVisible = hasTransitions, Content = "Renderizar transiciones del montaje" };
+        var nested = new ComboBox { ItemsSource = new[] { "Secuencias hijas editables", "Medios renderizados (ProRes 4444 o WAV)" },
+            SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(nested, "Cápsulas anidadas");
+        var nestedOptions = new StackPanel { IsVisible = hasNested, Spacing = 4,
+            Children = { new TextBlock { Text = "Cápsulas anidadas" }, nested } };
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
         var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
         var accept = new Button { Content = "Exportar", Classes = { "nle-accent" } };
@@ -159,9 +166,9 @@ public partial class ProjectController
         var dialog = new Window { Title = "Medios para Premiere", Width = 510, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(18), Spacing = 10,
-                Children = { mgt, transitions, new TextBlock { Text = "Las transiciones sin render se exportan como cortes." }, buttons } } };
+                Children = { nestedOptions, mgt, transitions, new TextBlock { Text = "Las transiciones sin render se exportan como cortes." }, buttons } } };
         cancel.Click += (_, _) => dialog.Close();
-        accept.Click += (_, _) => dialog.Close(new PremiereRenderOptions(mgt.IsChecked == true, transitions.IsChecked == true));
+        accept.Click += (_, _) => dialog.Close(new PremiereRenderOptions(mgt.IsChecked == true, transitions.IsChecked == true, nested.SelectedIndex == 1));
         return await dialog.ShowDialog<PremiereRenderOptions?>(_ownerWindow);
     }
 

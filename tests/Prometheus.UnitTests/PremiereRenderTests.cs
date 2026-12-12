@@ -9,6 +9,85 @@ namespace Prometheus.UnitTests;
 public sealed class PremiereRenderTests
 {
     [Fact]
+    public async Task RenderedNestedPlacementsShareOneMovForLinkedStreamsAndKeepStandaloneAudio()
+    {
+        var directory = Directory.CreateTempSubdirectory("premiere-render-nest-");
+        try
+        {
+            var project = ProjectStore.CreateNew();
+            var sequence = project.ActiveSequence!;
+            var source = Path.Combine(directory.FullName, "Fuente.mp4");
+            File.WriteAllBytes(source, [1]);
+            var streams = new List<StreamInfo>
+            {
+                new() { Id = "v", Kind = "video", Duration = Rational.Time(8) },
+                new() { Id = "a", Kind = "audio", Channels = 2, Duration = Rational.Time(8) }
+            };
+            project.Assets.Add(new Asset { Id = "source", Name = "Fuente", Streams = streams, Source = new MediaSource { Uri = source } });
+            foreach (var stream in streams)
+                sequence.Clips.Add(new Clip { AssetId = "source", StreamId = stream.Id,
+                    TrackId = sequence.Tracks.First(track => track.Kind == stream.Kind).Id,
+                    TimelineStart = Rational.Time(2), Duration = Rational.Time(4) });
+            var outerId = NestedMediaOperations.Create(project, sequence.Clips.Select(clip => clip.Id).ToArray());
+            foreach (var clip in sequence.Clips)
+            {
+                clip.SourceIn = Rational.Time(.5);
+                clip.Duration = Rational.Time(2);
+            }
+            sequence.Clips.Single(clip => clip.Id == outerId).Enabled = false;
+            var standalone = ProjectStore.Clone(project).ActiveSequence!.Clips.Single(clip => clip.NestedRole == "audio");
+            standalone.Id = Guid.NewGuid().ToString("N");
+            standalone.TimelineStart = Rational.Time(6);
+            sequence.Clips.Add(standalone);
+            var prepared = ProjectStore.Clone(project);
+            var xml = Path.Combine(directory.FullName, "Salida.xml");
+            var formats = new List<ExportFormat>();
+            await PremiereRenderService.PrepareAsync(prepared, xml, new(false, false, Nested: true), null, default,
+                (isolated, path, format, _) =>
+                {
+                    var active = isolated.ActiveSequence!;
+                    Assert.Equal(format == ExportFormat.Wav ? 1 : 2, active.Clips.Count);
+                    Assert.All(active.Clips, placement =>
+                    {
+                        Assert.NotNull(placement.NestedContent);
+                        Assert.True(placement.Enabled);
+                        Assert.Equal(Rational.Time(.5), placement.SourceIn);
+                    });
+                    Assert.Equal(format == ExportFormat.Wav ? (6d, 8d) : (2d, 4d),
+                        (active.MarkInSeconds!.Value, active.MarkOutSeconds!.Value));
+                    formats.Add(format);
+                    File.WriteAllBytes(path, [1]);
+                    return Task.CompletedTask;
+                });
+            Assert.Equal(new[] { ExportFormat.ProRes4444, ExportFormat.Wav }, formats);
+            Assert.All(sequence.Clips, clip => Assert.NotNull(clip.NestedContent));
+            var export = PremiereXmlExport.Create(prepared, null);
+            Assert.Empty(export.Warnings);
+            Assert.Single(export.Document.Descendants("sequence"));
+            export.Document.Save(xml);
+            var restored = PremiereXmlDocument.Read(xml).ConvertSequence(0);
+            var montage = restored.Project.ActiveSequence!;
+            Assert.Equal(3, montage.Clips.Count);
+            var linked = Assert.Single(montage.LinkGroups).ClipIds.Select(id => montage.Clips.Single(clip => clip.Id == id)).ToArray();
+            Assert.Equal(2, linked.Length);
+            Assert.Equal(linked[0].AssetId, linked[1].AssetId);
+            Assert.All(linked, clip => Assert.Equal(Rational.Time(2), clip.TimelineStart));
+            Assert.Equal(Rational.Time(6), Assert.Single(montage.Clips, clip => !linked.Contains(clip)).TimelineStart);
+            Assert.All(montage.Clips, clip =>
+            {
+                Assert.Null(clip.NestedContent);
+                Assert.Equal(Rational.Zero, clip.SourceIn);
+                Assert.Equal(Rational.Time(2), clip.Duration);
+            });
+            Assert.Single(montage.Clips, clip => !clip.Enabled);
+            var mov = Assert.Single(restored.Project.Assets, asset => asset.EffectiveLocator!.Path.EndsWith(".mov"));
+            Assert.Equal(2, mov.Streams.Count);
+            Assert.Single(restored.Project.Assets, asset => asset.EffectiveLocator!.Path.EndsWith(".wav"));
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task ExchangeBakesMgtAndTransitionRangesAndLeavesAdjacentAudioEditable()
     {
         var folder = Directory.CreateTempSubdirectory("premiere-render-");

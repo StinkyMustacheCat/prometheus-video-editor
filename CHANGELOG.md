@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.43.0
+
+- La exportación XML para Premiere admite cápsulas anidadas como secuencias hijas editables. Cada aparición se exporta con su propio contenido y conserva el recorte y el vínculo de audio.
+- Puedes renderizar las cápsulas para conservar su apariencia. Prometheus guarda los pares vinculados en MOV ProRes 4444 con alfa y el audio independiente en WAV, junto al XML.
+
 ## 3.42.0
 
 - Los anidados de Premiere se importan como cápsulas editables desde PRPROJ y XML. Cada aparición tiene sus propios recortes, pistas y clips internos.

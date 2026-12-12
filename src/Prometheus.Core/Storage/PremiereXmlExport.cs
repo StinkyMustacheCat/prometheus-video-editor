@@ -12,7 +12,8 @@ public sealed record PremiereXmlPackage(XDocument Document, string? Subtitles, I
 public static class PremiereXmlExport
 {
     internal const long TicksPerSecond = 254016000000;
-    private sealed record Media(Asset Asset, StreamInfo Stream, string Path);
+    private sealed record NestedSequence(string Id, Sequence Montage);
+    private sealed record Media(Asset Asset, StreamInfo Stream, string? Path, NestedSequence? Nested = null);
     private sealed record Item(Clip Clip, Media Media, string Id, string Kind, int Track, int Index, int? SourceChannel);
 
     public static PremiereXmlPackage Create(Project project, string? projectPath, bool includeSubtitles = true)
@@ -20,151 +21,195 @@ public static class PremiereXmlExport
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var warnings = new HashSet<string>(StringComparer.Ordinal);
         var assets = project.Assets.ToDictionary(asset => asset.Id);
-        var clips = sequence.Clips.ToLookup(clip => clip.TrackId);
         var mediaIds = new Dictionary<string, string>(StringComparer.Ordinal);
-        var lanes = new List<(Track Track, XElement Xml, List<Item> Items)>();
-        var indexes = new Dictionary<string, int> { ["video"] = 0, ["audio"] = 0 };
-        var useSolo = sequence.Tracks.Any(track => track.Kind == "audio" && track.Enabled && track.Solo);
-        int nextClip = 0;
-
-        if (sequence.VideoTransitions.Count + sequence.AudioTransitions.Count > 0)
-            warnings.Add("Las transiciones se exportaron como cortes.");
-        if (sequence.MasterGainDb != 0)
-            warnings.Add("La ganancia maestra requiere revisión en Premiere.");
-
-        foreach (var track in sequence.Tracks.Where(track => track.Role != "subtitle").OrderBy(track => track.Order))
-        {
-            if (track.Kind is not ("video" or "audio")) continue;
-            if (track.Effects.Any(effect => effect.Enabled) || track.GainDb != 0 || track.Balance != 0)
-                warnings.Add("Los efectos y ajustes de mezcla requieren revisión en Premiere.");
-            var enabled = track.Enabled && (!useSolo || track.Kind != "audio" || track.Solo);
-            var trackClips = clips[track.Id].OrderBy(clip => clip.TimelineStart).ToArray();
-            var resolved = trackClips.Select(clip => (Clip: clip, Media: Resolve(clip))).Where(item => item.Media != null).ToArray();
-            var paired = track.Kind == "audio";
-            for (var side = 0; side < (paired ? 2 : 1); side++)
-            {
-                var trackIndex = ++indexes[track.Kind];
-                var lane = new XElement("track");
-                if (paired)
-                {
-                    lane.Add(new XAttribute("currentExplodedTrackIndex", side), new XAttribute("totalExplodedTrackCount", 2),
-                        new XAttribute("premiereTrackType", "Stereo"), new XElement("outputchannelindex", side + 1));
-                }
-                var items = new List<Item>();
-                foreach (var (clip, candidate) in resolved)
-                {
-                    var source = candidate!;
-                    var channel = paired ? SourceChannel(clip, source, side) : null;
-                    if (paired && channel == null) continue;
-                    if (Frames(clip.TimelineStart + clip.Duration, sequence.Fps) <= Frames(clip.TimelineStart, sequence.Fps))
-                    {
-                        warnings.Add("Se omitieron clips con una duración menor a un fotograma.");
-                        continue;
-                    }
-                    items.Add(new Item(clip, source, "clipitem-" + ++nextClip, track.Kind, trackIndex, items.Count + 1, channel));
-                }
-                lane.Add(new XElement("name", track.Name), Bool("enabled", enabled), Bool("locked", track.Locked));
-                lanes.Add((track, lane, items));
-            }
-        }
-
-        var allItems = lanes.SelectMany(lane => lane.Items).ToLookup(item => item.Clip.Id);
-        var groupOf = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (id, group)))
-            .ToDictionary(entry => entry.id, entry => entry.group);
-        foreach (var (_, xml, items) in lanes)
-            xml.AddFirst(items.Select(item =>
-            {
-                var members = groupOf.TryGetValue(item.Clip.Id, out var group)
-                    ? group.ClipIds.SelectMany(id => allItems[id]).ToArray()
-                    : allItems[item.Clip.Id].ToArray();
-                return ClipNode(item, members);
-            }));
-
-        var audio = new XElement("audio",
-            new XElement("numOutputChannels", 2),
-            new XElement("format", new XElement("samplecharacteristics", new XElement("depth", 16),
-                new XElement("samplerate", sequence.MixSampleRate))),
-            new XElement("outputs", Enumerable.Range(1, 2).Select(side => new XElement("group",
-                new XElement("index", side), new XElement("numchannels", 1), new XElement("downmix", 0),
-                new XElement("channel", new XElement("index", side))))),
-            lanes.Where(lane => lane.Track.Kind == "audio").Select(lane => lane.Xml));
-        var video = new XElement("video", new XElement("format",
-            VideoFormat(sequence.Width, sequence.Height, sequence.Fps)),
-            lanes.Where(lane => lane.Track.Kind == "video").Select(lane => lane.Xml));
-        var body = new XElement("sequence", new XAttribute("id", "sequence-1"),
-            new XAttribute("explodedTracks", "true"), new XElement("name", sequence.Name),
-            Rate(sequence.Fps), new XElement("duration", Frames(Rational.Time(sequence.DurationSeconds), sequence.Fps)),
-            Timecode(sequence.Fps), new XElement("media", video, audio),
-            sequence.Markers.OrderBy(marker => marker.Time).Select(marker => new XElement("marker",
-                new XElement("name", marker.Name), new XElement("in", Frames(marker.Time, sequence.Fps)), new XElement("out", -1))));
+        var emittedChildren = new HashSet<string>(StringComparer.Ordinal);
+        var sequenceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { sequence.Name };
+        var nextClip = 0;
+        var nextSequence = 1;
+        var body = WriteSequence(sequence, "sequence-1", 0);
         var document = new XDocument(new XDeclaration("1.0", "UTF-8", null),
             new XDocumentType("xmeml", null, null, null), new XElement("xmeml", new XAttribute("version", 4), body));
         return new PremiereXmlPackage(document, includeSubtitles ? SubRip(sequence, assets) : null, warnings.ToArray());
 
-        Media? Resolve(Clip clip)
+        XElement WriteSequence(Sequence sequence, string id, int depth)
         {
-            assets.TryGetValue(clip.AssetId, out var asset);
-            var stream = asset?.Streams.FirstOrDefault(stream => stream.Id == clip.StreamId);
-            var localPath = ResolvePath(asset, projectPath);
-            if (stream == null || localPath == null || clip.NestedContent != null || asset?.TextOverlay != null ||
-                asset?.Source.Kind is "mgt" or "generated")
+            if (depth >= NestedMediaOperations.MaxDepth)
+                throw new InvalidDataException("Demasiados niveles de medios anidados para exportar el XML.");
+            var clips = sequence.Clips.ToLookup(clip => clip.TrackId);
+            var clipsById = sequence.Clips.ToDictionary(clip => clip.Id);
+            var groupOf = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (id, group)))
+                .ToDictionary(entry => entry.id, entry => entry.group);
+            var children = new Dictionary<(string Group, string Asset, Rational Start, Rational SourceIn, Rational Duration), NestedSequence>();
+            var lanes = new List<(Track Track, XElement Xml, List<Item> Items)>();
+            var indexes = new Dictionary<string, int> { ["video"] = 0, ["audio"] = 0 };
+            var useSolo = sequence.Tracks.Any(track => track.Kind == "audio" && track.Enabled && track.Solo);
+
+            if (sequence.VideoTransitions.Count + sequence.AudioTransitions.Count > 0)
+                warnings.Add("Las transiciones se exportaron como cortes.");
+            if (sequence.MasterGainDb != 0)
+                warnings.Add("La ganancia maestra requiere revisión en Premiere.");
+
+            foreach (var track in sequence.Tracks.Where(track => track.Role != "subtitle").OrderBy(track => track.Order))
             {
-                warnings.Add($"«{clip.Name}» requiere un medio renderizado o una ruta local para exportarse.");
-                return null;
+                if (track.Kind is not ("video" or "audio")) continue;
+                if (track.Effects.Any(effect => effect.Enabled) || track.GainDb != 0 || track.Balance != 0)
+                    warnings.Add("Los efectos y ajustes de mezcla requieren revisión en Premiere.");
+                var enabled = track.Enabled && (!useSolo || track.Kind != "audio" || track.Solo);
+                var trackClips = clips[track.Id].OrderBy(clip => clip.TimelineStart).ToArray();
+                var resolved = trackClips.Select(clip => (Clip: clip, Media: Resolve(clip))).Where(item => item.Media != null).ToArray();
+                var paired = track.Kind == "audio";
+                for (var side = 0; side < (paired ? 2 : 1); side++)
+                {
+                    var trackIndex = ++indexes[track.Kind];
+                    var lane = new XElement("track");
+                    if (paired)
+                    {
+                        lane.Add(new XAttribute("currentExplodedTrackIndex", side), new XAttribute("totalExplodedTrackCount", 2),
+                            new XAttribute("premiereTrackType", "Stereo"), new XElement("outputchannelindex", side + 1));
+                    }
+                    var items = new List<Item>();
+                    foreach (var (clip, candidate) in resolved)
+                    {
+                        var source = candidate!;
+                        var channel = paired ? SourceChannel(clip, source, side) : null;
+                        if (paired && channel == null) continue;
+                        if (Frames(clip.TimelineStart + clip.Duration, sequence.Fps) <= Frames(clip.TimelineStart, sequence.Fps))
+                        {
+                            warnings.Add("Se omitieron clips con una duración menor a un fotograma.");
+                            continue;
+                        }
+                        items.Add(new Item(clip, source, "clipitem-" + ++nextClip, track.Kind, trackIndex, items.Count + 1, channel));
+                    }
+                    lane.Add(new XElement("name", track.Name), Bool("enabled", enabled), Bool("locked", track.Locked));
+                    lanes.Add((track, lane, items));
+                }
             }
-            if (!File.Exists(localPath)) warnings.Add($"«{clip.Name}» se exportó con una ruta que requiere reenlace.");
-            return new Media(asset!, stream, localPath);
-        }
 
-        XElement ClipNode(Item item, Item[] linked)
-        {
-            var (clip, source, id, kind, _, _, channel) = item;
-            var rate = sequence.Fps;
-            var sourceOut = clip.SourceIn + clip.Duration;
-            var start = Frames(clip.TimelineStart, sequence.Fps);
-            var end = Frames(clip.TimelineStart + clip.Duration, sequence.Fps);
-            var mediaIn = Frames(clip.SourceIn, rate);
-            var mediaOut = mediaIn + end - start;
-            var node = new XElement("clipitem", new XAttribute("id", id));
-            if (kind == "audio") node.Add(new XAttribute("premiereChannelType", "stereo"));
-            node.Add(new XElement("masterclipid", "master-" + source.Asset.Id),
-                new XElement("name", clip.Name), Bool("enabled", clip.Enabled),
-                new XElement("duration", Math.Max(Frames(source.Stream.Duration, rate), mediaOut)), Rate(rate),
-                new XElement("start", start), new XElement("end", end),
-                new XElement("in", mediaIn), new XElement("out", mediaOut),
-                new XElement("pproTicksIn", Frames(clip.SourceIn, new Rational(TicksPerSecond, 1))),
-                new XElement("pproTicksOut", Frames(sourceOut, new Rational(TicksPerSecond, 1))),
-                FileNode(source, sourceOut));
-            if (source.Stream.Kind == "image") node.Add(new XElement("stillframe", "TRUE"));
-            if (channel != null) node.Add(new XElement("sourcetrack", new XElement("mediatype", "audio"),
-                new XElement("trackindex", channel)));
-            if (linked.Length > 1)
-                node.Add(linked.Select(other => new XElement("link", new XElement("linkclipref", other.Id),
-                    new XElement("mediatype", other.Kind), new XElement("trackindex", other.Track),
-                    new XElement("clipindex", other.Index), other.Kind == "audio" ? new XElement("groupindex", 1) : null)));
-            node.Add(PremiereXmlAdjustments.Write(clip, sequence, source.Stream, warnings));
-            return node;
-        }
+            var allItems = lanes.SelectMany(lane => lane.Items).ToLookup(item => item.Clip.Id);
+            foreach (var (_, xml, items) in lanes.OrderBy(lane => lane.Track.Kind == "audio"))
+                xml.AddFirst(items.Select(item =>
+                {
+                    var members = groupOf.TryGetValue(item.Clip.Id, out var group)
+                        ? group.ClipIds.SelectMany(id => allItems[id]).ToArray()
+                        : allItems[item.Clip.Id].ToArray();
+                    return ClipNode(item, members);
+                }));
 
-        XElement FileNode(Media source, Rational end)
-        {
-            if (mediaIds.TryGetValue(source.Asset.Id, out var existing)) return new XElement("file", new XAttribute("id", existing));
-            var id = "file-" + (mediaIds.Count + 1);
-            mediaIds.Add(source.Asset.Id, id);
-            var picture = source.Asset.Streams.FirstOrDefault(stream => stream.Kind is "video" or "image");
-            var sound = AudioStreams(source.Asset);
-            var rate = (picture ?? source.Stream).NominalFps is { N: > 0 } nativeRate ? nativeRate : sequence.Fps;
-            var videoMedia = picture == null ? null : new XElement("video", VideoFormat(picture.Width ?? sequence.Width,
-                picture.Height ?? sequence.Height, rate), picture.Kind == "image" ? Bool("stillframe", true) : null);
-            var audioMedia = sound.Length == 0 ? null : new XElement("audio",
-                new XElement("samplecharacteristics", new XElement("depth", 16),
-                    new XElement("samplerate", sound[0].SampleRate ?? sequence.MixSampleRate)),
-                new XElement("channelcount", sound.Sum(Channels)),
-                sound.Length > 1 ? sound.Select(stream => new XElement("track", new XElement("channelcount", Channels(stream)))) : null);
-            return new XElement("file", new XAttribute("id", id), new XElement("name", source.Asset.Name),
-                new XElement("pathurl", FileUrl(source.Path)), Rate(rate),
-                new XElement("duration", Math.Max(Frames(source.Stream.Duration, rate), Frames(end, rate))),
-                Timecode(rate), new XElement("media", videoMedia, audioMedia));
+            var audio = new XElement("audio",
+                new XElement("numOutputChannels", 2),
+                new XElement("format", new XElement("samplecharacteristics", new XElement("depth", 16),
+                    new XElement("samplerate", sequence.MixSampleRate))),
+                new XElement("outputs", Enumerable.Range(1, 2).Select(side => new XElement("group",
+                    new XElement("index", side), new XElement("numchannels", 1), new XElement("downmix", 0),
+                    new XElement("channel", new XElement("index", side))))),
+                lanes.Where(lane => lane.Track.Kind == "audio").Select(lane => lane.Xml));
+            var video = new XElement("video", new XElement("format",
+                VideoFormat(sequence.Width, sequence.Height, sequence.Fps)),
+                lanes.Where(lane => lane.Track.Kind == "video").Select(lane => lane.Xml));
+            return new XElement("sequence", new XAttribute("id", id),
+                new XAttribute("explodedTracks", "true"), new XElement("name", sequence.Name),
+                Rate(sequence.Fps), new XElement("duration", Frames(Rational.Time(sequence.DurationSeconds), sequence.Fps)),
+                Timecode(sequence.Fps), new XElement("media", video, audio),
+                sequence.Markers.OrderBy(marker => marker.Time).Select(marker => new XElement("marker",
+                    new XElement("name", marker.Name), new XElement("in", Frames(marker.Time, sequence.Fps)), new XElement("out", -1))));
+            Media? Resolve(Clip clip)
+            {
+                assets.TryGetValue(clip.AssetId, out var asset);
+                var stream = asset?.Streams.FirstOrDefault(stream => stream.Id == clip.StreamId);
+                if (clip.NestedContent != null && asset != null && stream != null)
+                {
+                    var group = groupOf.GetValueOrDefault(clip.Id);
+                    var placement = (group?.Id ?? clip.Id, clip.AssetId, clip.TimelineStart, clip.SourceIn, clip.Duration);
+                    if (!children.TryGetValue(placement, out var child))
+                    {
+                        var picture = group?.ClipIds.Select(id => clipsById.GetValueOrDefault(id))
+                            .FirstOrDefault(peer => peer is { NestedRole: "video", NestedContent: not null } &&
+                                peer.AssetId == clip.AssetId && peer.TimelineStart == clip.TimelineStart &&
+                                peer.SourceIn == clip.SourceIn && peer.Duration == clip.Duration);
+                        var representative = picture ?? clip;
+                        var name = representative.Name.Trim();
+                        if (name.Length == 0) name = "Medio anidado";
+                        var uniqueName = name;
+                        for (var suffix = 2; !sequenceNames.Add(uniqueName); suffix++) uniqueName = $"{name} {suffix}";
+                        var nested = representative.NestedContent!;
+                        child = new("sequence-" + ++nextSequence, new Sequence
+                        {
+                            Name = uniqueName, Width = sequence.Width, Height = sequence.Height, Fps = sequence.Fps,
+                            MixSampleRate = sequence.MixSampleRate, MixChannels = sequence.MixChannels,
+                            Tracks = nested.Tracks, Clips = nested.Clips, LinkGroups = nested.LinkGroups,
+                            VideoTransitions = nested.VideoTransitions, AudioTransitions = nested.AudioTransitions
+                        });
+                        children.Add(placement, child);
+                    }
+                    // Editable children use the canvas on which Prometheus mixes their layers.
+                    var geometry = new StreamInfo { Kind = stream.Kind, Duration = stream.Duration,
+                        Width = child.Montage.Width, Height = child.Montage.Height, Channels = stream.Channels };
+                    return new Media(asset, geometry, null, child);
+                }
+                var localPath = ResolvePath(asset, projectPath);
+                if (stream == null || localPath == null || asset?.TextOverlay != null ||
+                    asset?.Source.Kind is "mgt" or "generated")
+                {
+                    warnings.Add($"«{clip.Name}» requiere un medio renderizado o una ruta local para exportarse.");
+                    return null;
+                }
+                if (!File.Exists(localPath)) warnings.Add($"«{clip.Name}» se exportó con una ruta que requiere reenlace.");
+                return new Media(asset!, stream, localPath);
+            }
+
+            XElement ClipNode(Item item, Item[] linked)
+            {
+                var (clip, source, id, kind, _, _, channel) = item;
+                var rate = sequence.Fps;
+                var sourceOut = clip.SourceIn + clip.Duration;
+                var start = Frames(clip.TimelineStart, sequence.Fps);
+                var end = Frames(clip.TimelineStart + clip.Duration, sequence.Fps);
+                var mediaIn = Frames(clip.SourceIn, rate);
+                var mediaOut = mediaIn + end - start;
+                var node = new XElement("clipitem", new XAttribute("id", id));
+                if (kind == "audio") node.Add(new XAttribute("premiereChannelType", "stereo"));
+                node.Add(new XElement("masterclipid", "master-" + (source.Nested?.Id ?? source.Asset.Id)),
+                    new XElement("name", clip.Name), Bool("enabled", clip.Enabled),
+                    new XElement("duration", Math.Max(Frames(source.Stream.Duration, rate), mediaOut)), Rate(rate),
+                    new XElement("start", start), new XElement("end", end),
+                    new XElement("in", mediaIn), new XElement("out", mediaOut),
+                    new XElement("pproTicksIn", Frames(clip.SourceIn, new Rational(TicksPerSecond, 1))),
+                    new XElement("pproTicksOut", Frames(sourceOut, new Rational(TicksPerSecond, 1))),
+                    source.Nested is { } child
+                        ? emittedChildren.Add(child.Id) ? WriteSequence(child.Montage, child.Id, depth + 1)
+                            : new XElement("sequence", new XAttribute("id", child.Id))
+                        : FileNode(source, sourceOut));
+                if (source.Stream.Kind == "image") node.Add(new XElement("stillframe", "TRUE"));
+                if (channel != null) node.Add(new XElement("sourcetrack", new XElement("mediatype", "audio"),
+                    new XElement("trackindex", source.Nested != null ? channel - 1 : channel)));
+                if (linked.Length > 1)
+                    node.Add(linked.Select(other => new XElement("link", new XElement("linkclipref", other.Id),
+                        new XElement("mediatype", other.Kind), new XElement("trackindex", other.Track),
+                        new XElement("clipindex", other.Index), other.Kind == "audio" ? new XElement("groupindex", 1) : null)));
+                node.Add(PremiereXmlAdjustments.Write(clip, sequence, source.Stream, warnings));
+                return node;
+            }
+
+            XElement FileNode(Media source, Rational end)
+            {
+                if (mediaIds.TryGetValue(source.Asset.Id, out var existing)) return new XElement("file", new XAttribute("id", existing));
+                var id = "file-" + (mediaIds.Count + 1);
+                mediaIds.Add(source.Asset.Id, id);
+                var picture = source.Asset.Streams.FirstOrDefault(stream => stream.Kind is "video" or "image");
+                var sound = AudioStreams(source.Asset);
+                var rate = (picture ?? source.Stream).NominalFps is { N: > 0 } nativeRate ? nativeRate : sequence.Fps;
+                var videoMedia = picture == null ? null : new XElement("video", VideoFormat(picture.Width ?? sequence.Width,
+                    picture.Height ?? sequence.Height, rate), picture.Kind == "image" ? Bool("stillframe", true) : null);
+                var audioMedia = sound.Length == 0 ? null : new XElement("audio",
+                    new XElement("samplecharacteristics", new XElement("depth", 16),
+                        new XElement("samplerate", sound[0].SampleRate ?? sequence.MixSampleRate)),
+                    new XElement("channelcount", sound.Sum(Channels)),
+                    sound.Length > 1 ? sound.Select(stream => new XElement("track", new XElement("channelcount", Channels(stream)))) : null);
+                return new XElement("file", new XAttribute("id", id), new XElement("name", source.Asset.Name),
+                    new XElement("pathurl", FileUrl(source.Path!)), Rate(rate),
+                    new XElement("duration", Math.Max(Frames(source.Stream.Duration, rate), Frames(end, rate))),
+                    Timecode(rate), new XElement("media", videoMedia, audioMedia));
+            }
         }
     }
 
@@ -199,6 +244,7 @@ public static class PremiereXmlExport
         var routing = clip.AudioChannelRouting ?? AudioChannelRouting.Original(Channels(media.Stream));
         var channel = side == 0 ? routing.MuteLeft ? null : routing.Left : routing.MuteRight ? null : routing.Right;
         if (channel is not >= 0 || channel >= Channels(media.Stream)) return null;
+        if (media.Nested != null) return channel + 1;
         return 1 + channel + AudioStreams(media.Asset).TakeWhile(stream => stream.Id != media.Stream.Id).Sum(Channels);
     }
 

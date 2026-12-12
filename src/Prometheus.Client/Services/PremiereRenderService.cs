@@ -12,7 +12,7 @@ using Prometheus.Core.Timeline;
 
 namespace Prometheus.Client.Services;
 
-public sealed record PremiereRenderOptions(bool Mgt, bool Transitions);
+public sealed record PremiereRenderOptions(bool Mgt, bool Transitions, bool Nested = false);
 
 public static class PremiereRenderService
 {
@@ -34,6 +34,7 @@ public static class PremiereRenderService
         var target = exchange.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var original = ProjectStore.Clone(exchange);
         var source = original.ActiveSequence!;
+        original.Sequences.RemoveAll(sequence => sequence.Id != source.Id);
         source.SubtitleAnimation = null;
         var subtitleTracks = source.Tracks.Where(track => track.Role == "subtitle").Select(track => track.Id).ToHashSet();
         source.Clips.RemoveAll(clip => subtitleTracks.Contains(clip.TrackId));
@@ -48,8 +49,9 @@ public static class PremiereRenderService
         var tracks = target.Tracks.ToDictionary(track => track.Id);
         var templates = settings.Mgt ? target.Clips.Where(clip => clip.Enabled && tracks[clip.TrackId].Enabled &&
             clip.NestedContent == null && assets.GetValueOrDefault(clip.AssetId)?.Source.Kind == "mgt").ToArray() : [];
+        var nested = settings.Nested ? NestedPlacements(target, tracks) : [];
         var warnings = new List<string>();
-        var total = templates.Length + pictureRanges.Count + audioRanges.Count;
+        var total = templates.Length + nested.Length + pictureRanges.Count + audioRanges.Count;
         if (total == 0) return warnings;
         var folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(xmlPath))!,
             Path.GetFileNameWithoutExtension(xmlPath) + " - medios");
@@ -70,21 +72,31 @@ public static class PremiereRenderService
             return path;
         }
 
-        foreach (var clip in templates)
+        foreach (var clips in templates.Select(clip => new[] { clip }).Concat(nested))
         {
             var isolated = ProjectStore.Clone(original);
             var isolatedSequence = isolated.ActiveSequence!;
-            var child = isolatedSequence.Clips.Single(item => item.Id == clip.Id);
-            isolatedSequence.Clips.RemoveAll(item => item.Id != clip.Id);
-            isolatedSequence.Tracks.RemoveAll(track => track.Id != clip.TrackId);
+            var clipIds = clips.Select(clip => clip.Id).ToHashSet();
+            var trackIds = clips.Select(clip => clip.TrackId).ToHashSet();
+            isolatedSequence.Clips.RemoveAll(clip => !clipIds.Contains(clip.Id));
+            isolatedSequence.Tracks.RemoveAll(track => !trackIds.Contains(track.Id));
             isolatedSequence.VideoTransitions.Clear();
             isolatedSequence.AudioTransitions.Clear();
-            var isAudio = tracks[clip.TrackId].Kind == "audio";
-            if (!isAudio && clip.Visual.BlendMode != "normal")
+            var renderNested = clips[0].NestedContent != null;
+            var isAudio = clips.All(clip => tracks[clip.TrackId].Kind == "audio");
+            if (renderNested)
+            {
+                // Bake the layers of each placement even when it is disabled in the exchange.
+                foreach (var clip in isolatedSequence.Clips) clip.Enabled = true;
+                foreach (var track in isolatedSequence.Tracks) track.Enabled = true;
+                isolatedSequence.MasterGainDb = 0;
+            }
+            foreach (var clip in clips.Where(clip => tracks[clip.TrackId].Kind == "video" && clip.Visual.BlendMode != "normal"))
                 warnings.Add($"«{clip.Name}» requiere revisar su modo de fusión sobre el fondo.");
-            var bounds = new Range(clip.TimelineStart, clip.TimelineStart + clip.Duration);
-            var path = await Write(isolated, bounds, "MGT", isAudio ? ExportFormat.Wav : ExportFormat.ProRes4444);
-            SetMedia(exchange, clip, path, isAudio, clip.Duration);
+            var bounds = new Range(clips.Min(clip => clip.TimelineStart), clips.Max(clip => clip.TimelineStart + clip.Duration));
+            var name = renderNested ? "Anidado" : "MGT";
+            var path = await Write(isolated, bounds, name, isAudio ? ExportFormat.Wav : ExportFormat.ProRes4444);
+            SetMedia(exchange, clips, path, bounds);
         }
 
         if (pictureRanges.Count != 0)
@@ -99,7 +111,7 @@ public static class PremiereRenderService
             foreach (var range in pictureRanges)
             {
                 var path = await Write(picture, range, "Transición de video", ExportFormat.ProRes422);
-                AddMedia(exchange, lane, path, range, audio: false);
+                AddMedia(exchange, lane, path, range);
             }
             target.VideoTransitions.Clear();
             warnings.Add("Los tramos de transición de video llevan la composición visible en una pista superior.");
@@ -114,12 +126,24 @@ public static class PremiereRenderService
             {
                 var path = await Write(original, range, "Fundido de audio", ExportFormat.Wav);
                 RemoveAudioOverlap(target, range, lane.Id);
-                AddMedia(exchange, lane, path, range, audio: true);
+                AddMedia(exchange, lane, path, range);
             }
             target.AudioTransitions.Clear();
             warnings.Add("Los fundidos renderizados sustituyen la mezcla de audio durante su intervalo.");
         }
         return warnings;
+    }
+
+    private static Clip[][] NestedPlacements(Sequence sequence, Dictionary<string, Track> tracks)
+    {
+        var groups = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (Id: id, Group: group.Id)))
+            .ToDictionary(item => item.Id, item => item.Group);
+        return sequence.Clips.Where(clip => NestedMediaOperations.IsNested(clip) && tracks[clip.TrackId].Role != "subtitle")
+            .GroupBy(clip => (clip.AssetId, Link: groups.GetValueOrDefault(clip.Id) ?? clip.Id))
+            // Premiere keeps the A/V link through XML when both streams are in the same file.
+            .SelectMany(group => group.Count() == 2 && group.Select(clip => tracks[clip.TrackId].Kind).Distinct().Count() == 2
+                ? new[] { group.ToArray() } : group.Select(clip => new[] { clip }))
+            .ToArray();
     }
 
     private static IReadOnlyList<Range> Ranges(Sequence sequence, IEnumerable<(double Start, double End)> spans)
@@ -179,33 +203,43 @@ public static class PremiereRenderService
         }
     }
 
-    private static void AddMedia(Project project, Track lane, string path, Range range, bool audio)
+    private static void AddMedia(Project project, Track lane, string path, Range range)
     {
         var clip = new Clip { TrackId = lane.Id, Name = Path.GetFileNameWithoutExtension(path),
             TimelineStart = range.Start, Duration = range.End - range.Start };
-        SetMedia(project, clip, path, audio, clip.Duration);
+        SetMedia(project, [clip], path, range);
         project.ActiveSequence!.Clips.Add(clip);
     }
 
-    private static void SetMedia(Project project, Clip clip, string path, bool audio, Rational duration)
+    private static void SetMedia(Project project, IReadOnlyList<Clip> clips, string path, Range range)
     {
         var sequence = project.ActiveSequence!;
-        var stream = new StreamInfo { Id = Guid.NewGuid().ToString("N"), Kind = audio ? "audio" : "video", Ordinal = 0, Duration = duration,
-            NominalFps = sequence.Fps, Channels = audio ? 2 : null, SampleRate = audio ? 48000 : null,
-            Width = audio ? null : sequence.Width, Height = audio ? null : sequence.Height };
-        var asset = new Asset { Id = Guid.NewGuid().ToString("N"), Name = clip.Name, Source = new MediaSource { Kind = "local", Uri = path },
-            Streams = [stream], Representations = [new MediaRepresentation { Locator = new Locator(path) }] };
+        var tracks = sequence.Tracks.ToDictionary(track => track.Id);
+        var duration = range.End - range.Start;
+        var asset = new Asset { Id = Guid.NewGuid().ToString("N"), Name = clips[0].Name, Source = new MediaSource { Kind = "local", Uri = path },
+            Representations = [new MediaRepresentation { Locator = new Locator(path) }] };
         project.Assets.Add(asset);
-        clip.AssetId = asset.Id;
-        clip.StreamId = stream.Id;
-        clip.SourceIn = Rational.Zero;
-        clip.Speed = Rational.One;
-        clip.GainDb = 0;
-        clip.Balance = 0;
-        clip.Visual = new ClipVisualState();
-        clip.AudioChannelRouting = null;
-        clip.Effects.Clear();
-        clip.KeyframeTracks.Clear();
-        clip.MgtOverrides.Clear();
+        foreach (var clip in clips.OrderBy(clip => tracks[clip.TrackId].Kind == "audio"))
+        {
+            var audio = tracks[clip.TrackId].Kind == "audio";
+            var stream = new StreamInfo { Id = Guid.NewGuid().ToString("N"), Kind = audio ? "audio" : "video",
+                Ordinal = asset.Streams.Count, Duration = duration, NominalFps = sequence.Fps, Channels = audio ? 2 : null,
+                SampleRate = audio ? 48000 : null, Width = audio ? null : sequence.Width, Height = audio ? null : sequence.Height };
+            asset.Streams.Add(stream);
+            clip.AssetId = asset.Id;
+            clip.StreamId = stream.Id;
+            clip.SourceIn = clip.TimelineStart - range.Start;
+            clip.Speed = Rational.One;
+            clip.NestedContent = null;
+            clip.NestedRole = null;
+            clip.AvailableSourceDurationSeconds = duration.Seconds;
+            clip.GainDb = 0;
+            clip.Balance = 0;
+            clip.Visual = new ClipVisualState();
+            clip.AudioChannelRouting = null;
+            clip.Effects.Clear();
+            clip.KeyframeTracks.Clear();
+            clip.MgtOverrides.Clear();
+        }
     }
 }

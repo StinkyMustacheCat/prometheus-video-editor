@@ -8,6 +8,63 @@ namespace Prometheus.UnitTests;
 public sealed class PremiereXmlExportTests
 {
     [Fact]
+    public void EditableNestedPlacementsKeepDistinctChildrenAndLinkedStereo()
+    {
+        var directory = Directory.CreateTempSubdirectory("premiere-export-nests-");
+        try
+        {
+            var project = ProjectStore.CreateNew("Montaje");
+            var sequence = project.ActiveSequence!;
+            var source = Path.Combine(directory.FullName, "Compartido.mp4");
+            File.WriteAllBytes(source, [1]);
+            var video = new StreamInfo { Id = "v", Kind = "video", Duration = Rational.Time(8) };
+            var audio = new StreamInfo { Id = "a", Kind = "audio", Channels = 2, Duration = Rational.Time(8) };
+            project.Assets.Add(new Asset { Id = "original", Name = "Compartido", Streams = [video, audio],
+                Source = new MediaSource { Uri = source } });
+            foreach (var start in new[] { 0, 10 })
+            {
+                var clips = new[] { video, audio }.Select(stream => new Clip
+                {
+                    Name = start == 0 ? "Primer interior" : "Segundo interior",
+                    TrackId = sequence.Tracks.First(track => track.Kind == stream.Kind).Id,
+                    AssetId = "original", StreamId = stream.Id, TimelineStart = Rational.Time(start), Duration = Rational.Time(4)
+                }).ToArray();
+                sequence.Clips.AddRange(clips);
+                sequence.LinkGroups.Add(new LinkGroup { ClipIds = clips.Select(clip => clip.Id).ToList() });
+                var id = NestedMediaOperations.Create(project, clips.Select(clip => clip.Id), "Interior");
+                var picture = sequence.Clips.Single(clip => clip.Id == id);
+                var sound = NestedMediaOperations.Companion(sequence, picture)!;
+                picture.SourceIn = sound.SourceIn = Rational.Time(start == 0 ? 0 : 1);
+                picture.Duration = sound.Duration = Rational.Time(2);
+            }
+
+            var xml = Path.Combine(directory.FullName, "Intercambio.xml");
+            var exported = PremiereXmlExport.Create(project, null);
+            Assert.Empty(exported.Warnings);
+            var nodes = exported.Document.Descendants("clipitem").ToArray();
+            Assert.Equal(nodes.Length, nodes.Select(node => (string?)node.Attribute("id")).Distinct().Count());
+            Assert.Single(exported.Document.Descendants("file"), node => node.Element("pathurl") != null);
+            exported.Document.Save(xml);
+            var input = PremiereXmlDocument.Read(xml);
+            Assert.Equal(new[] { "Montaje 1", "Interior", "Interior 2" }, input.SequenceNames);
+            var restored = input.ConvertSequence(0);
+            Assert.Empty(restored.Warnings);
+            var output = restored.Project.ActiveSequence!;
+            var visuals = output.Clips.Where(clip => clip.NestedRole == "video").OrderBy(clip => clip.TimelineStart).ToArray();
+            Assert.Equal(2, visuals.Length);
+            Assert.NotEqual(visuals[0].AssetId, visuals[1].AssetId);
+            Assert.Equal(new[] { Rational.Zero, Rational.One }, visuals.Select(clip => clip.SourceIn));
+            Assert.Equal(new[] { "Primer interior", "Segundo interior" }, visuals.Select(clip => clip.NestedContent!.Clips[0].Name));
+            Assert.All(visuals, clip =>
+            {
+                Assert.Equal(Rational.Time(2), clip.Duration);
+                Assert.Equal(clip.SourceIn, NestedMediaOperations.Companion(output, clip)!.SourceIn);
+            });
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void RoundTripKeepsMixedRateCutsLinksStereoAndCaptionSidecar()
     {
         var directory = Directory.CreateTempSubdirectory("premiere-export-");
