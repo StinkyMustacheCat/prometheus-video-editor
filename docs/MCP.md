@@ -24,6 +24,8 @@ El destino predeterminado es `prometheus_live`. Usa `mgt_standalone` para proyec
 
 Para cambiar un parámetro `font` de un clip MGT, evalúa y aplica `mgt.set_parameter` con `clip_id`, `parameter_id` y el nombre de la familia en `value`. El valor `null` recupera la fuente de la plantilla. La escena debe usar ese parámetro en su render.
 
+Para cargar o reemplazar un parámetro `image`, usa `mgt.set_image` con `clip_id`, `parameter_id` y `resource_path` absoluto a un PNG, JPEG o WebP estático. `evaluate_changelist` valida el archivo y `apply_changelist` guarda una copia en la carpeta de recursos del proyecto. Si el archivo cambia entre ambas llamadas, vuelve a evaluar. `mgt.set_parameter` con `value: null` recupera el valor de la plantilla, y una clave incluida en `mgt_parameters[].options` selecciona una imagen de la plantilla.
+
 Las guías integradas se basan en los prompts que utiliza MGT 1.9.0 y en los contratos de MgtLive, subtítulos y transiciones GPU del editor. Para comprobar una animación en Prometheus, importa el `.mgt.json` con el flujo de evaluación y aplicación, y captura fotogramas interiores con `capture_frame`.
 
 ## Cola de exportación

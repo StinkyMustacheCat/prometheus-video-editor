@@ -58,16 +58,8 @@ public partial class PropertiesPanelView
             if (controller.CurrentProject.Id != projectId || controller.CurrentProjectPath != projectPath ||
                 _selectedId != clipId || Locate(controller.CurrentProject, clipId)?.Clip.AssetId != assetId)
                 throw new InvalidOperationException("Cambió la selección o el proyecto. Vuelve a elegir la imagen.");
-            var value = JsonSerializer.SerializeToElement(new { image_resource = resource.Id, name = Path.GetFileName(path) });
-            controller.UndoRedo.Commit(project =>
-            {
-                var target = Locate(project, clipId)!.Clip;
-                var stored = project.EffectResources.FindIndex(r => r.Kind == MgtImageStore.Kind && r.Id == resource.Id);
-                if (stored < 0) project.EffectResources.Add(resource);
-                else project.EffectResources[stored] = resource;
-                target.MgtOverrides[parameter.Id] = value;
-                MgtImageStore.CheckBudget(MgtImageStore.Bindings(project, target.MgtOverrides, projectPath));
-            }, "Cargar imagen · " + parameter.Label);
+            controller.UndoRedo.Commit(project => MgtImageStore.Assign(project, Locate(project, clipId)!.Clip,
+                parameter.Id, resource, Path.GetFileName(path), controller.ResourceProjectPath), "Cargar imagen · " + parameter.Label);
             controller.ReportStatus("Imagen MGT cargada: " + Path.GetFileName(path));
         }
         catch (Exception error)

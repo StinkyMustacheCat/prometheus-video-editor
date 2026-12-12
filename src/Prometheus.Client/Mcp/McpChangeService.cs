@@ -16,7 +16,8 @@ internal sealed partial class McpChangeService
     private readonly ProjectController _controller;
     private readonly Dictionary<string, Plan> _plans = new();
     private sealed record Plan(Project Candidate, string ProjectId, int Revision, string BaseSnapshot,
-        string[] Changes, Dictionary<string, string> References, string[] WebJobs, DateTime CreatedUtc);
+        string[] Changes, Dictionary<string, string> References, string[] WebJobs,
+        MgtImageStore.PreparedImage[] Images, DateTime CreatedUtc);
     internal sealed record ActionSpec(string Op, string[] Required, string[] Optional);
 
     internal static readonly ActionSpec[] Actions =
@@ -82,6 +83,7 @@ internal sealed partial class McpChangeService
         new("transition.set_duration", ["transition_id"], ["sequence_id", "duration_seconds", "duration_frames"]),
         new("transition.remove", ["transition_id"], ["sequence_id"]),
         new("mgt.set_parameter", ["parameter_id", "value"], ["sequence_id", "clip_id", "transition_id"]),
+        new("mgt.set_image", ["clip_id", "parameter_id", "resource_path"], ["sequence_id"]),
         new("subtitle.set_animation", ["template_json"], ["sequence_id"]),
         new("subtitle.load_animation", ["resource_path"], ["sequence_id"]),
         new("subtitle.clear_animation", [], ["sequence_id"]),
@@ -105,7 +107,7 @@ internal sealed partial class McpChangeService
 
     public McpChangeService(ProjectController controller) => _controller = controller;
 
-    public object Evaluate(JsonElement args, IReadOnlyDictionary<string, Asset>? preparedAssets = null)
+    public object Evaluate(JsonElement args, PreparedChanges? prepared = null)
     {
         var project = _controller.CurrentProject;
         var revision = ExpectedRevision(args, project);
@@ -116,6 +118,7 @@ internal sealed partial class McpChangeService
         var changes = new List<string>();
         var references = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var webJobs = new List<string>();
+        var images = new Dictionary<string, MgtImageStore.PreparedImage>(StringComparer.Ordinal);
         var index = 0;
         try
         {
@@ -128,7 +131,7 @@ internal sealed partial class McpChangeService
                     ?? throw new ArgumentException("Operación no disponible: " + op);
                 foreach (var field in spec.Required)
                     if (!action.TryGetProperty(field, out _)) throw new ArgumentException($"Falta {field} en {op}");
-                Execute(candidate, action, op, references, preparedAssets, webJobs);
+                Execute(candidate, action, op, references, prepared, webJobs, images, _controller.ResourceProjectPath);
                 changes.Add(op);
             }
             TranscriptOperations.FollowAudioEdits(project, candidate);
@@ -139,7 +142,7 @@ internal sealed partial class McpChangeService
                          .Select(p => p.Key).ToArray()) _plans.Remove(expired);
             if (_plans.Count >= 32) _plans.Remove(_plans.OrderBy(p => p.Value.CreatedUtc).First().Key);
             _plans[planId] = new Plan(candidate, project.Id, revision, ProjectStore.Serialize(project),
-                changes.ToArray(), references, webJobs.Distinct().ToArray(), DateTime.UtcNow);
+                changes.ToArray(), references, webJobs.Distinct().ToArray(), images.Values.ToArray(), DateTime.UtcNow);
             return new { valid = true, plan_id = planId, project_id = project.Id,
                 base_revision = revision, changed_count = changes.Count,
                 changes, references };
@@ -152,14 +155,14 @@ internal sealed partial class McpChangeService
         }
     }
 
-    public object Apply(JsonElement args, IReadOnlyDictionary<string, Asset>? preparedAssets = null)
+    public object Apply(JsonElement args, PreparedChanges? prepared = null)
     {
         var mode = McpJson.String(args, "mode") ?? "apply";
         if (mode != "apply") throw new ArgumentException("Usa evaluate_changelist o el modo de revisión del Panel de Instrucciones");
         var id = McpJson.String(args, "plan_id");
         if (id == null)
         {
-            var evaluated = Evaluate(args, preparedAssets);
+            var evaluated = Evaluate(args, prepared);
             var serialized = JsonSerializer.SerializeToElement(evaluated);
             if (!serialized.GetProperty("valid").GetBoolean()) return evaluated;
             id = serialized.GetProperty("plan_id").GetString();
@@ -171,8 +174,23 @@ internal sealed partial class McpChangeService
         if (expected != plan.Revision || current.Id != plan.ProjectId ||
             DateTime.UtcNow - plan.CreatedUtc > TimeSpan.FromMinutes(15))
             throw new InvalidOperationException("La revisión o el plan han caducado; evalúa de nuevo.");
+        var candidate = plan.Candidate;
+        if (plan.Images.Length > 0)
+        {
+            if (ProjectStore.Serialize(current) != plan.BaseSnapshot)
+                throw new InvalidOperationException("El proyecto ya no coincide con el estado evaluado; vuelve a evaluar.");
+            candidate = ProjectStore.Clone(candidate);
+            var referenced = MgtImageStore.ReferencedIds(candidate);
+            foreach (var image in plan.Images)
+            {
+                if (referenced.Contains(image.Id))
+                    MgtImageStore.SetResource(candidate, MgtImageStore.Import(image, _controller.CurrentProjectPath));
+                else
+                    candidate.EffectResources.RemoveAll(r => r.Kind == MgtImageStore.Kind && r.Id == image.Id);
+            }
+        }
         _controller.Transport.Pause();
-        var committed = _controller.UndoRedo.CommitPrepared(plan.Candidate, plan.Revision,
+        var committed = _controller.UndoRedo.CommitPrepared(candidate, plan.Revision,
             "Instrucciones MCP", plan.BaseSnapshot, string.Join(" → ", plan.Changes));
         _plans.Remove(id);
         if (committed)
@@ -245,11 +263,16 @@ internal sealed partial class McpChangeService
     }
 
     private static void Execute(Project p, JsonElement a, string op, Dictionary<string, string> refs,
-        IReadOnlyDictionary<string, Asset>? preparedAssets, List<string> webJobs)
+        PreparedChanges? prepared, List<string> webJobs, Dictionary<string, MgtImageStore.PreparedImage> images,
+        string? resourceProjectPath)
     {
         var s = Sequence(p, a, refs);
         switch (op)
         {
+            case "mgt.set_image":
+                var image = SetMgtImage(p, s, a, refs, prepared?.Images, resourceProjectPath);
+                images[image.Id] = image;
+                break;
             case "subtitle.set_animation":
                 SubtitleAnimation.Set(s, Required(a, "template_json", refs)); break;
             case "subtitle.load_animation":
@@ -381,7 +404,7 @@ internal sealed partial class McpChangeService
             case "marker.delete":
                 if (s.Markers.RemoveAll(m => m.Id == Required(a, "marker_id", refs)) == 0)
                     throw new ArgumentException("Marcador no encontrado"); break;
-            default: ExecuteAdditional(p, s, a, op, refs, preparedAssets, webJobs); break;
+            default: ExecuteAdditional(p, s, a, op, refs, prepared?.Assets, webJobs); break;
         }
         if (s.MarkInSeconds is { } start && s.MarkOutSeconds is { } end && end <= start)
             throw new ArgumentException("La marca Out debe ser posterior a In");

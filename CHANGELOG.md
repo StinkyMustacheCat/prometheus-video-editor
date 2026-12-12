@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.34.0
+
+- MCP permite cargar o reemplazar una imagen de un clip MGT con `mgt.set_image`. La evaluación comprueba el archivo y la aplicación lo copia a los recursos del proyecto.
+
 ## 3.33.0
 
 - Básicos permite cargar, reemplazar y restablecer imágenes PNG, JPEG y WebP en los parámetros de un clip MGT. La imagen se guarda en los recursos del proyecto y conserva la animación de la plantilla.

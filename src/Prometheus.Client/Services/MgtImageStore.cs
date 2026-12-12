@@ -17,6 +17,8 @@ internal static class MgtImageStore
     private const int MaxClipBytes = 25_000_000;
     private static readonly string Staging = Path.Combine(Path.GetTempPath(), "Prometheus", "MgtImages");
 
+    internal sealed record PreparedImage(string Source, string Id, string Extension);
+
     internal static bool TryGetImage(JsonElement value, out string id, out string name)
     {
         id = name = "";
@@ -32,6 +34,21 @@ internal static class MgtImageStore
     internal static EffectResource Import(string path, string? projectPath)
     {
         var bytes = ReadImageFile(path);
+        return Store(Inspect(path, bytes), bytes, projectPath);
+    }
+
+    internal static PreparedImage Prepare(string path) => Inspect(path, ReadImageFile(path));
+
+    internal static EffectResource Import(PreparedImage image, string? projectPath)
+    {
+        var bytes = ReadImageFile(image.Source);
+        if (ImageId(bytes) != image.Id)
+            throw new InvalidDataException("La imagen MGT cambió desde la evaluación. Vuelve a evaluar el lote.");
+        return Store(image, bytes, projectPath);
+    }
+
+    private static PreparedImage Inspect(string path, byte[] bytes)
+    {
         using var data = SKData.CreateCopy(bytes);
         using var codec = SKCodec.Create(data) ?? throw new InvalidDataException("No se pudo leer la imagen.");
         var extension = codec.EncodedFormat switch
@@ -49,11 +66,15 @@ internal static class MgtImageStore
         if (codec.GetPixels(bitmap.Info, bitmap.GetPixels()) != SKCodecResult.Success)
             throw new InvalidDataException("El archivo de imagen está incompleto o dañado.");
 
-        var id = "mgt-image-" + Convert.ToHexString(SHA256.HashData(bytes));
+        return new(path, ImageId(bytes), extension);
+    }
+
+    private static EffectResource Store(PreparedImage image, byte[] bytes, string? projectPath)
+    {
         var folder = projectPath == null ? Staging : Path.Combine(ProjectStorage.GetDataDirectory(projectPath), "recursos", "mgt");
         Directory.CreateDirectory(folder);
-        var destination = Path.Combine(folder, id + extension);
-        if (!File.Exists(destination) || !HasExpectedContent(destination, id))
+        var destination = Path.Combine(folder, image.Id + image.Extension);
+        if (!File.Exists(destination) || !HasExpectedContent(destination, image.Id))
         {
             var temporary = destination + ".tmp-" + Guid.NewGuid().ToString("N");
             try
@@ -63,7 +84,25 @@ internal static class MgtImageStore
             }
             finally { File.Delete(temporary); }
         }
-        return new EffectResource { Id = id, Kind = Kind, Uri = destination };
+        return new EffectResource { Id = image.Id, Kind = Kind, Uri = destination };
+    }
+
+    internal static void Assign(Project project, Clip clip, string parameterId, EffectResource resource,
+        string fileName, string? resourceProjectPath)
+    {
+        SetResource(project, resource);
+        clip.MgtOverrides[parameterId] = JsonSerializer.SerializeToElement(new
+        {
+            image_resource = resource.Id, name = fileName
+        });
+        CheckBudget(Bindings(project, clip.MgtOverrides, resourceProjectPath));
+    }
+
+    internal static void SetResource(Project project, EffectResource resource)
+    {
+        var stored = project.EffectResources.FindIndex(r => r.Kind == Kind && r.Id == resource.Id);
+        if (stored < 0) project.EffectResources.Add(resource);
+        else project.EffectResources[stored] = resource;
     }
 
     internal static Dictionary<string, string>? Bindings(Project project,
@@ -97,7 +136,7 @@ internal static class MgtImageStore
             _ => throw new InvalidDataException("Formato de imagen MGT incompatible.")
         };
         var bytes = ReadImageFile(path);
-        if (id != "mgt-image-" + Convert.ToHexString(SHA256.HashData(bytes)))
+        if (id != ImageId(bytes))
             throw new InvalidDataException("La copia de imagen MGT fue modificada fuera de Prometheus.");
         return "data:" + mime + ";base64," + Convert.ToBase64String(bytes);
     }
@@ -120,8 +159,7 @@ internal static class MgtImageStore
 
     internal static void CopyReferenced(Project project, string? sourcePath, string targetPath)
     {
-        var used = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var sequence in project.Sequences) Collect(sequence.Clips);
+        var used = ReferencedIds(project);
         project.EffectResources.RemoveAll(r => r.Kind == Kind && !used.Contains(r.Id));
         foreach (var image in project.EffectResources.Where(r => r.Kind == Kind))
         {
@@ -140,6 +178,13 @@ internal static class MgtImageStore
             image.Uri = relative;
             image.Relative = true;
         }
+    }
+
+    internal static HashSet<string> ReferencedIds(Project project)
+    {
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var sequence in project.Sequences) Collect(sequence.Clips);
+        return used;
 
         void Collect(IEnumerable<Clip> clips)
         {
@@ -163,6 +208,8 @@ internal static class MgtImageStore
         return file.Length is > 0 and <= MaxBytes &&
             id == "mgt-image-" + Convert.ToHexString(SHA256.HashData(file));
     }
+
+    private static string ImageId(byte[] bytes) => "mgt-image-" + Convert.ToHexString(SHA256.HashData(bytes));
 
     private static byte[] ReadImageFile(string path)
     {

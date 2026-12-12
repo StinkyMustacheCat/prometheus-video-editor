@@ -73,7 +73,7 @@ internal sealed class McpLiveHost : IDisposable
                     var args = request.RootElement.TryGetProperty("arguments", out var a) ? a : default;
                     await Dispatcher.UIThread.InvokeAsync(() => EnsureToolAvailable(tool, args));
                     var prepared = tool is "evaluate_changelist" or "apply_changelist"
-                        ? await McpChangeService.PrepareAssetsAsync(args) : null;
+                        ? await McpChangeService.PrepareChangesAsync(args) : null;
                     if (tool == "client_connected") response = new { connected = true };
                     else if (tool == "capture_frame")
                     {
@@ -161,8 +161,7 @@ internal sealed class McpLiveHost : IDisposable
         return "MCP · " + name;
     }
 
-    private object Handle(string tool, JsonElement args,
-        System.Collections.Generic.IReadOnlyDictionary<string, Prometheus.Core.Model.Asset>? prepared)
+    private object Handle(string tool, JsonElement args, McpChangeService.PreparedChanges? prepared)
     {
         try
         {
@@ -201,8 +200,7 @@ internal sealed class McpLiveHost : IDisposable
         _controller.AnalysisWork.EnsureIdle();
     }
 
-    private object Review(JsonElement args,
-        System.Collections.Generic.IReadOnlyDictionary<string, Prometheus.Core.Model.Asset>? prepared)
+    private object Review(JsonElement args, McpChangeService.PreparedChanges? prepared)
     {
         var evaluation = _changes.Evaluate(args, prepared);
         ReviewRequested?.Invoke(args.Clone(), evaluation);
@@ -211,7 +209,7 @@ internal sealed class McpLiveHost : IDisposable
 
     public async Task<object> EvaluateLocalAsync(JsonElement args)
     {
-        var prepared = await McpChangeService.PrepareAssetsAsync(args);
+        var prepared = await McpChangeService.PrepareChangesAsync(args);
         return await Dispatcher.UIThread.InvokeAsync(() => _changes.Evaluate(args, prepared));
     }
     public object ApplyLocal(JsonElement args)

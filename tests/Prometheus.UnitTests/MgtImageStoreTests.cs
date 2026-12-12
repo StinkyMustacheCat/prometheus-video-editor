@@ -44,6 +44,25 @@ public sealed class MgtImageStoreTests : IDisposable
     }
 
     [Fact]
+    public void PreparedImageDoesNotCreateAProjectFileAndRejectsChangedContentOnImport()
+    {
+        var source = Path.Combine(_root, "source.png");
+        var projectPath = Path.Combine(_root, "test.pthproj");
+        using var bitmap = new SKBitmap(12, 6);
+        using (var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100))
+            File.WriteAllBytes(source, encoded.ToArray());
+
+        var prepared = MgtImageStore.Prepare(source);
+        Assert.False(Directory.Exists(ProjectStorage.GetDataDirectory(projectPath)));
+        bitmap.Erase(SKColors.DarkCyan);
+        using (var encoded = bitmap.Encode(SKEncodedImageFormat.Png, 100))
+            File.WriteAllBytes(source, encoded.ToArray());
+
+        Assert.Throws<InvalidDataException>(() => MgtImageStore.Import(prepared, projectPath));
+        Assert.False(Directory.Exists(ProjectStorage.GetDataDirectory(projectPath)));
+    }
+
+    [Fact]
     public void CorruptFileIsRejectedBeforeCreatingProjectImages()
     {
         var path = Path.Combine(_root, "corrupt.png");
