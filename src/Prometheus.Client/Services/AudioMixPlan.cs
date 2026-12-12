@@ -11,7 +11,7 @@ namespace Prometheus.Client.Services;
 
 public sealed record AudioMixInput(string Path, int StreamOrdinal, double SourceStart, double SourceDuration,
     double TimelineDelay, double Speed, double GainDb, double Balance, string RootTrackId, string EffectChain,
-    string? ParentGroupId = null, AudioMixEnvelope Envelope = default);
+    string? ParentGroupId = null, AudioMixEnvelope Envelope = default, AudioChannelRouting? Channels = null);
 
 public sealed record AudioMixGroup(string Id, string? ParentId, string EffectChain,
     double VisibleEndSeconds, int Depth, AudioMixEnvelope Envelope = default);
@@ -138,7 +138,8 @@ public sealed class AudioMixPlan
         inputs.Add(new AudioMixInput(path, ordinal,
             Math.Max(0, bias + trimAt * rate), (to - trimAt) * rate,
             Math.Max(0, trimAt - start), rate, gain, balance, rootTrackId,
-            AudioEffectFilters.Build(clip.Effects), parentGroupId, envelope));
+            AudioEffectFilters.Build(clip.Effects), parentGroupId, envelope,
+            AvailableChannels(clip.AudioChannelRouting, stream.Channels)));
     }
 
     private static Dictionary<string, ClipFades>? ResolveFades(IReadOnlyList<Clip> clips,
@@ -191,7 +192,7 @@ public sealed class AudioMixPlan
             var right = input.Balance < 0 ? 1 + input.Balance : 1;
             var delaySamples = (long)Math.Round(input.TimelineDelay * 48000);
             parts.Add($"[{i + 1}:{input.StreamOrdinal}]atrim=duration={N(input.SourceDuration)},asetpts=PTS-STARTPTS," +
-                tempo + $"aresample=48000,aformat=channel_layouts=stereo{input.EffectChain}{limit},volume={N(Math.Clamp(input.GainDb, -120, 24))}dB{rampFilters}," +
+                tempo + $"{ChannelFilter(input.Channels)}aresample=48000,aformat=channel_layouts=stereo{input.EffectChain}{limit},volume={N(Math.Clamp(input.GainDb, -120, 24))}dB{rampFilters}," +
                 $"pan=stereo|c0={N(left)}*c0|c1={N(right)}*c1,adelay={delaySamples}S|{delaySamples}S[a{i}]");
         }
         var groupLabels = new Dictionary<string, string>();
@@ -230,6 +231,20 @@ public sealed class AudioMixPlan
             Add("-rf64", "auto", "-y", waveOutput);
         }
         return info;
+    }
+
+    internal static AudioChannelRouting? AvailableChannels(AudioChannelRouting? routing, int? sourceCount)
+    {
+        if (routing == null || sourceCount is not > 0) return routing;
+        int? Valid(int? channel) => channel >= 0 && channel < sourceCount ? channel : null;
+        return new(Valid(routing.Left), Valid(routing.Right));
+    }
+
+    internal static string ChannelFilter(AudioChannelRouting? channels)
+    {
+        if (channels == null) return "";
+        static string Input(int? channel) => channel is >= 0 ? $"c{channel}" : "0*c0";
+        return $"pan=stereo|c0={Input(channels.Left)}|c1={Input(channels.Right)},";
     }
 
     private static string EnvelopeFilters(AudioMixEnvelope envelope, double origin)

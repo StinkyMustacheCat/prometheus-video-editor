@@ -1,3 +1,4 @@
+using Prometheus.Core.Model;
 using Prometheus.Core.Primitives;
 using Prometheus.Core.Storage;
 
@@ -70,6 +71,49 @@ public sealed class PremiereXmlImportTests
             Assert.Equal(b.TimelineStart, reopened.ActiveSequence.Clips.Single(c => c.Id == b.Id).TimelineStart);
         }
         finally { folder.Delete(recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(0, 1, 2)]
+    [InlineData(5, 2, 3)]
+    public void GroupsOnlyMatchingExplodedStereoClips(int rightStart, int audioTracks, int groupSize)
+    {
+        var input = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(input, $$"""
+                <xmeml version="4"><sequence><rate><timebase>60</timebase></rate><media>
+                    <video><track><clipitem id="v"><start>0</start><end>60</end><file id="media">
+                        <pathurl>stereo.mp4</pathurl><media><audio><channelcount>2</channelcount></audio></media>
+                    </file><link><linkclipref>l</linkclipref></link><link><linkclipref>r</linkclipref></link>
+                    </clipitem></track></video>
+                    <audio>
+                        <track premiereTrackType="Stereo" totalExplodedTrackCount="2" currentExplodedTrackIndex="0">
+                            <outputchannelindex>1</outputchannelindex>
+                            <clipitem id="l"><start>0</start><end>60</end><file id="media"/>
+                                <sourcetrack><trackindex>2</trackindex></sourcetrack></clipitem></track>
+                        <track premiereTrackType="Stereo" totalExplodedTrackCount="2" currentExplodedTrackIndex="1">
+                            <outputchannelindex>2</outputchannelindex>
+                            <clipitem id="r"><start>{{rightStart}}</start><end>60</end><file id="media"/>
+                                <sourcetrack><trackindex>1</trackindex></sourcetrack></clipitem></track>
+                    </audio>
+                </media></sequence></xmeml>
+                """);
+            var result = PremiereXmlDocument.Read(input).ConvertSequence(0);
+            Assert.Empty(result.Warnings);
+            var seq = ProjectStore.Clone(result.Project).ActiveSequence!;
+            var tracks = seq.Tracks.Where(track => track.Kind == "audio").ToArray();
+            Assert.Equal(audioTracks, tracks.Length);
+            var group = Assert.Single(seq.LinkGroups);
+            Assert.Equal(groupSize, group.ClipIds.Count);
+            Assert.All(group.ClipIds, id => Assert.Contains(seq.Clips, clip => clip.Id == id));
+            Assert.Equal(new AudioChannelRouting(1, audioTracks == 1 ? 0 : null),
+                Assert.Single(seq.Clips.Where(clip => clip.TrackId == tracks[0].Id)).AudioChannelRouting);
+            if (audioTracks == 2)
+                Assert.Equal(new AudioChannelRouting(null, 0),
+                    Assert.Single(seq.Clips.Where(clip => clip.TrackId == tracks[1].Id)).AudioChannelRouting);
+        }
+        finally { File.Delete(input); }
     }
 
     [Fact]

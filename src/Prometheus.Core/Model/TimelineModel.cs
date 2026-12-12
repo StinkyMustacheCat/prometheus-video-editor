@@ -124,6 +124,10 @@ public class Clip
     [JsonPropertyName("stream_id")]
     public string StreamId { get; set; } = string.Empty;
 
+    [JsonPropertyName("audio_channel_routing")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AudioChannelRouting? AudioChannelRouting { get; set; }
+
     [JsonPropertyName("timeline_start")]
     public Rational TimelineStart { get; set; } = Rational.Zero;
 

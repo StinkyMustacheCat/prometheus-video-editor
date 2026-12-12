@@ -370,6 +370,22 @@
                             <Slider Name="BalanceSlider" Grid.Column="1" Minimum="-1.0" Maximum="1.0" Value="0.0" />
                             <TextBlock Name="BalanceText" Grid.Column="2" Text="C" FontSize="10" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextAlignment="Right" />
                         </Grid>
+                        <StackPanel Name="AudioChannelControls" Spacing="5" IsVisible="False">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="Canales" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <Button Name="AudioChannelReset" Grid.Column="1" Classes="nle-btn" Content="Original" FontSize="10"
+                                        ToolTip.Tip="Usar los canales originales del medio" />
+                            </Grid>
+                            <Grid ColumnDefinitions="75,*" RowDefinitions="Auto,Auto"
+                                  ToolTip.Tip="Elige un canal de origen por salida. Usa el mismo canal en ambas para escucharlo centrado.">
+                                <TextBlock Text="Izquierdo" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox Name="AudioLeftSource" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11"
+                                          AutomationProperties.Name="Canal de salida izquierdo" />
+                                <TextBlock Text="Derecho" Grid.Row="1" Margin="0,4,0,0" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox Name="AudioRightSource" Grid.Row="1" Grid.Column="1" Margin="0,4,0,0" HorizontalAlignment="Stretch" FontSize="11"
+                                          AutomationProperties.Name="Canal de salida derecho" />
+                            </Grid>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
                 <StackPanel Name="AudioEffectsHost" Spacing="10" />

@@ -1,6 +1,9 @@
 # Cambios
 
-## 3.35.0-beta.1
+## 3.35.0
+
+- Los pares estéreo de Premiere se importan como una cápsula cuando comparten cortes y vínculo. La asignación de los canales se conserva en la previsualización y la exportación.
+- Los controles de medio permiten elegir el origen de cada canal de salida de la cápsula.
 
 - Proyecto permite importar un montaje desde el XML de intercambio de Premiere. Conserva cortes, pistas, vínculos de audio y video y marcadores del montaje, con reenlace de los medios movidos.
 

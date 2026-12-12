@@ -96,7 +96,7 @@ public sealed class PremiereXmlDocument
                     clipIndex++;
                     var previous = i > 0 && entries[i - 1].Name == "transitionitem" ? entries[i - 1] : null;
                     var next = i + 1 < entries.Length && entries[i + 1].Name == "transitionitem" ? entries[i + 1] : null;
-                    var clip = ReadClip(entry, track, target.Fps, previous, next, assets, warnings);
+                    var clip = ReadClip(entry, track, trackNode, target.Fps, previous, next, assets, warnings);
                     if (clip == null) continue;
                     target.Clips.Add(clip);
                     clips.Add(new(clip, entry, kind, position + 1, clipIndex));
@@ -107,6 +107,7 @@ public sealed class PremiereXmlDocument
         if (target.Tracks.All(track => track.Kind != "audio")) target.Tracks.Add(new Track { Kind = "audio", Name = "A1" });
         project.Assets.AddRange(assets.Values);
         RestoreLinks(target, clips, warnings);
+        ConsolidateStereoTracks(target, media.Element("audio"));
         foreach (var marker in source.Elements("marker").Concat(source.Element("markers")?.Elements("marker") ?? []))
         {
             if (Number(marker, "in") is not >= 0) continue;
@@ -118,7 +119,7 @@ public sealed class PremiereXmlDocument
         return new(project, warnings.ToArray());
     }
 
-    private Clip? ReadClip(XElement entry, Track track, Rational sequenceRate, XElement? previous, XElement? next,
+    private Clip? ReadClip(XElement entry, Track track, XElement trackNode, Rational sequenceRate, XElement? previous, XElement? next,
         Dictionary<string, Asset> assets, HashSet<string> warnings)
     {
         var name = Name(entry, "Medio de Premiere");
@@ -178,10 +179,31 @@ public sealed class PremiereXmlDocument
         var kind = still ? "image" : track.Kind;
         var fileMedia = file?.Element("media");
         var streamInfo = fileMedia?.Element(track.Kind)?.Element("samplecharacteristics");
-        var audioTracks = fileMedia?.Element("audio")?.Elements("track").Count() ?? 0;
-        var sourceTrack = PositiveInt(entry.Element("sourcetrack"), "trackindex") ?? 1;
-        var ordinal = kind == "audio" && audioTracks > 1 ? Math.Min(sourceTrack, audioTracks) - 1 : 0;
-        if (kind == "audio" && sourceTrack > 1 && ordinal == 0)
+        var audio = fileMedia?.Element("audio");
+        var audioTracks = audio?.Elements("track").Count() ?? 0;
+        var sourceTrack = PositiveInt(entry.Element("sourcetrack"), "trackindex");
+        var sourceChannels = PositiveInt(audio, "channelcount");
+        AudioChannelRouting? routing = null;
+        if (kind == "audio" && PremiereStereoOutput(trackNode) is { } output)
+        {
+            if (audioTracks < 2 && sourceChannels == 2 && sourceTrack is 1 or 2)
+            {
+                var channel = sourceTrack.Value - 1;
+                routing = output == 1 ? new(channel, null) : new(null, channel);
+            }
+            else if (audioTracks < 2)
+            {
+                routing = new(null, null);
+                warnings.Add($"«{name}» tiene un canal estéreo sin identificar. Selecciona su origen en Controles de medio → Audio.");
+            }
+            else if (sourceTrack is > 0 && sourceTrack <= audioTracks)
+            {
+                // The source has discrete streams rather than two channels in one stream.
+                routing = output == 1 ? new(0, null) : new(null, 0);
+            }
+        }
+        var ordinal = kind == "audio" && audioTracks > 1 ? Math.Min(sourceTrack ?? 1, audioTracks) - 1 : 0;
+        if (kind == "audio" && sourceTrack > 1 && ordinal == 0 && routing == null)
             warnings.Add("Algunos canales de audio comparten el archivo de origen. Revisa el enrutamiento de canales.");
         var stream = asset.Streams.Find(s => s.Kind == kind && s.Ordinal == ordinal);
         if (stream == null)
@@ -190,7 +212,7 @@ public sealed class PremiereXmlDocument
             {
                 Id = Guid.NewGuid().ToString("N"), Kind = kind, Ordinal = ordinal, NominalFps = sourceRate,
                 Width = PositiveInt(streamInfo, "width"), Height = PositiveInt(streamInfo, "height"),
-                Channels = PositiveInt(fileMedia?.Element("audio"), "channelcount"),
+                Channels = audioTracks > 1 ? PositiveInt(audio?.Elements("track").ElementAtOrDefault(ordinal), "channelcount") : sourceChannels,
                 SampleRate = PositiveInt(streamInfo, "samplerate")
             };
             asset.Streams.Add(stream);
@@ -206,9 +228,89 @@ public sealed class PremiereXmlDocument
         {
             Name = name, TrackId = track.Id, AssetId = asset.Id, StreamId = stream.Id,
             TimelineStart = AtFrame(start.Value, sequenceRate), Duration = duration, SourceIn = sourceIn,
+            AudioChannelRouting = routing,
             Enabled = !IsFalse(entry.Element("enabled"))
         };
     }
+
+    private static string? ExplodedStereoSide(XElement track) =>
+        (string?)track.Attribute("premiereTrackType") == "Stereo" &&
+        (string?)track.Attribute("totalExplodedTrackCount") == "2"
+            ? (string?)track.Attribute("currentExplodedTrackIndex") : null;
+
+    private static int? PremiereStereoOutput(XElement track)
+    {
+        int? output = ExplodedStereoSide(track) switch
+        {
+            "0" => PositiveInt(track, "outputchannelindex") ?? 1,
+            "1" => PositiveInt(track, "outputchannelindex") ?? 2,
+            _ => null
+        };
+        return output is 1 or 2 ? output : null;
+    }
+
+    private static void ConsolidateStereoTracks(Sequence sequence, XElement? audio)
+    {
+        var sourceTracks = audio?.Elements("track").ToArray() ?? [];
+        var tracks = sequence.Tracks.Where(track => track.Kind == "audio").ToArray();
+        var clips = sequence.Clips.ToLookup(clip => clip.TrackId);
+        var groups = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (id, group)))
+            .ToDictionary(entry => entry.id, entry => entry.group);
+        var removed = new HashSet<string>();
+
+        for (var i = 0; i + 1 < sourceTracks.Length; i++)
+        {
+            var first = sourceTracks[i];
+            var second = sourceTracks[i + 1];
+            if (ExplodedStereoSide(first) != "0" || ExplodedStereoSide(second) != "1" ||
+                PremiereStereoOutput(first) is not { } firstOutput ||
+                PremiereStereoOutput(second) != 3 - firstOutput ||
+                !NeutralStereoTrack(first) || !NeutralStereoTrack(second) ||
+                (string?)first.Element("name") != (string?)second.Element("name") ||
+                tracks[i].Enabled != tracks[i + 1].Enabled || tracks[i].Locked != tracks[i + 1].Locked)
+                continue;
+
+            var firstClips = clips[tracks[i].Id].ToLookup(Key);
+            var secondClips = clips[tracks[i + 1].Id].ToLookup(Key);
+            foreach (var slot in secondClips)
+            {
+                var candidates = firstClips[slot.Key];
+                if (candidates.Count() != 1 || slot.Count() != 1)
+                    continue;
+                var keep = candidates.Single();
+                var drop = slot.Single();
+                if (keep.AudioChannelRouting is not { } a || drop.AudioChannelRouting is not { } b ||
+                    (a.Left ?? b.Left) is not { } left || (a.Right ?? b.Right) is not { } right)
+                    continue;
+                keep.AudioChannelRouting = new(left, right);
+                removed.Add(drop.Id);
+                if (groups.TryGetValue(drop.Id, out var group)) group.ClipIds.Remove(drop.Id);
+            }
+
+            if (clips[tracks[i + 1].Id].All(clip => removed.Contains(clip.Id)))
+                sequence.Tracks.Remove(tracks[i + 1]);
+            i++;
+        }
+
+        sequence.Clips.RemoveAll(clip => removed.Contains(clip.Id));
+        sequence.LinkGroups.RemoveAll(group => group.ClipIds.Count < 2);
+        var order = 0;
+        for (var i = 0; i < sourceTracks.Length; i++)
+        {
+            if (!sequence.Tracks.Contains(tracks[i])) continue;
+            tracks[i].Order = order++;
+            if (string.IsNullOrWhiteSpace((string?)sourceTracks[i].Element("name"))) tracks[i].Name = "A" + order;
+        }
+
+        (string Asset, string Stream, Rational Start, Rational In, Rational Duration, bool Enabled, string? Group) Key(Clip clip)
+            => (clip.AssetId, clip.StreamId, clip.TimelineStart, clip.SourceIn, clip.Duration, clip.Enabled,
+                groups.GetValueOrDefault(clip.Id)?.Id);
+    }
+
+    private static bool NeutralStereoTrack(XElement track) =>
+        (string?)track.Attribute("PannerCurrentValue") is null or "0.5" &&
+        (string?)track.Attribute("PannerStartKeyframe") is null or "-91445760000000000,0.5,0,0,0,0,0,0" &&
+        !track.Descendants("filter").Any() && !track.Elements("transitionitem").Any();
 
     private static void RestoreLinks(Sequence sequence, List<ImportedClip> items, HashSet<string> warnings)
     {

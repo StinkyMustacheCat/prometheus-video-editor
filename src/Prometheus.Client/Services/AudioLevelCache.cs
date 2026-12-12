@@ -48,7 +48,8 @@ public static class AudioLevelCache
             var stream = asset?.Streams.FirstOrDefault(s => s.Id == clip.StreamId && s.Kind == "audio");
             var path = MgtProjectAudio.Resolve(asset) ?? asset?.EffectiveLocator?.Path;
             if (stream != null && !string.IsNullOrEmpty(path) && File.Exists(path))
-                Load(path, stream.Ordinal, Math.Max(0, (int)(clip.SourceIn.Seconds / SegmentSeconds)));
+                Load(path, stream.Ordinal, Math.Max(0, (int)(clip.SourceIn.Seconds / SegmentSeconds)),
+                    AudioMixPlan.AvailableChannels(clip.AudioChannelRouting, stream.Channels));
         }
         foreach (var clip in sequence.Clips) WarmClip(clip);
     }
@@ -69,9 +70,9 @@ public static class AudioLevelCache
         {
             var sourceTime = input.SourceStart;
             var segment = Math.Max(0, (int)(sourceTime / SegmentSeconds));
-            var task = Load(input.Path, input.StreamOrdinal, segment);
+            var task = Load(input.Path, input.StreamOrdinal, segment, input.Channels);
             if (sourceTime - segment * SegmentSeconds >= SegmentSeconds - 1.5)
-                Load(input.Path, input.StreamOrdinal, segment + 1);
+                Load(input.Path, input.StreamOrdinal, segment + 1, input.Channels);
             if (!task.IsCompletedSuccessfully) continue;
             var peaks = task.Result;
             var index = (int)((sourceTime - segment * SegmentSeconds) * 10);
@@ -87,10 +88,10 @@ public static class AudioLevelCache
         return levels;
     }
 
-    private static Task<StereoLevel[]> Load(string path, int ordinal, int segment)
+    private static Task<StereoLevel[]> Load(string path, int ordinal, int segment, AudioChannelRouting? channels = null)
     {
         string key;
-        try { key = path + "|" + ordinal + "|" + segment + "|" + File.GetLastWriteTimeUtc(path).Ticks; }
+        try { key = path + "|" + ordinal + "|" + segment + "|" + AudioMixPlan.ChannelFilter(channels) + "|" + File.GetLastWriteTimeUtc(path).Ticks; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return Empty; }
         lock (CacheGate)
         {
@@ -113,7 +114,7 @@ public static class AudioLevelCache
                 if (oldest.Value == null) return Empty;
                 Cache.Remove(oldest.Key);
             }
-            var task = Task.Run(() => DecodeAsync(path, ordinal, segment));
+            var task = Task.Run(() => DecodeAsync(path, ordinal, segment, channels));
             Cache[key] = new CachedSegment(task, DateTime.UtcNow) { LastAccess = ++_accessSequence };
             return task;
         }
@@ -122,7 +123,7 @@ public static class AudioLevelCache
     public static Task<StereoLevel[]> RequestSegment(string path, int ordinal, int segment) =>
         Load(path, ordinal, Math.Max(0, segment));
 
-    private static async Task<StereoLevel[]> DecodeAsync(string path, int ordinal, int segment)
+    private static async Task<StereoLevel[]> DecodeAsync(string path, int ordinal, int segment, AudioChannelRouting? channels)
     {
         await DecoderSlots.WaitAsync();
         try
@@ -134,10 +135,11 @@ public static class AudioLevelCache
                 RedirectStandardOutput = true,
                 RedirectStandardError = true
             };
-            foreach (var arg in new[] { "-hide_banner", "-loglevel", "error", "-ss", (segment * SegmentSeconds).ToString(),
-                         "-i", path, "-t", SegmentSeconds.ToString(), "-map", "0:" + ordinal,
-                         "-vn", "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "2", "-ar", SampleRate.ToString(), "pipe:1" })
-                info.ArgumentList.Add(arg);
+            void Add(params string[] args) { foreach (var arg in args) info.ArgumentList.Add(arg); }
+            Add("-hide_banner", "-loglevel", "error", "-ss", (segment * SegmentSeconds).ToString(),
+                "-i", path, "-t", SegmentSeconds.ToString(), "-map", "0:" + ordinal);
+            if (channels != null) Add("-af", AudioMixPlan.ChannelFilter(channels).TrimEnd(','));
+            Add("-vn", "-f", "s16le", "-acodec", "pcm_s16le", "-ac", "2", "-ar", SampleRate.ToString(), "pipe:1");
             using var process = Process.Start(info) ?? throw new InvalidOperationException("No se pudo analizar audio");
             using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
             using var stop = deadline.Token.Register(() => ExternalProcess.Kill(process));
