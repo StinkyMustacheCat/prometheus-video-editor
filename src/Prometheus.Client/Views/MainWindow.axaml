@@ -30,8 +30,6 @@
                             <ContextMenu>
                                 <MenuItem Name="MenuNewProject" Header="Nuevo Proyecto (Ctrl+N)" />
                                 <MenuItem Name="MenuOpenProject" Header="Abrir Proyecto... (Ctrl+O)" />
-                                <MenuItem Name="MenuImportPremiereXml" Header="Importar XML de Premiere…" />
-                                <MenuItem Name="MenuImportPremiereProject" Header="Importar proyecto de Premiere (.prproj)…" />
                                 <MenuItem Name="MenuRecentProjects" Header="Proyectos recientes" />
                                 <MenuItem Name="MenuCloseProject" Header="Cerrar proyecto" />
                                 <MenuItem Name="MenuRecoverProject" Header="Recuperar sesión…" />
@@ -39,8 +37,10 @@
                                 <MenuItem Name="MenuSaveProject" Header="Guardar (Ctrl+S)" />
                                 <MenuItem Name="MenuSaveProjectAs" Header="Guardar como... (Ctrl+Shift+S)" />
                                 <MenuItem Name="MenuExportProject" Header="Exportar montaje…" />
-                                <MenuItem Name="MenuExportPremiereXml" Header="Exportar XML para Premiere…" />
                                 <MenuItem Name="MenuExportQueue" Header="Cola de exportación…" />
+                                <Separator />
+                                <MenuItem Name="MenuImportFromEditor" Header="Importar de otro editor…" />
+                                <MenuItem Name="MenuExportToEditor" Header="Exportar a otro editor…" />
                                 <Separator />
                                 <MenuItem Name="MenuUndo" Header="Deshacer (Ctrl+Z)" />
                                 <MenuItem Name="MenuRedo" Header="Rehacer (Ctrl+Shift+Z)" />

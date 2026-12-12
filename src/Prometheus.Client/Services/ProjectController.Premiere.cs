@@ -16,28 +16,23 @@ namespace Prometheus.Client.Services;
 
 public partial class ProjectController
 {
-    public Task ImportPremiereXmlAsync() => ImportPremiereAsync(nativeProject: false);
-
-    public Task ImportPremiereProjectAsync() => ImportPremiereAsync(nativeProject: true);
-
-    private async Task ImportPremiereAsync(bool nativeProject)
+    public async Task ImportFromEditorAsync()
     {
         try
         {
             var guard = BeginOpen();
             var files = await _ownerWindow.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
             {
-                Title = nativeProject ? "Importar proyecto de Premiere" : "Importar XML de Premiere",
+                Title = "Importar de otro editor",
                 AllowMultiple = false,
-                FileTypeFilter = nativeProject
-                    ? [new FilePickerFileType("Proyecto de Premiere (*.prproj)") { Patterns = ["*.prproj"] }]
-                    : [new FilePickerFileType("XML de intercambio (*.xml)") { Patterns = ["*.xml"] }]
+                FileTypeFilter = [new FilePickerFileType("Proyectos y montajes de Premiere (*.prproj, *.xml)")
+                    { Patterns = ["*.prproj", "*.xml"] }]
             });
             if (files.Count == 0) return;
             var path = files[0].TryGetLocalPath() ?? throw new IOException("Selecciona un archivo local.");
             var document = await Task.Run<(IReadOnlyList<string> Names, Func<int, PremiereXmlImport> Convert)>(() =>
             {
-                if (nativeProject)
+                if (string.Equals(Path.GetExtension(path), ".prproj", StringComparison.OrdinalIgnoreCase))
                 {
                     var native = PremiereProjectDocument.Read(path);
                     return (native.SequenceNames, native.ConvertSequence);
@@ -92,7 +87,7 @@ public partial class ProjectController
         }
     }
 
-    public async Task ExportPremiereXmlAsync()
+    public async Task ExportToEditorAsync()
     {
         try
         {
@@ -100,14 +95,16 @@ public partial class ProjectController
             var projectPath = ResourceProjectPath;
             var file = await _ownerWindow.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
             {
-                Title = "Exportar XML para Premiere",
+                Title = "Exportar a otro editor",
                 SuggestedFileName = project.ActiveSequence?.Name ?? "Montaje",
                 DefaultExtension = "xml",
                 ShowOverwritePrompt = true,
-                FileTypeChoices = [new FilePickerFileType("XML de intercambio (*.xml)") { Patterns = ["*.xml"] }]
+                FileTypeChoices = [new FilePickerFileType("Premiere · XML de intercambio (*.xml)") { Patterns = ["*.xml"] }]
             });
             if (file == null) return;
             var destination = file.TryGetLocalPath() ?? throw new IOException("Elige una carpeta local.");
+            if (!string.Equals(Path.GetExtension(destination), ".xml", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Elige un nombre que termine en .xml.");
             var renderSettings = await ChoosePremiereRenderAsync(project);
             if (renderSettings == null) return;
             var renderWarnings = renderSettings.Mgt || renderSettings.Transitions

@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.40.0
+
+- Proyecto agrupa «Importar de otro editor…» y «Exportar a otro editor…». La importación acepta XML de intercambio y proyectos nativos de Premiere Pro 24.
+- El XML intercambia posición, escala uniforme, rotación, opacidad, anclaje fijo y volumen fijo. Los fotogramas clave lineales de movimiento y opacidad se mantienen editables. Los ajustes que requieren revisión se indican al convertir.
+
 ## 3.39.0
 
 - Lectura directa de proyectos .prproj de Premiere Pro 24, con selección de secuencia, cortes, pistas, audio vinculado, marcadores y reenlace de medios.

@@ -120,6 +120,88 @@ public sealed class PremiereXmlImportTests
     }
 
     [Fact]
+    public void AdobeStereoPlacementCanUseTheSameMonoSourceForBothOutputs()
+    {
+        var input = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(input, """
+                <xmeml version="4"><sequence MZ.Sequence.EditingModeGUID="mode">
+                  <rate><timebase>30</timebase></rate><media><audio>
+                    <track premiereTrackType="Stereo" totalExplodedTrackCount="2" currentExplodedTrackIndex="0">
+                      <clipitem id="l" premiereChannelType="stereo"><start>0</start><end>30</end>
+                        <file id="f"><pathurl>mono.wav</pathurl><media><audio><channelcount>1</channelcount></audio></media></file>
+                        <sourcetrack><trackindex>1</trackindex></sourcetrack><link><linkclipref>r</linkclipref></link>
+                      </clipitem>
+                    </track>
+                    <track premiereTrackType="Stereo" totalExplodedTrackCount="2" currentExplodedTrackIndex="1">
+                      <clipitem id="r" premiereChannelType="stereo"><start>0</start><end>30</end><file id="f"/>
+                        <sourcetrack><trackindex>2</trackindex></sourcetrack><link><linkclipref>l</linkclipref></link>
+                      </clipitem>
+                    </track>
+                  </audio></media>
+                </sequence></xmeml>
+                """);
+            var result = PremiereXmlDocument.Read(input).ConvertSequence(0);
+            Assert.Empty(result.Warnings);
+            var clip = Assert.Single(result.Project.ActiveSequence!.Clips);
+            Assert.Equal(new AudioChannelRouting(0, 0), clip.AudioChannelRouting);
+            Assert.Equal(1, Assert.Single(Assert.Single(result.Project.Assets).Streams).Channels);
+        }
+        finally { File.Delete(input); }
+    }
+
+    [Fact]
+    public void AdobePositionKeysUseTheAnchorAndStaticOpacityStaysFixed()
+    {
+        var input = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(input, """
+                <xmeml version="4"><sequence MZ.Sequence.EditingModeGUID="mode">
+                  <rate><timebase>30</timebase><ntsc>TRUE</ntsc></rate>
+                  <media><video>
+                    <format><samplecharacteristics><width>1280</width><height>720</height></samplecharacteristics></format>
+                    <track><clipitem><start>0</start><end>90</end><in>15</in>
+                      <rate><timebase>30</timebase><ntsc>TRUE</ntsc></rate>
+                      <file><pathurl>video.mp4</pathurl><rate><timebase>60</timebase></rate>
+                        <media><video><samplecharacteristics><width>1920</width><height>1080</height></samplecharacteristics></video></media>
+                      </file>
+                      <filter><effect><effectid>basic</effectid>
+                        <parameter authoringApp="PremierePro"><parameterid>center</parameterid>
+                          <value><horiz>0.1</horiz><vert>-0.05</vert></value>
+                          <keyframe><when>15</when><value><horiz>0</horiz><vert>0.02</vert></value></keyframe>
+                          <keyframe><when>45</when><value><horiz>0.11</horiz><vert>0.2</vert></value></keyframe>
+                        </parameter>
+                        <parameter><parameterid>centerOffset</parameterid>
+                          <value><horiz>0.1</horiz><vert>-0.07</vert></value>
+                        </parameter>
+                      </effect></filter>
+                      <filter><effect><effectid>opacity</effectid>
+                        <parameter><parameterid>opacity</parameterid><value>79</value>
+                          <keyframe><when>0</when><value>79</value></keyframe>
+                        </parameter>
+                      </effect></filter>
+                    </clipitem></track>
+                  </video></media>
+                </sequence></xmeml>
+                """);
+            var result = PremiereXmlDocument.Read(input).ConvertSequence(0);
+            var clip = Assert.Single(result.Project.ActiveSequence!.Clips);
+            Assert.Empty(result.Warnings);
+            Assert.Equal(.6, clip.Visual.AnchorX, 6);
+            Assert.Equal(.43, clip.Visual.AnchorY, 6);
+            Assert.Equal(.79, clip.Visual.Opacity, 6);
+            Assert.Equal(.15, KeyframeAnimation.Evaluate(clip, "visual.position_x", 0, 0), 6);
+            Assert.Equal(-.075, KeyframeAnimation.Evaluate(clip, "visual.position_y", 0, 0), 6);
+            Assert.Equal(.315, KeyframeAnimation.Evaluate(clip, "visual.position_x", 1.001, 0), 6);
+            Assert.Equal(.195, KeyframeAnimation.Evaluate(clip, "visual.position_y", 1.001, 0), 6);
+            Assert.Equal(2, clip.KeyframeTracks.Count);
+        }
+        finally { File.Delete(input); }
+    }
+
+    [Fact]
     public void TransitionSentinelsResolveToCleanCutWithSourceTrim()
     {
         var input = Path.GetTempFileName();

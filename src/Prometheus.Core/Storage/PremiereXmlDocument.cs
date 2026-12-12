@@ -66,6 +66,7 @@ public sealed class PremiereXmlDocument
             "samplerate") ?? target.MixSampleRate;
         target.Tracks.Clear();
 
+        var fromPremiere = source.Attribute("MZ.Sequence.EditingModeGUID") != null;
         var warnings = new HashSet<string>(StringComparer.Ordinal);
         var assets = new Dictionary<string, Asset>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var clips = new List<ImportedClip>();
@@ -96,7 +97,7 @@ public sealed class PremiereXmlDocument
                     clipIndex++;
                     var previous = i > 0 && entries[i - 1].Name == "transitionitem" ? entries[i - 1] : null;
                     var next = i + 1 < entries.Length && entries[i + 1].Name == "transitionitem" ? entries[i + 1] : null;
-                    var clip = ReadClip(entry, track, trackNode, target.Fps, previous, next, assets, warnings);
+                    var clip = ReadClip(entry, track, trackNode, target, previous, next, assets, warnings, fromPremiere);
                     if (clip == null) continue;
                     target.Clips.Add(clip);
                     clips.Add(new(clip, entry, kind, position + 1, clipIndex));
@@ -119,9 +120,10 @@ public sealed class PremiereXmlDocument
         return new(project, warnings.ToArray());
     }
 
-    private Clip? ReadClip(XElement entry, Track track, XElement trackNode, Rational sequenceRate, XElement? previous, XElement? next,
-        Dictionary<string, Asset> assets, HashSet<string> warnings)
+    private Clip? ReadClip(XElement entry, Track track, XElement trackNode, Sequence sequence, XElement? previous, XElement? next,
+        Dictionary<string, Asset> assets, HashSet<string> warnings, bool fromPremiere)
     {
+        var sequenceRate = sequence.Fps;
         var name = Name(entry, "Medio de Premiere");
         var start = Number(entry, "start");
         var end = Number(entry, "end");
@@ -149,8 +151,6 @@ public sealed class PremiereXmlDocument
             ? new Rational(ticks, PremiereTicksPerSecond) : AtFrame(Math.Max(0, Number(entry, "in") ?? 0), sourceRate);
         sourceIn += AtFrame(headAdvance, sequenceRate);
 
-        if (entry.Elements("filter").Any(filter => !NeutralAudioLevel(filter)))
-            warnings.Add("Los filtros y cambios de velocidad requieren revisión.");
         if (entry.Elements("marker").Any()) warnings.Add("Se importaron los marcadores del montaje. Los marcadores de clip requieren revisión.");
         if (entry.Name == "generatoritem" || entry.Element("sequence") != null)
             warnings.Add("Los generadores y anidados sin archivos se conservan como medios desconectados.");
@@ -205,6 +205,9 @@ public sealed class PremiereXmlDocument
                     remaining -= count;
                 }
             }
+            // Premiere writes the right half of a mono source placed in stereo as track index 2.
+            else if (fromPremiere && sourceChannels == 1 && output == 2 && selected == 1 &&
+                (string?)entry.Attribute("premiereChannelType") == "stereo") selected = 0;
             else if (sourceChannels == null || selected >= sourceChannels) selected = null;
             routing = output == 1 ? new(selected, null) : new(null, selected);
             if (selected == null)
@@ -217,7 +220,8 @@ public sealed class PremiereXmlDocument
         {
             stream = new StreamInfo
             {
-                Id = Guid.NewGuid().ToString("N"), Kind = kind, Ordinal = ordinal, NominalFps = sourceRate,
+                Id = Guid.NewGuid().ToString("N"), Kind = kind, Ordinal = ordinal,
+                NominalFps = ReadRate(streamInfo) ?? ReadRate(file) ?? sourceRate,
                 Width = PositiveInt(streamInfo, "width"), Height = PositiveInt(streamInfo, "height"),
                 Channels = audioTracks.Length > 1 ? PositiveInt(audioTracks[ordinal], "channelcount") : sourceChannels,
                 SampleRate = PositiveInt(streamInfo, "samplerate")
@@ -231,13 +235,15 @@ public sealed class PremiereXmlDocument
             if (declaredDuration > sourceEnd) sourceEnd = declaredDuration;
         }
         if (sourceEnd > stream.Duration) stream.Duration = sourceEnd;
-        return new Clip
+        var clip = new Clip
         {
             Name = name, TrackId = track.Id, AssetId = asset.Id, StreamId = stream.Id,
             TimelineStart = AtFrame(start.Value, sequenceRate), Duration = duration, SourceIn = sourceIn,
             AudioChannelRouting = routing,
             Enabled = !IsFalse(entry.Element("enabled"))
         };
+        PremiereXmlAdjustments.Read(entry, sequence, stream, sourceRate, clip, warnings, fromPremiere);
+        return clip;
     }
 
     private static string? ExplodedStereoSide(XElement track) =>
@@ -309,27 +315,18 @@ public sealed class PremiereXmlDocument
             if (string.IsNullOrWhiteSpace((string?)sourceTracks[i].Element("name"))) tracks[i].Name = "A" + order;
         }
 
-        (string Asset, string Stream, Rational Start, Rational In, Rational Duration, bool Enabled, string? Group) Key(Clip clip)
-            => (clip.AssetId, clip.StreamId, clip.TimelineStart, clip.SourceIn, clip.Duration, clip.Enabled,
+        (string Asset, string Stream, Rational Start, Rational In, Rational Duration, bool Enabled, double Gain, string? Group) Key(Clip clip)
+            => (clip.AssetId, clip.StreamId, clip.TimelineStart, clip.SourceIn, clip.Duration, clip.Enabled, clip.GainDb,
                 groups.GetValueOrDefault(clip.Id)?.Id);
     }
 
     private static bool NeutralStereoTrack(XElement track) =>
         (string?)track.Attribute("PannerCurrentValue") is null or "0.5" &&
         (string?)track.Attribute("PannerStartKeyframe") is null or "-91445760000000000,0.5,0,0,0,0,0,0" &&
-        track.Descendants("filter").All(NeutralAudioLevel) && !track.Elements("transitionitem").Any();
-
-    private static bool NeutralAudioLevel(XElement filter)
-    {
-        var effect = filter.Element("effect");
-        if (effect?.Element("effectid")?.Value != "audiolevels") return false;
-        var parameters = effect.Elements("parameter").ToArray();
-        if (parameters.Length != 1 || parameters[0].Element("parameterid")?.Value != "level" ||
-            parameters[0].Elements().Any(node => node.Name.LocalName is not ("parameterid" or "name" or "value" or "valuemin" or "valuemax")))
-            return false;
-        return double.TryParse(parameters[0].Element("value")?.Value, NumberStyles.Float, CultureInfo.InvariantCulture,
-            out var level) && level == 1;
-    }
+        !track.Elements("filter").Any(PremiereXmlAdjustments.IsActiveFilter) &&
+        track.Descendants("filter").All(filter => !PremiereXmlAdjustments.IsActiveFilter(filter) ||
+            PremiereXmlAdjustments.TryAudioLevel(filter, out _)) &&
+        !track.Elements("transitionitem").Any();
 
     private static void RestoreLinks(Sequence sequence, List<ImportedClip> items, HashSet<string> warnings)
     {

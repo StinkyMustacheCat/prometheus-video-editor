@@ -113,29 +113,28 @@ public static class PremiereXmlExport
                 return null;
             }
             if (!File.Exists(localPath)) warnings.Add($"«{clip.Name}» se exportó con una ruta que requiere reenlace.");
-            if (clip.Effects.Any(effect => effect.Enabled) || clip.KeyframeTracks.Count != 0 || clip.Speed != Rational.One ||
-                clip.GainDb != 0 || clip.Balance != 0 || HasVisualAdjustments(clip))
-                warnings.Add("Los efectos, transformaciones, niveles y cambios de velocidad requieren revisión en Premiere.");
             return new Media(asset!, stream, localPath);
         }
 
         XElement ClipNode(Item item, Item[] linked)
         {
             var (clip, source, id, kind, _, _, channel) = item;
-            var rate = source.Stream.NominalFps is { N: > 0 } nativeRate ? nativeRate : sequence.Fps;
+            var rate = sequence.Fps;
             var sourceOut = clip.SourceIn + clip.Duration;
             var start = Frames(clip.TimelineStart, sequence.Fps);
             var end = Frames(clip.TimelineStart + clip.Duration, sequence.Fps);
+            var mediaIn = Frames(clip.SourceIn, rate);
+            var mediaOut = mediaIn + end - start;
             var node = new XElement("clipitem", new XAttribute("id", id));
             if (kind == "audio") node.Add(new XAttribute("premiereChannelType", "stereo"));
             node.Add(new XElement("masterclipid", "master-" + source.Asset.Id),
                 new XElement("name", clip.Name), Bool("enabled", clip.Enabled),
-                new XElement("duration", Math.Max(Frames(source.Stream.Duration, rate), Frames(sourceOut, rate))), Rate(rate),
+                new XElement("duration", Math.Max(Frames(source.Stream.Duration, rate), mediaOut)), Rate(rate),
                 new XElement("start", start), new XElement("end", end),
-                new XElement("in", Frames(clip.SourceIn, rate)), new XElement("out", Frames(sourceOut, rate)),
+                new XElement("in", mediaIn), new XElement("out", mediaOut),
                 new XElement("pproTicksIn", Frames(clip.SourceIn, new Rational(TicksPerSecond, 1))),
                 new XElement("pproTicksOut", Frames(sourceOut, new Rational(TicksPerSecond, 1))),
-                FileNode(source, rate, sourceOut));
+                FileNode(source, sourceOut));
             if (source.Stream.Kind == "image") node.Add(new XElement("stillframe", "TRUE"));
             if (channel != null) node.Add(new XElement("sourcetrack", new XElement("mediatype", "audio"),
                 new XElement("trackindex", channel)));
@@ -143,16 +142,18 @@ public static class PremiereXmlExport
                 node.Add(linked.Select(other => new XElement("link", new XElement("linkclipref", other.Id),
                     new XElement("mediatype", other.Kind), new XElement("trackindex", other.Track),
                     new XElement("clipindex", other.Index), other.Kind == "audio" ? new XElement("groupindex", 1) : null)));
+            node.Add(PremiereXmlAdjustments.Write(clip, sequence, source.Stream, warnings));
             return node;
         }
 
-        XElement FileNode(Media source, Rational rate, Rational end)
+        XElement FileNode(Media source, Rational end)
         {
             if (mediaIds.TryGetValue(source.Asset.Id, out var existing)) return new XElement("file", new XAttribute("id", existing));
             var id = "file-" + (mediaIds.Count + 1);
             mediaIds.Add(source.Asset.Id, id);
             var picture = source.Asset.Streams.FirstOrDefault(stream => stream.Kind is "video" or "image");
             var sound = AudioStreams(source.Asset);
+            var rate = (picture ?? source.Stream).NominalFps is { N: > 0 } nativeRate ? nativeRate : sequence.Fps;
             var videoMedia = picture == null ? null : new XElement("video", VideoFormat(picture.Width ?? sequence.Width,
                 picture.Height ?? sequence.Height, rate), picture.Kind == "image" ? Bool("stillframe", true) : null);
             var audioMedia = sound.Length == 0 ? null : new XElement("audio",
@@ -217,13 +218,6 @@ public static class PremiereXmlExport
     private static XElement VideoFormat(int width, int height, Rational rate) => new("samplecharacteristics",
         Rate(rate), new XElement("width", width), new XElement("height", height),
         Bool("anamorphic", false), new XElement("pixelaspectratio", "square"), new XElement("fielddominance", "none"));
-
-    private static bool HasVisualAdjustments(Clip clip)
-    {
-        var visual = clip.Visual;
-        return visual.PositionX != 0 || visual.PositionY != 0 || visual.ScaleX != 1 || visual.ScaleY != 1 ||
-            visual.RotationDegrees != 0 || visual.Opacity != 1 || visual.FlipX || visual.FlipY || visual.Framing != "fit";
-    }
 
     private static string? SubRip(Sequence sequence, Dictionary<string, Asset> assets)
     {

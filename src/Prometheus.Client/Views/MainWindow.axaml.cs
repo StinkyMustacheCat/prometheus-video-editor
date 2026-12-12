@@ -243,14 +243,13 @@ public partial class MainWindow : Window
 
         MenuNewProject.Click += async (_, _) => await _projectController.NewProjectAsync();
         MenuOpenProject.Click += async (_, _) => await _projectController.OpenProjectAsync();
-        MenuImportPremiereXml.Click += async (_, _) => await _projectController.ImportPremiereXmlAsync();
-        MenuImportPremiereProject.Click += async (_, _) => await _projectController.ImportPremiereProjectAsync();
+        MenuImportFromEditor.Click += async (_, _) => await _projectController.ImportFromEditorAsync();
         MenuCloseProject.Click += async (_, _) => await _projectController.CloseProjectAsync();
         MenuRecoverProject.Click += async (_, _) => await _projectController.OfferRecoveryAsync();
         MenuSaveProject.Click += async (_, _) => await _projectController.SaveProjectAsync();
         MenuSaveProjectAs.Click += async (_, _) => await _projectController.SaveProjectAsync(saveAs: true);
         MenuExportProject.Click += async (_, _) => await ExportActiveSequenceAsync();
-        MenuExportPremiereXml.Click += async (_, _) => await _projectController.ExportPremiereXmlAsync();
+        MenuExportToEditor.Click += async (_, _) => await _projectController.ExportToEditorAsync();
         MenuExportQueue.Click += (_, _) => ShowExportQueue();
         MenuUndo.Click += (_, _) => _projectController.Undo();
         MenuRedo.Click += (_, _) => _projectController.Redo();
