@@ -112,7 +112,11 @@ public sealed class SubtitleAnimationEditor : UserControl
                         color.PickRequested += (_, _) => ChromaColorPicker.BeginComposite(c => { color.Hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}"; }); input = color;
                     }
                     else { var box = new TextBox(); box.LostFocus += (_, _) => Save(p, box.Text ?? ""); input = box; }
-                    input.Name = "SubtitleParameter_" + p.Id; row.Children.Add(input); _rows.Children.Add(row); _inputs[p.Id] = input;
+                    input.Name = "SubtitleParameter_" + p.Id;
+                    row.Children.Add(p.Type == "font" && input is TextBox font
+                        ? FontFamilyPicker.WithField(font, p.Label, value => Save(p, value)) : input);
+                    _rows.Children.Add(row);
+                    _inputs[p.Id] = input;
                 }
             }
             foreach (var p in parameters)

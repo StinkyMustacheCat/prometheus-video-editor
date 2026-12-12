@@ -22,6 +22,8 @@ Antes de crear una animación MGT, consulta `mgt_guide` con los temas del encarg
 
 El destino predeterminado es `prometheus_live`. Usa `mgt_standalone` para proyectos del editor MGT completo. Cada destino devuelve sus reglas de tiempo y compatibilidad. Al solicitar un tema fuera del subconjunto en vivo, la respuesta indica cómo trasladarlo al montaje.
 
+Para cambiar un parámetro `font` de un clip MGT, evalúa y aplica `mgt.set_parameter` con `clip_id`, `parameter_id` y el nombre de la familia en `value`. El valor `null` recupera la fuente de la plantilla. La escena debe usar ese parámetro en su render.
+
 Las guías integradas se basan en los prompts que utiliza MGT 1.9.0 y en los contratos de MgtLive, subtítulos y transiciones GPU del editor. Para comprobar una animación en Prometheus, importa el `.mgt.json` con el flujo de evaluación y aplicación, y captura fotogramas interiores con `capture_frame`.
 
 ## Cola de exportación

@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.32.1
+
+- El selector de títulos y plantillas MGT muestra cada nombre en su familia tipográfica. También está disponible en los controles de subtítulos MGT.
+- `mgt.set_parameter` permite cambiar un parámetro `font` del clip y recuperar el valor de la plantilla.
+
 ## 3.32.0
 
 - MCP ofrece `mgt_guide` para consultar en una sola llamada las reglas de creación MGT, los temas del encargo y los límites del motor elegido. La guía está disponible con el editor cerrado.

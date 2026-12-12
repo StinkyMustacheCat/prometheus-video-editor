@@ -223,6 +223,7 @@ internal sealed partial class McpChangeService
             "color" => value.ValueKind == JsonValueKind.String && value.GetString() is { } color &&
                 color.Length is 7 or 9 && color[0] == '#' && color.Skip(1).All(Uri.IsHexDigit),
             "text" or "string" => value.ValueKind == JsonValueKind.String,
+            "font" => value.ValueKind == JsonValueKind.String && MgtParameter.IsFontFamily(value.GetString()),
             _ => false
         };
         if (!valid) throw new ArgumentException("El valor no coincide con el tipo o rango de " + parameterId);

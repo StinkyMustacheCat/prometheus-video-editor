@@ -52,7 +52,7 @@
                         <Grid ColumnDefinitions="*,Auto">
                             <TextBox Name="TextFontBox" FontSize="10" Height="25" Watermark="Arial" />
                             <Button Name="TextFontPicker" Grid.Column="1" Content="Fuentes ▾" Margin="4,0,0,0"
-                                    FontSize="10" ToolTip.Tip="Buscar fuentes y ver una muestra de cada una" />
+                                    FontSize="10" ToolTip.Tip="Buscar fuentes y ver cada nombre en su propia tipografía" />
                         </Grid>
                         <Grid ColumnDefinitions="70,*,38">
                             <TextBlock Text="Tamaño" FontSize="10" VerticalAlignment="Center" />

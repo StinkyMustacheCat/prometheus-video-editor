@@ -126,7 +126,8 @@ public partial class PropertiesPanelView
                     FontSize = 10, Foreground = Brushes.Gray, TextWrapping = TextWrapping.Wrap };
                 break;
         }
-        row.Children.Add(input);
+        row.Children.Add(parameter.Type == "font" && input is TextBox font
+            ? FontFamilyPicker.WithField(font, parameter.Label) : input);
         MgtParameterRows.Children.Add(row);
         _mgtInputs[parameter.Id] = input;
     }
@@ -156,7 +157,7 @@ public partial class PropertiesPanelView
         "boolean" => value is bool,
         "select" or "image" => value is string choice && parameter.Options.Contains(choice),
         "text" => value is string text && text.Length <= 1000,
-        "font" => value is string font && !string.IsNullOrWhiteSpace(font) && font.Length <= 160,
+        "font" => value is string font && MgtParameter.IsFontFamily(font),
         "color" => value is string color && Regex.IsMatch(color, "^#[0-9a-fA-F]{6}([0-9a-fA-F]{2})?$"),
         _ => false
     };

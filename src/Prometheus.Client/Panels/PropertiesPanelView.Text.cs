@@ -32,7 +32,7 @@ public partial class PropertiesPanelView
         }
         TextContentBox.TextChanged += (_, _) => Changed();
         TextFontBox.TextChanged += (_, _) => Changed();
-        TextFontPicker.Click += (_, _) => ShowFontPicker();
+        TextFontPicker.Click += (_, _) => ShowTitleFontPicker();
         TextColorBox.HexChanged += (_, _) => Changed();
         TextOutlineColorBox.HexChanged += (_, _) => Changed();
         TextColorBox.PickRequested += (_, _) => BeginTextColorPick(TextColorBox);
@@ -51,6 +51,19 @@ public partial class PropertiesPanelView
         TextFadeInButton.Click += (_, _) => ApplyTextAnimation("fade-in");
         TextFadeOutButton.Click += (_, _) => ApplyTextAnimation("fade-out");
         TextSlideInButton.Click += (_, _) => ApplyTextAnimation("slide-in");
+    }
+
+    private void ShowTitleFontPicker()
+    {
+        var clipId = _selectedId;
+        var projectId = _controller?.CurrentProject.Id;
+        if (clipId == null || projectId == null) return;
+        FontFamilyPicker.Show(TextFontPicker, TextFontBox.Text, font =>
+        {
+            if (_selectedId != clipId || _controller?.CurrentProject.Id != projectId) return;
+            TextFontBox.Text = font;
+            CommitTextEdits();
+        });
     }
 
     private void RefreshTextEditors(Clip? clip)
