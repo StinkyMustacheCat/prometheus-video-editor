@@ -38,6 +38,7 @@
                                 <MenuItem Name="MenuSaveProject" Header="Guardar (Ctrl+S)" />
                                 <MenuItem Name="MenuSaveProjectAs" Header="Guardar como... (Ctrl+Shift+S)" />
                                 <MenuItem Name="MenuExportProject" Header="Exportar montaje…" />
+                                <MenuItem Name="MenuExportPremiereXml" Header="Exportar XML para Premiere…" />
                                 <MenuItem Name="MenuExportQueue" Header="Cola de exportación…" />
                                 <Separator />
                                 <MenuItem Name="MenuUndo" Header="Deshacer (Ctrl+Z)" />

@@ -249,6 +249,7 @@ public partial class MainWindow : Window
         MenuSaveProject.Click += async (_, _) => await _projectController.SaveProjectAsync();
         MenuSaveProjectAs.Click += async (_, _) => await _projectController.SaveProjectAsync(saveAs: true);
         MenuExportProject.Click += async (_, _) => await ExportActiveSequenceAsync();
+        MenuExportPremiereXml.Click += async (_, _) => await _projectController.ExportPremiereXmlAsync();
         MenuExportQueue.Click += (_, _) => ShowExportQueue();
         MenuUndo.Click += (_, _) => _projectController.Undo();
         MenuRedo.Click += (_, _) => _projectController.Redo();

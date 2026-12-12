@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.37.0
+
+- Exportación de la secuencia activa a XML de intercambio para Premiere con medios, cortes, pistas, marcas y audio vinculado. Los subtítulos activos se pueden acompañar con un archivo SRT.
+
 ## 3.36.0
 
 - La cápsula de audio permite silenciar y recuperar cada salida de forma independiente, separar el par en pistas o añadir un canal de origen en mono.

@@ -180,29 +180,35 @@ public sealed class PremiereXmlDocument
         var fileMedia = file?.Element("media");
         var streamInfo = fileMedia?.Element(track.Kind)?.Element("samplecharacteristics");
         var audio = fileMedia?.Element("audio");
-        var audioTracks = audio?.Elements("track").Count() ?? 0;
+        var audioTracks = audio?.Elements("track").ToArray() ?? [];
         var sourceTrack = PositiveInt(entry.Element("sourcetrack"), "trackindex");
         var sourceChannels = PositiveInt(audio, "channelcount");
+        var ordinal = kind == "audio" && audioTracks.Length > 1 ? Math.Min(sourceTrack ?? 1, audioTracks.Length) - 1 : 0;
         AudioChannelRouting? routing = null;
         if (kind == "audio" && PremiereStereoOutput(trackNode) is { } output)
         {
-            if (audioTracks < 2 && sourceChannels == 2 && sourceTrack is 1 or 2)
+            int? selected = sourceTrack - 1;
+            if (audioTracks.Length > 1)
             {
-                var channel = sourceTrack.Value - 1;
-                routing = output == 1 ? new(channel, null) : new(null, channel);
+                var remaining = selected;
+                selected = null;
+                for (var audioOrdinal = 0; audioOrdinal < audioTracks.Length; audioOrdinal++)
+                {
+                    var count = PositiveInt(audioTracks[audioOrdinal], "channelcount") ?? 1;
+                    if (remaining >= 0 && remaining < count)
+                    {
+                        ordinal = audioOrdinal;
+                        selected = remaining;
+                        break;
+                    }
+                    remaining -= count;
+                }
             }
-            else if (audioTracks < 2)
-            {
-                routing = new(null, null);
+            else if (sourceChannels == null || selected >= sourceChannels) selected = null;
+            routing = output == 1 ? new(selected, null) : new(null, selected);
+            if (selected == null)
                 warnings.Add($"«{name}» tiene un canal estéreo sin identificar. Selecciona su origen en Controles de medio → Audio.");
-            }
-            else if (sourceTrack is > 0 && sourceTrack <= audioTracks)
-            {
-                // The source has discrete streams rather than two channels in one stream.
-                routing = output == 1 ? new(0, null) : new(null, 0);
-            }
         }
-        var ordinal = kind == "audio" && audioTracks > 1 ? Math.Min(sourceTrack ?? 1, audioTracks) - 1 : 0;
         if (kind == "audio" && sourceTrack > 1 && ordinal == 0 && routing == null)
             warnings.Add("Algunos canales de audio comparten el archivo de origen. Revisa el enrutamiento de canales.");
         var stream = asset.Streams.Find(s => s.Kind == kind && s.Ordinal == ordinal);
@@ -212,7 +218,7 @@ public sealed class PremiereXmlDocument
             {
                 Id = Guid.NewGuid().ToString("N"), Kind = kind, Ordinal = ordinal, NominalFps = sourceRate,
                 Width = PositiveInt(streamInfo, "width"), Height = PositiveInt(streamInfo, "height"),
-                Channels = audioTracks > 1 ? PositiveInt(audio?.Elements("track").ElementAtOrDefault(ordinal), "channelcount") : sourceChannels,
+                Channels = audioTracks.Length > 1 ? PositiveInt(audioTracks[ordinal], "channelcount") : sourceChannels,
                 SampleRate = PositiveInt(streamInfo, "samplerate")
             };
             asset.Streams.Add(stream);
@@ -364,9 +370,10 @@ public sealed class PremiereXmlDocument
         var local = Uri.UnescapeDataString(uri.AbsolutePath);
         if (OperatingSystem.IsWindows())
         {
-            if (local.Length < 4 || local[0] != '/' || !char.IsAsciiLetter(local[1]) ||
-                local[2] is not (':' or '|') || local[3] != '/') return null;
-            local = local[1] + ":" + local[3..];
+            if (local.StartsWith('/')) local = local[1..];
+            if (local.Length < 3 || !char.IsAsciiLetter(local[0]) ||
+                local[1] is not (':' or '|') || local[2] != '/') return null;
+            local = local[0] + ":" + local[2..];
         }
         return Path.GetFullPath(local);
     }
