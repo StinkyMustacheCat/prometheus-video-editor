@@ -54,6 +54,14 @@ public partial class PropertiesPanelView : UserControl
         AudioLeftSource.SelectionChanged += (_, _) => ChangeAudioChannels(reset: false);
         AudioRightSource.SelectionChanged += (_, _) => ChangeAudioChannels(reset: false);
         AudioChannelReset.Click += (_, _) => ChangeAudioChannels(reset: true);
+        AudioMuteLeft.IsCheckedChanged += (_, _) => ChangeAudioChannels(reset: false);
+        AudioMuteRight.IsCheckedChanged += (_, _) => ChangeAudioChannels(reset: false);
+        AudioExtraSource.SelectionChanged += (_, _) => AudioAddSource.IsEnabled = AudioExtraSource.SelectedItem is ExtraAudioChannel;
+        AudioSplitOutputs.Click += (_, _) => SeparateAudioChannel(null);
+        AudioAddSource.Click += (_, _) =>
+        {
+            if (AudioExtraSource.SelectedItem is ExtraAudioChannel source) SeparateAudioChannel(source.Index);
+        };
         InitializeSectionTabs();
         ResetPositionButton.Click += (_, _) =>
         {
@@ -809,10 +817,24 @@ public partial class PropertiesPanelView : UserControl
             : $"Canal {channel}")).ToArray();
         AudioLeftSource.ItemsSource = AudioRightSource.ItemsSource = labels;
         int Index(int? channel) => channel >= 0 && channel < count ? channel.Value + 1 : 0;
-        var selection = audio?.AudioChannelRouting ?? new AudioChannelRouting(0, count > 1 ? 1 : 0);
+        var selection = audio?.AudioChannelRouting ?? AudioChannelRouting.Original(count);
         AudioLeftSource.SelectedIndex = Index(selection.Left);
         AudioRightSource.SelectedIndex = Index(selection.Right);
+        AudioMuteLeft.IsChecked = selection.MuteLeft;
+        AudioMuteRight.IsChecked = selection.MuteRight;
+        AudioMuteLeft.IsEnabled = Index(selection.Left) > 0;
+        AudioMuteRight.IsEnabled = Index(selection.Right) > 0;
         AudioChannelReset.IsEnabled = audio?.AudioChannelRouting != null;
+        var sequence = _controller?.CurrentProject.ActiveSequence;
+        var track = sequence?.Tracks.FirstOrDefault(track => track.Id == audio?.TrackId);
+        var canUseTracks = _selectedNestedRootId == null && track is { Locked: false };
+        AudioSplitOutputs.IsVisible = canUseTracks;
+        AudioSplitOutputs.IsEnabled = Index(selection.Left) > 0 && Index(selection.Right) > 0 && selection.Left != selection.Right;
+        AudioExtraChannel.IsVisible = canUseTracks && count > 2;
+        AudioExtraSource.ItemsSource = Enumerable.Range(0, count)
+            .Where(index => index != selection.Left && index != selection.Right)
+            .Select(index => new ExtraAudioChannel(index)).ToArray();
+        AudioExtraSource.SelectedIndex = 0;
     }
 
     private void ChangeAudioChannels(bool reset)
@@ -821,7 +843,11 @@ public partial class PropertiesPanelView : UserControl
             AudioLeftSource.SelectedIndex < 0 || AudioRightSource.SelectedIndex < 0) return;
         int? Channel(int index) => index == 0 ? null : index - 1;
         var routing = reset ? null : new AudioChannelRouting(
-            Channel(AudioLeftSource.SelectedIndex), Channel(AudioRightSource.SelectedIndex));
+            Channel(AudioLeftSource.SelectedIndex), Channel(AudioRightSource.SelectedIndex))
+        {
+            MuteLeft = AudioMuteLeft.IsChecked == true,
+            MuteRight = AudioMuteRight.IsChecked == true
+        };
         var id = _selectedId;
         FinishPropertyGesture();
         var location = Locate(_controller.CurrentProject, id);
@@ -833,6 +859,26 @@ public partial class PropertiesPanelView : UserControl
                 if (Locate(project, id) is { } target && AudioTarget(target) is { } audio)
                     audio.AudioChannelRouting = routing;
             }, "Asignar canales de audio");
+        }
+        catch (Exception ex) { _controller.ReportStatus("Canales de audio: " + ex.Message); }
+    }
+
+    private sealed record ExtraAudioChannel(int Index)
+    {
+        public override string ToString() => $"Canal {Index + 1}";
+    }
+
+    private void SeparateAudioChannel(int? source)
+    {
+        if (_controller == null || _audioClipId is not { } id) return;
+        FinishPropertyGesture();
+        try
+        {
+            _controller.UndoRedo.Commit(project =>
+            {
+                if (source is { } channel) AudioChannelOperations.AddSourceChannel(project, id, channel);
+                else AudioChannelOperations.SeparateOutputs(project, id);
+            }, source != null ? "Añadir canal de audio a otra pista" : "Separar salidas de audio");
         }
         catch (Exception ex) { _controller.ReportStatus("Canales de audio: " + ex.Message); }
     }

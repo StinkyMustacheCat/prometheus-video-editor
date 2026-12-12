@@ -385,6 +385,18 @@
                                 <ComboBox Name="AudioRightSource" Grid.Row="1" Grid.Column="1" Margin="0,4,0,0" HorizontalAlignment="Stretch" FontSize="11"
                                           AutomationProperties.Name="Canal de salida derecho" />
                             </Grid>
+                            <Expander Name="AudioChannelDetails" Header="Edición por canal" FontSize="11" HorizontalAlignment="Stretch">
+                                <StackPanel Spacing="5">
+                                    <CheckBox Name="AudioMuteLeft" Content="Silenciar salida izquierda" FontSize="11" />
+                                    <CheckBox Name="AudioMuteRight" Content="Silenciar salida derecha" FontSize="11" />
+                                    <Button Name="AudioSplitOutputs" Content="Separar L/R en pistas" Classes="nle-btn" FontSize="11" />
+                                    <StackPanel Name="AudioExtraChannel" Spacing="5">
+                                        <ComboBox Name="AudioExtraSource" HorizontalAlignment="Stretch" FontSize="11"
+                                                  AutomationProperties.Name="Canal para añadir a otra pista" />
+                                        <Button Name="AudioAddSource" Content="Añadir canal a otra pista" Classes="nle-btn" FontSize="11" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander>
                         </StackPanel>
                     </StackPanel>
                 </Border>

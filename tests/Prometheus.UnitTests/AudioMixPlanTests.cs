@@ -437,6 +437,36 @@ public class AudioMixPlanTests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public void SeparatingAudioOutputsPreservesMixTimingAndVideoLink()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"prometheus-split-stereo-{Guid.NewGuid():N}.wav");
+        try
+        {
+            WriteConstantWave(path, value: 3000, rightValue: 11000);
+            var project = ProjectStore.CreateNew();
+            var sequence = project.ActiveSequence!;
+            var track = sequence.Tracks.First(track => track.Kind == "audio");
+            var clip = PlaceTone(project, track, path, .25, .1, .7, 1);
+            project.Assets[0].Streams[0].Channels = 2;
+            clip.AudioChannelRouting = new(0, 1) { MuteRight = true };
+            var video = new Clip { TrackId = sequence.Tracks.First(item => item.Kind == "video").Id };
+            sequence.Clips.Add(video);
+            var group = new LinkGroup { ClipIds = [clip.Id, video.Id] };
+            sequence.LinkGroups.Add(group);
+            var before = Mix(project, 0);
+            Assert.Equal(0, BitConverter.ToInt16(before, 24000 * 4 + 2));
+            var right = AudioChannelOperations.SeparateOutputs(project, clip.Id);
+            Assert.NotEqual(clip.TrackId, right.TrackId);
+            Assert.Equal((clip.SourceIn, clip.TimelineStart, clip.Duration), (right.SourceIn, right.TimelineStart, right.Duration));
+            Assert.Contains(right.Id, group.ClipIds);
+            Assert.Equal(before, Mix(ProjectStore.Clone(project), 0));
+            right.AudioChannelRouting = right.AudioChannelRouting! with { MuteRight = false };
+            Assert.InRange(BitConverter.ToInt16(Mix(project, 0), 24000 * 4 + 2), 10985, 11015);
+        }
+        finally { File.Delete(path); }
+    }
+
     private static Clip PlaceTone(Project project, Track track, string path, double start, double sourceIn,
         double duration, double sourceDuration)
     {

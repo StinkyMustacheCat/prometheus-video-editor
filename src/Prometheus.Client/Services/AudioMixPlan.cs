@@ -235,9 +235,10 @@ public sealed class AudioMixPlan
 
     internal static AudioChannelRouting? AvailableChannels(AudioChannelRouting? routing, int? sourceCount)
     {
-        if (routing == null || sourceCount is not > 0) return routing;
-        int? Valid(int? channel) => channel >= 0 && channel < sourceCount ? channel : null;
-        return new(Valid(routing.Left), Valid(routing.Right));
+        if (routing == null) return null;
+        int? Valid(int? channel, bool muted) =>
+            !muted && channel >= 0 && (sourceCount is not > 0 || channel < sourceCount) ? channel : null;
+        return new(Valid(routing.Left, routing.MuteLeft), Valid(routing.Right, routing.MuteRight));
     }
 
     internal static string ChannelFilter(AudioChannelRouting? channels)

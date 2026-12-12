@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.36.0
+
+- La cápsula de audio permite silenciar y recuperar cada salida de forma independiente, separar el par en pistas o añadir un canal de origen en mono.
+
 ## 3.35.0
 
 - Los pares estéreo de Premiere se importan como una cápsula cuando comparten cortes y vínculo. La asignación de los canales se conserva en la previsualización y la exportación.
