@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -30,19 +31,19 @@ public partial class ProjectController
             });
             if (files.Count == 0) return;
             var path = files[0].TryGetLocalPath() ?? throw new IOException("Selecciona un archivo local.");
-            var document = await Task.Run<(IReadOnlyList<string> Names, Func<IReadOnlyList<int>, PremiereXmlImport> Convert)>(() =>
+            var document = await Task.Run<(IReadOnlyList<PremiereSequenceChoice> Choices, Func<IReadOnlyList<int>, PremiereXmlImport> Convert)>(() =>
             {
                 if (string.Equals(Path.GetExtension(path), ".prproj", StringComparison.OrdinalIgnoreCase))
                 {
                     var native = PremiereProjectDocument.Read(path);
-                    return (native.SequenceNames, native.ConvertSequences);
+                    return (native.ImportChoices, native.ConvertSequences);
                 }
                 var interchange = PremiereXmlDocument.Read(path);
-                return (interchange.SequenceNames, interchange.ConvertSequences);
+                return (interchange.ImportChoices, interchange.ConvertSequences);
             });
             VerifyOpen(guard);
-            var names = document.Names;
-            var indexes = names.Count == 1 ? [0] : await ChoosePremiereSequencesAsync(names);
+            var choices = document.Choices;
+            var indexes = choices.Count == 1 ? [0] : await ChoosePremiereSequencesAsync(choices);
             if (indexes == null) return;
             VerifyOpen(guard);
             var multiple = indexes.Length > 1;
@@ -215,13 +216,24 @@ public partial class ProjectController
         return path;
     }
 
-    private Task<int[]?> ChoosePremiereSequencesAsync(IReadOnlyList<string> names)
+    private Task<int[]?> ChoosePremiereSequencesAsync(IReadOnlyList<PremiereSequenceChoice> sequences)
     {
-        var choices = new StackPanel { Spacing = 4 };
-        var checks = names.Select((name, index) => new CheckBox
+        var choices = new StackPanel { Spacing = 6 };
+        var hasChildren = sequences.Any(sequence => sequence.UsedBy.Count > 0);
+        var hasRoots = sequences.Any(sequence => sequence.UsedBy.Count == 0);
+        var checks = sequences.Select((sequence, index) =>
         {
-            Content = new TextBlock { Text = name, TextWrapping = TextWrapping.Wrap },
-            IsChecked = index == 0
+            var heading = new TextBlock { Text = sequence.Name, TextWrapping = TextWrapping.Wrap };
+            var isChild = sequence.UsedBy.Count > 0;
+            var detail = new TextBlock { Text = isChild ? "Usada en " + string.Join(", ", sequence.UsedBy) :
+                "Montaje recomendado", Opacity = .72, TextWrapping = TextWrapping.Wrap, FontSize = 11 };
+            var check = new CheckBox
+            {
+                Content = hasChildren ? new StackPanel { Spacing = 2, Children = { heading, detail } } : heading,
+                IsChecked = hasChildren && hasRoots ? !isChild : index == 0
+            };
+            AutomationProperties.SetName(check, sequence.Name);
+            return check;
         }).ToArray();
         var all = new Button { Content = "Seleccionar todas", Classes = { "nle-btn" } };
         var clear = new Button { Content = "Limpiar selección", Classes = { "nle-btn" } };
@@ -236,10 +248,12 @@ public partial class ProjectController
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(18), Spacing = 12, Children =
             {
+                new TextBlock { Text = "Marca las secuencias que quieres abrir como montajes. Los anidados se importan dentro de su montaje.",
+                    TextWrapping = TextWrapping.Wrap, IsVisible = hasChildren },
                 actions, new ScrollViewer { Content = choices, MaxHeight = 360 }, buttons
             } }
         };
-        var selectedCount = 1;
+        var selectedCount = checks.Count(check => check.IsChecked == true);
         foreach (var check in checks)
         {
             choices.Children.Add(check);

@@ -17,14 +17,26 @@ public sealed class PremiereXmlDocument
     private readonly string _name;
     private readonly XElement[] _sequences;
     private readonly Dictionary<string, XElement> _files;
+    private readonly Dictionary<string, XElement> _definitions;
     private sealed record ImportedClip(Clip Clip, XElement Node, string Kind, int Track, int Index);
 
     private PremiereXmlDocument(string path, XElement root)
     {
         _directory = Path.GetDirectoryName(path)!;
         _name = Path.GetFileNameWithoutExtension(path);
-        _sequences = root.Descendants("sequence").Where(sequence => sequence.Element("media") != null &&
+        var definitions = root.Descendants("sequence").Where(sequence => sequence.Element("media") != null).ToArray();
+        var topLevel = definitions.Where(sequence =>
             !sequence.Ancestors().Any(ancestor => ancestor.Name.LocalName is "clipitem" or "clip" or "sequence")).ToArray();
+        _definitions = topLevel.Concat(definitions).Where(sequence => sequence.Attribute("id") != null)
+            .GroupBy(sequence => sequence.Attribute("id")!.Value, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+        var sequences = topLevel.Where(sequence =>
+            (string?)sequence.Attribute("id") is not { } id || _definitions[id] == sequence).ToList();
+        var seen = sequences.ToHashSet();
+        for (var i = 0; i < sequences.Count; i++)
+            foreach (var child in ChildSequences(sequences[i]))
+                if (seen.Add(child)) sequences.Add(child);
+        _sequences = sequences.ToArray();
         if (_sequences.Length == 0)
             throw new InvalidDataException("El XML no contiene montajes de Premiere que se puedan importar.");
         _files = root.Descendants("file").Where(file => file.Attribute("id") != null)
@@ -34,7 +46,23 @@ public sealed class PremiereXmlDocument
                     .ThenByDescending(file => file.HasElements).First(), StringComparer.Ordinal);
     }
 
-    public IReadOnlyList<string> SequenceNames => _sequences.Select(node => Name(node, DefaultSequenceName)).ToArray();
+    public IReadOnlyList<string> SequenceNames => _sequences.Select(SequenceName).ToArray();
+
+    public IReadOnlyList<PremiereSequenceChoice> ImportChoices =>
+        PremiereNestedImport.Describe(_sequences, SequenceName, ChildSequences);
+
+    private IEnumerable<XElement> ChildSequences(XElement sequence) =>
+        (sequence.Element("media")?.Elements().Elements("track")
+            .Elements().Where(node => node.Name.LocalName is "clipitem" or "generatoritem") ?? [])
+            .Select(clip => ChildSequence(clip.Element("sequence"))).OfType<XElement>();
+
+    private static string SequenceName(XElement node) => Name(node, DefaultSequenceName);
+
+    private XElement? ChildSequence(XElement? reference)
+    {
+        if ((string?)reference?.Attribute("id") is { } id && _definitions.TryGetValue(id, out var definition)) return definition;
+        return reference?.Element("media") != null ? reference : null;
+    }
 
     public static PremiereXmlDocument Read(string path)
     {
@@ -56,13 +84,14 @@ public sealed class PremiereXmlDocument
     public PremiereXmlImport ConvertSequences(IReadOnlyList<int> indexes)
     {
         var assets = new Dictionary<string, Asset>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-        var result = PremiereSequenceImport.Convert(_name, SequenceNames, indexes,
-            (index, _, sequence, warnings) => ReadSequence(_sequences[index], sequence, assets, warnings));
-        result.Project.Assets.AddRange(assets.Values);
-        return result;
+        var nested = new PremiereNestedImport((reader, source, project, sequence, warnings) =>
+            ReadSequence(source, project, sequence, assets, warnings, reader), SequenceName);
+        return PremiereSequenceImport.Convert(_name, SequenceNames, indexes,
+            (index, project, sequence, warnings) => nested.Read(_sequences[index], project, sequence, warnings));
     }
 
-    private void ReadSequence(XElement source, Sequence target, Dictionary<string, Asset> assets, HashSet<string> warnings)
+    private void ReadSequence(XElement source, Project project, Sequence target, Dictionary<string, Asset> assets,
+        HashSet<string> warnings, PremiereNestedImport nested)
     {
         target.Fps = ReadRate(source) ?? throw new InvalidDataException("El montaje no declara una tasa de fotogramas válida.");
         var media = source.Element("media")!;
@@ -73,6 +102,7 @@ public sealed class PremiereXmlDocument
             "samplerate") ?? target.MixSampleRate;
         var fromPremiere = source.Attribute("MZ.Sequence.EditingModeGUID") != null;
         var clips = new List<ImportedClip>();
+        var references = new Dictionary<Clip, XElement>();
         foreach (var kind in new[] { "video", "audio" })
         {
             var tracks = media.Element(kind)?.Elements("track").ToArray() ?? [];
@@ -100,7 +130,7 @@ public sealed class PremiereXmlDocument
                     clipIndex++;
                     var previous = i > 0 && entries[i - 1].Name == "transitionitem" ? entries[i - 1] : null;
                     var next = i + 1 < entries.Length && entries[i + 1].Name == "transitionitem" ? entries[i + 1] : null;
-                    var clip = ReadClip(entry, track, trackNode, target, previous, next, assets, warnings, fromPremiere);
+                    var clip = ReadClip(entry, track, trackNode, target, previous, next, project, assets, warnings, fromPremiere, references);
                     if (clip == null) continue;
                     target.Clips.Add(clip);
                     clips.Add(new(clip, entry, kind, position + 1, clipIndex));
@@ -110,7 +140,8 @@ public sealed class PremiereXmlDocument
         if (target.Tracks.All(track => track.Kind != "video")) target.Tracks.Add(new Track { Kind = "video", Name = "V1" });
         if (target.Tracks.All(track => track.Kind != "audio")) target.Tracks.Add(new Track { Kind = "audio", Name = "A1" });
         RestoreLinks(target, clips, warnings);
-        ConsolidateStereoTracks(target, media.Element("audio"));
+        ConsolidateStereoTracks(target, media.Element("audio"), references);
+        nested.Attach(project, target, references, warnings);
         foreach (var marker in source.Elements("marker").Concat(source.Element("markers")?.Elements("marker") ?? []))
         {
             if (Number(marker, "in") is not >= 0) continue;
@@ -122,7 +153,8 @@ public sealed class PremiereXmlDocument
     }
 
     private Clip? ReadClip(XElement entry, Track track, XElement trackNode, Sequence sequence, XElement? previous, XElement? next,
-        Dictionary<string, Asset> assets, HashSet<string> warnings, bool fromPremiere)
+        Project project, Dictionary<string, Asset> assets, HashSet<string> warnings, bool fromPremiere,
+        Dictionary<Clip, XElement> references)
     {
         var sequenceRate = sequence.Fps;
         var name = Name(entry, "Medio de Premiere");
@@ -146,15 +178,31 @@ public sealed class PremiereXmlDocument
         var fileId = (string?)file?.Attribute("id");
         if (fileId != null && _files.TryGetValue(fileId, out var declared) && file?.Element("pathurl") == null)
             file = declared;
-        var sourceRate = ReadRate(entry) ?? ReadRate(file) ?? sequenceRate;
+        var child = ChildSequence(entry.Element("sequence"));
+        var sourceRate = ReadRate(entry) ?? ReadRate(file) ?? ReadRate(child) ?? sequenceRate;
         var duration = AtFrame(end.Value - start.Value, sequenceRate);
         var sourceIn = Number(entry, "pproTicksIn") is >= 0 and var ticks
             ? new Rational(ticks, PremiereTicksPerSecond) : AtFrame(Math.Max(0, Number(entry, "in") ?? 0), sourceRate);
         sourceIn += AtFrame(headAdvance, sequenceRate);
 
+        var clip = new Clip
+        {
+            Name = name, TrackId = track.Id, TimelineStart = AtFrame(start.Value, sequenceRate), Duration = duration,
+            SourceIn = sourceIn, Enabled = !IsFalse(entry.Element("enabled"))
+        };
         if (entry.Elements("marker").Any()) warnings.Add("Se importaron los marcadores del montaje. Los marcadores de clip requieren revisión.");
+        if (child != null)
+        {
+            references.Add(clip, child);
+            if (track.Kind == "audio" && PremiereStereoOutput(trackNode) is { } side)
+                clip.AudioChannelRouting = side == 1 ? new(0, null) : new(null, 1);
+            var format = child.Element("media")?.Element("video")?.Element("format")?.Element("samplecharacteristics");
+            var nestedStream = new StreamInfo { Kind = track.Kind, Width = PositiveInt(format, "width"), Height = PositiveInt(format, "height") };
+            PremiereXmlAdjustments.Read(entry, sequence, nestedStream, sourceRate, clip, warnings, fromPremiere);
+            return clip;
+        }
         if (entry.Name == "generatoritem" || entry.Element("sequence") != null)
-            warnings.Add("Los generadores y anidados sin archivos se conservan como medios desconectados.");
+            warnings.Add("Los generadores y referencias anidadas sin definición se conservan como medios desconectados.");
 
         var expectedPath = LocalMediaPath(file?.Element("pathurl")?.Value);
         var assetName = Name(file, name);
@@ -174,6 +222,7 @@ public sealed class PremiereXmlDocument
                 Representations = [new MediaRepresentation { Locator = new Locator(expectedPath) }]
             };
             assets.Add(assetKey, asset);
+            project.Assets.Add(asset);
         }
 
         var still = track.Kind == "video" && (IsTrue(entry.Element("stillframe")) || IsTrue(file?.Element("stillframe")) ||
@@ -236,13 +285,9 @@ public sealed class PremiereXmlDocument
             if (declaredDuration > sourceEnd) sourceEnd = declaredDuration;
         }
         if (sourceEnd > stream.Duration) stream.Duration = sourceEnd;
-        var clip = new Clip
-        {
-            Name = name, TrackId = track.Id, AssetId = asset.Id, StreamId = stream.Id,
-            TimelineStart = AtFrame(start.Value, sequenceRate), Duration = duration, SourceIn = sourceIn,
-            AudioChannelRouting = routing,
-            Enabled = !IsFalse(entry.Element("enabled"))
-        };
+        clip.AssetId = asset.Id;
+        clip.StreamId = stream.Id;
+        clip.AudioChannelRouting = routing;
         PremiereXmlAdjustments.Read(entry, sequence, stream, sourceRate, clip, warnings, fromPremiere);
         return clip;
     }
@@ -263,7 +308,7 @@ public sealed class PremiereXmlDocument
         return output is 1 or 2 ? output : null;
     }
 
-    private static void ConsolidateStereoTracks(Sequence sequence, XElement? audio)
+    private static void ConsolidateStereoTracks(Sequence sequence, XElement? audio, Dictionary<Clip, XElement> references)
     {
         var sourceTracks = audio?.Elements("track").ToArray() ?? [];
         var tracks = sequence.Tracks.Where(track => track.Kind == "audio").ToArray();
@@ -316,9 +361,9 @@ public sealed class PremiereXmlDocument
             if (string.IsNullOrWhiteSpace((string?)sourceTracks[i].Element("name"))) tracks[i].Name = "A" + order;
         }
 
-        (string Asset, string Stream, Rational Start, Rational In, Rational Duration, bool Enabled, double Gain, string? Group) Key(Clip clip)
-            => (clip.AssetId, clip.StreamId, clip.TimelineStart, clip.SourceIn, clip.Duration, clip.Enabled, clip.GainDb,
-                groups.GetValueOrDefault(clip.Id)?.Id);
+        (string Asset, string Stream, XElement? Child, Rational Start, Rational In, Rational Duration, bool Enabled, double Gain, string? Group) Key(Clip clip)
+            => (clip.AssetId, clip.StreamId, references.GetValueOrDefault(clip), clip.TimelineStart, clip.SourceIn,
+                clip.Duration, clip.Enabled, clip.GainDb, groups.GetValueOrDefault(clip.Id)?.Id);
     }
 
     private static bool NeutralStereoTrack(XElement track) =>

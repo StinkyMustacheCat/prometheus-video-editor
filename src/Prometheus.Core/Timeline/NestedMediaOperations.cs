@@ -10,7 +10,7 @@ namespace Prometheus.Core.Timeline;
 public static class NestedMediaOperations
 {
     private const double Epsilon = 1.0 / 6000;
-    private const int MaxDepth = 16;
+    internal const int MaxDepth = 16;
 
     public static bool IsNested(Clip? clip) => clip?.NestedContent != null;
 
@@ -79,6 +79,50 @@ public static class NestedMediaOperations
         return video.Id;
     }
 
+    internal static void AttachSequence(Project project, Sequence parent, Sequence child, IReadOnlyDictionary<string, Clip> components)
+    {
+        var length = child.Clips.Max(clip => clip.TimelineStart + clip.Duration);
+        var content = new NestedContent
+        {
+            Tracks = child.Tracks,
+            Clips = child.Clips,
+            LinkGroups = child.LinkGroups,
+            EditGroups = child.EditGroups,
+            AudioTransitions = child.AudioTransitions
+        };
+        if (child.Fps == parent.Fps)
+            content.VideoTransitions = child.VideoTransitions;
+        else
+            VideoTransitionOperations.CopyBetween(child, VideoTransitionOperations.NestedSequence(content, parent.Fps),
+                child.Clips.ToDictionary(clip => clip.Id, clip => clip.Id));
+
+        var assetId = Guid.NewGuid().ToString("N");
+        var asset = new Asset
+        {
+            Id = assetId, Name = child.Name, Source = new MediaSource { Kind = "generated", Uri = "nested:" + assetId },
+            ContainerFormat = "nested", RecommendedDuration = length
+        };
+        project.Assets.Add(asset);
+        foreach (var (kind, clip) in components)
+        {
+            var stream = new StreamInfo
+            {
+                Id = Guid.NewGuid().ToString("N"), Kind = kind, Codec = "nested", Duration = length, NominalFps = child.Fps,
+                Ordinal = kind == "audio" && components.ContainsKey("video") ? 1 : 0,
+                Width = kind == "video" ? child.Width : null, Height = kind == "video" ? child.Height : null,
+                SampleRate = kind == "audio" ? child.MixSampleRate : null, Channels = kind == "audio" ? child.MixChannels : null
+            };
+            asset.Streams.Add(stream);
+            clip.AssetId = assetId;
+            clip.StreamId = stream.Id;
+            clip.AvailableSourceDurationSeconds = length.Seconds;
+            clip.NestedContent = kind == "audio" && components.Count > 1 ? Copy(content) : content;
+            clip.NestedRole = kind;
+            clip.AudioChannelRouting = null;
+            Validate(project, clip);
+        }
+    }
+
     public static void Validate(Project project, Clip outer, int depth = 0, HashSet<string>? ancestors = null)
     {
         if (outer.NestedContent == null) return;
@@ -86,8 +130,10 @@ public static class NestedMediaOperations
         ancestors ??= new HashSet<string>(StringComparer.Ordinal);
         if (!ancestors.Add(outer.AssetId)) throw new InvalidOperationException("Referencia circular en medios anidados.");
         var content = outer.NestedContent;
-        if (content.Clips.Count == 0 || !content.Tracks.Any(t => t.Kind == "video" && content.Clips.Any(c => c.TrackId == t.Id)))
-            throw new InvalidOperationException("El medio anidado necesita al menos un componente visual.");
+        var kind = outer.NestedRole == "audio" ? "audio" : "video";
+        if (!content.Tracks.Any(track => track.Kind == kind && content.Clips.Any(clip => clip.TrackId == track.Id)))
+            throw new InvalidOperationException(kind == "audio" ? "El medio anidado necesita un componente de audio." :
+                "El medio anidado necesita al menos un componente visual.");
         if (content.Tracks.Select(t => t.Id).Distinct(StringComparer.Ordinal).Count() != content.Tracks.Count ||
             content.Clips.Select(c => c.Id).Distinct(StringComparer.Ordinal).Count() != content.Clips.Count)
             throw new InvalidOperationException("Identificadores internos duplicados.");

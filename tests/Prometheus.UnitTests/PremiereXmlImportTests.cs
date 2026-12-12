@@ -1,6 +1,7 @@
 using Prometheus.Core.Model;
 using Prometheus.Core.Primitives;
 using Prometheus.Core.Storage;
+using Prometheus.Core.Timeline;
 
 namespace Prometheus.UnitTests;
 
@@ -111,6 +112,72 @@ public sealed class PremiereXmlImportTests
             Assert.Equal(new Rational(2, 1), Assert.Single(reopened.Sequences[1].Markers).Time);
         }
         finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void AnEmbeddedSequenceCreatesIndependentEditableInstancesAndAnOptionalMontage()
+    {
+        var input = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(input, """
+                <xmeml version="4"><sequence id="parent"><name>Padre</name><rate><timebase>25</timebase></rate>
+                  <media><video><track>
+                    <clipitem><name>Primera</name><start>0</start><end>50</end><in>0</in>
+                      <sequence id="child"><name>Interior</name><rate><timebase>25</timebase></rate>
+                        <media><video><track>
+                          <clipitem><name>Origen</name><start>0</start><end>100</end><file><pathurl>video.mp4</pathurl></file></clipitem>
+                        </track></video></media>
+                      </sequence>
+                    </clipitem>
+                    <clipitem><name>Segunda</name><start>200</start><end>250</end><in>25</in><sequence id="child"/></clipitem>
+                  </track></video></media>
+                </sequence></xmeml>
+                """);
+            var document = PremiereXmlDocument.Read(input);
+            Assert.Equal(new[] { "Padre", "Interior" }, document.SequenceNames);
+            Assert.Equal("Padre", Assert.Single(document.ImportChoices[1].UsedBy));
+            Assert.Single(document.ConvertSequences([0]).Project.Sequences);
+            var result = document.ConvertSequences([0, 1]);
+            Assert.Empty(result.Warnings);
+            var project = result.Project;
+            var parent = project.ActiveSequence!;
+            var original = project.Sequences[1];
+            var outer = parent.Clips.OrderBy(clip => clip.TimelineStart).ToArray();
+            Assert.Equal(Rational.Zero, outer[0].SourceIn);
+            Assert.Equal(Rational.One, outer[1].SourceIn);
+            Assert.NotEqual(outer[0].AssetId, outer[1].AssetId);
+            Assert.Single(project.Assets, asset => asset.Source.Kind == "local");
+            var first = Assert.Single(outer[0].NestedContent!.Clips);
+            var second = Assert.Single(outer[1].NestedContent!.Clips);
+            Assert.NotEqual(first.Id, second.Id);
+            Assert.Equal(first.AssetId, second.AssetId);
+            NestedMediaOperations.SetChildProperties(project, outer[0].Id, first.Id, "Solo la primera", true, 0, 0);
+            Assert.Equal("Solo la primera", first.Name);
+            Assert.Equal("Origen", second.Name);
+            Assert.Equal("Origen", Assert.Single(original.Clips).Name);
+            Assert.Equal(second.Id, Assert.Single(NestedRenderPlan.At(project, 8.5, "video")).Clip.Id);
+        }
+        finally { File.Delete(input); }
+    }
+
+    [Fact]
+    public void CircularNestedReferenceCannotExpandIndefinitely()
+    {
+        var input = Path.GetTempFileName();
+        try
+        {
+            File.WriteAllText(input, """
+                <xmeml version="4"><sequence id="parent"><name>Ciclo</name><rate><timebase>25</timebase></rate>
+                  <media><video><track>
+                    <clipitem><start>0</start><end>25</end><sequence id="parent"/></clipitem>
+                  </track></video></media>
+                </sequence></xmeml>
+                """);
+            var document = PremiereXmlDocument.Read(input);
+            Assert.Contains("referencia circular", Assert.Throws<InvalidDataException>(() => document.ConvertSequence(0)).Message);
+        }
+        finally { File.Delete(input); }
     }
 
     [Theory]

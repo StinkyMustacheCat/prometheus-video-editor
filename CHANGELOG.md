@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.42.0
+
+- Los anidados de Premiere se importan como cápsulas editables desde PRPROJ y XML. Cada aparición tiene sus propios recortes, pistas y clips internos.
+- El selector muestra en qué secuencias se usa cada hija. Puedes abrirla también como un montaje independiente.
+
 ## 3.41.0
 
 - Al importar un PRPROJ o un XML de Premiere puedes elegir una, varias o todas sus secuencias. Cada una se abre como un montaje del mismo proyecto, con una bandeja de medios compartida.

@@ -28,7 +28,31 @@ public sealed class PremiereProjectDocument
         _uniqueObjects = Index(data, "ObjectUID");
     }
 
-    public IReadOnlyList<string> SequenceNames => _sequences.Select(sequence => Name(sequence, "Montaje importado")).ToArray();
+    public IReadOnlyList<string> SequenceNames => _sequences.Select(SequenceName).ToArray();
+
+    public IReadOnlyList<PremiereSequenceChoice> ImportChoices =>
+        PremiereNestedImport.Describe(_sequences, SequenceName, sequence =>
+            TrackGroups(sequence).SelectMany(group => Walk(group.Element("TrackGroup"), "Tracks", "Track"))
+                .Select(track => Resolve(track)?.Element("ClipTrack"))
+                .SelectMany(track => Walk(track?.Element("ClipItems"), "TrackItems", "TrackItem"))
+                .Select(item => ChildSequence(ClipSource(Resolve(item)))).OfType<XElement>());
+
+    private static string SequenceName(XElement node) => Name(node, "Montaje importado");
+
+    private IEnumerable<XElement> TrackGroups(XElement sequence) =>
+        Walk(sequence, "TrackGroups", "TrackGroup").Select(group => Resolve(group.Element("Second"))).OfType<XElement>();
+
+    private XElement? ChildSequence(XElement? source)
+    {
+        var node = Resolve(source?.Element("SequenceSource")?.Element("Sequence"));
+        return node?.Name == "Sequence" && node.Element("TrackGroups") != null ? node : null;
+    }
+
+    private XElement? ClipSource(XElement? item)
+    {
+        var subclip = Resolve(item?.Element("ClipTrackItem")?.Element("SubClip"));
+        return Resolve(Resolve(subclip?.Element("Clip"))?.Element("Clip")?.Element("Source"));
+    }
 
     public static PremiereProjectDocument Read(string file)
     {
@@ -54,16 +78,18 @@ public sealed class PremiereProjectDocument
     public PremiereXmlImport ConvertSequences(IReadOnlyList<int> indexes)
     {
         var assets = new Dictionary<string, Asset>(StringComparer.Ordinal);
+        var nested = new PremiereNestedImport((reader, source, project, sequence, warnings) =>
+            ReadSequence(source, project, sequence, assets, warnings, reader), SequenceName);
         return PremiereSequenceImport.Convert(Path.GetFileNameWithoutExtension(_path), SequenceNames, indexes,
-            (index, project, sequence, warnings) => ReadSequence(_sequences[index], project, sequence, assets, warnings));
+            (index, project, sequence, warnings) => nested.Read(_sequences[index], project, sequence, warnings));
     }
 
     private void ReadSequence(XElement root, Project project, Sequence sequence, Dictionary<string, Asset> assets,
-        HashSet<string> warnings)
+        HashSet<string> warnings, PremiereNestedImport nested)
     {
+        var references = new Dictionary<Clip, XElement>();
         var transitions = new List<(Track Lane, XElement Source)>();
-        var groups = Walk(root, "TrackGroups", "TrackGroup")
-            .Select(item => Resolve(item.Element("Second"))).OfType<XElement>().ToArray();
+        var groups = TrackGroups(root).ToArray();
         var videoGroup = groups.FirstOrDefault(group => group.Name == "VideoTrackGroup");
         var audioGroup = groups.FirstOrDefault(group => group.Name == "AudioTrackGroup");
         if (videoGroup == null && audioGroup == null)
@@ -101,7 +127,7 @@ public sealed class PremiereProjectDocument
                 {
                     var item = Resolve(clipRef);
                     var id = (string?)item?.Attribute("ObjectID");
-                    if (id == null || clips.ContainsKey(id) || ReadClip(item!, lane, project, sequence, assets, warnings) is not { } clip)
+                    if (id == null || clips.ContainsKey(id) || ReadClip(item!, lane, project, sequence, assets, warnings, references) is not { } clip)
                     {
                         warnings.Add("Se omitió un clip sin posición o sin referencia válida.");
                         continue;
@@ -120,12 +146,13 @@ public sealed class PremiereProjectDocument
         if (sequence.Tracks.All(track => track.Kind != "video")) sequence.Tracks.Add(new Track { Name = "V1" });
         if (sequence.Tracks.All(track => track.Kind != "audio")) sequence.Tracks.Add(new Track { Kind = "audio", Name = "A1" });
         RestoreLinks(sequence, root, clips, warnings);
+        nested.Attach(project, sequence, references, warnings);
         foreach (var (lane, source) in transitions) RestoreTransition(project, sequence, lane, source, warnings);
         RestoreMarkers(sequence, root, warnings);
     }
 
     private Clip? ReadClip(XElement item, Track track, Project project, Sequence sequence, Dictionary<string, Asset> assets,
-        HashSet<string> warnings)
+        HashSet<string> warnings, Dictionary<Clip, XElement> references)
     {
         var clipItem = item.Element("ClipTrackItem");
         var placement = clipItem?.Element("TrackItem");
@@ -137,6 +164,23 @@ public sealed class PremiereProjectDocument
         var sourceClip = Resolve(subclip?.Element("Clip"));
         var timing = sourceClip?.Element("Clip");
         var source = Resolve(timing?.Element("Source"));
+        var sourceTime = Math.Max(0, Number(timing, "InPoint") ?? 0);
+        var duration = end.Value - start;
+        if (Number(timing, "OutPoint") is { } sourceOut && sourceOut > sourceTime &&
+            Math.Abs((sourceOut - sourceTime) / (double)duration - 1) > .003)
+            warnings.Add("Los cambios de velocidad de Premiere requieren revisión.");
+        var effects = Resolve(clipItem?.Element("ComponentOwner")?.Element("Components"));
+        if (effects?.Element("ComponentChain")?.Descendants().Any(node => node.Attribute("ObjectRef") != null) == true)
+            warnings.Add("Los efectos, niveles y transformaciones de Premiere requieren revisión.");
+
+        var clip = new Clip { Name = name, TrackId = track.Id, TimelineStart = Time(start), Duration = Time(duration),
+            SourceIn = Time(sourceTime), Enabled = !False(placement.Element("IsEnabled")) && !True(placement.Element("IsDisabled")) };
+        if (ChildSequence(source) is { } child)
+        {
+            references.Add(clip, child);
+            return clip;
+        }
+
         var media = Resolve(source?.Element("MediaSource")?.Element("Media"));
         var path = MediaPath(media);
         if (path == null)
@@ -159,8 +203,6 @@ public sealed class PremiereProjectDocument
         if (kind == "video" && Path.GetExtension(path).ToLowerInvariant() is ".png" or ".jpg" or ".jpeg" or ".webp" or ".bmp")
             kind = "image";
         var stream = asset.Streams.Find(stream => stream.Kind == kind);
-        var sourceTime = Math.Max(0, Number(timing, "InPoint") ?? 0);
-        var duration = end.Value - start;
         if (stream == null)
         {
             var native = Resolve(media?.Element(kind == "audio" ? "AudioStream" : "VideoStream"));
@@ -177,16 +219,10 @@ public sealed class PremiereProjectDocument
         }
         var sourceEnd = Time(sourceTime) + Time(duration);
         if (stream.Duration < sourceEnd) stream.Duration = sourceEnd;
-        if (Number(timing, "OutPoint") is { } sourceOut && sourceOut > sourceTime &&
-            Math.Abs((sourceOut - sourceTime) / (double)duration - 1) > .003)
-            warnings.Add("Los cambios de velocidad de Premiere requieren revisión.");
-        var effects = Resolve(clipItem?.Element("ComponentOwner")?.Element("Components"));
-        if (effects?.Element("ComponentChain")?.Descendants().Any(node => node.Attribute("ObjectRef") != null) == true)
-            warnings.Add("Los efectos, niveles y transformaciones de Premiere requieren revisión.");
-        return new Clip { Name = name, AssetId = asset.Id, StreamId = stream.Id, TrackId = track.Id,
-            TimelineStart = Time(start), Duration = Time(duration), SourceIn = Time(sourceTime),
-            Enabled = !False(placement.Element("IsEnabled")) && !True(placement.Element("IsDisabled")),
-            AudioChannelRouting = kind == "audio" ? Routing(sourceClip, source, stream.Channels, warnings) : null };
+        clip.AssetId = asset.Id;
+        clip.StreamId = stream.Id;
+        clip.AudioChannelRouting = kind == "audio" ? Routing(sourceClip, source, stream.Channels, warnings) : null;
+        return clip;
     }
 
     private AudioChannelRouting? Routing(XElement? sourceClip, XElement? source, int? channelCount, HashSet<string> warnings)
