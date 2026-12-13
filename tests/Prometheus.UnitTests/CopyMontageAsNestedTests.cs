@@ -65,10 +65,11 @@ public sealed class CopyMontageAsNestedTests
             var restored = document.ConvertSequence(0).Project.ActiveSequence!;
             Assert.Equal("Marcador de origen", Assert.Single(restored.Clips.Single(clip => clip.NestedRole == "video").NestedContent!.Markers).Name);
 
+            var existingStart = copy.TimelineStart;
             var otherId = NestedMediaOperations.CopySequenceAsNested(project, source.Id, "Otra aparición", destination.Id, Rational.Time(2));
             var other = destination.Clips.Single(clip => clip.Id == otherId);
             Assert.Equal(Rational.Time(2), other.TimelineStart);
-            Assert.Equal(Rational.Zero, copy.TimelineStart);
+            Assert.Equal(existingStart, copy.TimelineStart);
             Assert.True(destination.Tracks.Single(track => track.Id == other.TrackId).Order >
                 destination.Tracks.Single(track => track.Id == copy.TrackId).Order);
             Assert.Equal(before, JsonSerializer.Serialize(source));
