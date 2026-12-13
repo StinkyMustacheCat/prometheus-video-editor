@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.46.0
+
+- El XML de Premiere conserva la velocidad constante hacia delante, el recorte de origen y el vínculo de audio al importar y exportar.
+
 ## 3.45.0
 
 - Al exportar un PRPROJ puedes elegir varios montajes y abrirlos como secuencias del mismo proyecto de Premiere con sus medios compartidos.

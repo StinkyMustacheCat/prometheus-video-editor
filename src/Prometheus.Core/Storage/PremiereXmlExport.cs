@@ -144,16 +144,18 @@ public static class PremiereXmlExport
             {
                 var (clip, source, id, kind, _, _, channel) = item;
                 var rate = sequence.Fps;
-                var sourceOut = clip.SourceIn + clip.Duration;
-                var start = Frames(clip.TimelineStart, sequence.Fps);
-                var end = Frames(clip.TimelineStart + clip.Duration, sequence.Fps);
-                var mediaIn = Frames(clip.SourceIn, rate);
+                var speed = clip.Speed;
+                var sourceOut = clip.SourceIn + clip.Duration * speed;
+                var start = Frames(clip.TimelineStart, rate);
+                var end = Frames(clip.TimelineStart + clip.Duration, rate);
+                var mediaIn = speed == Rational.One ? Frames(clip.SourceIn, rate) : PremiereXmlTimeRemap.RetimedIn(clip.SourceIn, rate, speed);
                 var mediaOut = mediaIn + end - start;
+                var retimedDuration = Math.Max(Frames(source.Stream.Duration / speed, rate), mediaOut);
                 var node = new XElement("clipitem", new XAttribute("id", id));
                 if (kind == "audio") node.Add(new XAttribute("premiereChannelType", "stereo"));
                 node.Add(new XElement("masterclipid", "master-" + (source.Nested?.Id ?? source.Asset.Id)),
                     new XElement("name", clip.Name), Bool("enabled", clip.Enabled),
-                    new XElement("duration", Math.Max(Frames(source.Stream.Duration, rate), mediaOut)), Rate(rate),
+                    new XElement("duration", retimedDuration), Rate(rate),
                     new XElement("start", start), new XElement("end", end),
                     new XElement("in", mediaIn), new XElement("out", mediaOut),
                     new XElement("pproTicksIn", Frames(clip.SourceIn, new Rational(TicksPerSecond, 1))),
@@ -169,7 +171,10 @@ public static class PremiereXmlExport
                     node.Add(linked.Select(other => new XElement("link", new XElement("linkclipref", other.Id),
                         new XElement("mediatype", other.Kind), new XElement("trackindex", other.Track),
                         new XElement("clipindex", other.Index), other.Kind == "audio" ? new XElement("groupindex", 1) : null)));
-                node.Add(PremiereXmlAdjustments.Write(clip, sequence, source.Stream, warnings));
+                if (speed != Rational.One)
+                    node.Add(PremiereXmlTimeRemap.Write(speed, rate, clip.SourceIn, mediaIn, mediaOut, retimedDuration, kind));
+                var keyOrigin = speed == Rational.One ? clip.SourceIn : new Rational(mediaIn, 1) / rate;
+                node.Add(PremiereXmlAdjustments.Write(clip, sequence, source.Stream, keyOrigin, warnings));
                 return node;
             }
 

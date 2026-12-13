@@ -16,12 +16,12 @@ internal static class PremiereXmlAdjustments
     private const string Opacity = "visual.opacity";
 
     public static void Read(XElement entry, Sequence sequence, StreamInfo stream, Rational keyRate,
-        Clip clip, HashSet<string> warnings, bool fromPremiere)
+        Rational keyOrigin, Clip clip, HashSet<string> warnings, bool fromPremiere)
     {
         var scale = Geometry(sequence, stream, "fit");
         foreach (var filter in entry.Elements("filter"))
         {
-            if (!IsActiveFilter(filter)) continue;
+            if (!IsActiveFilter(filter) || PremiereXmlTimeRemap.IsTimeRemap(filter)) continue;
             var effect = filter.Element("effect");
             if (effect == null) continue;
             var id = effect.Element("effectid")?.Value;
@@ -104,7 +104,7 @@ internal static class PremiereXmlAdjustments
                 }
                 if (UsesCurve(parameter) || UsesCurve(key))
                     Warn(clip, label, "la curva se aproximó con fotogramas clave lineales", warnings);
-                keys[when] = new KeyframePoint { TimeSeconds = (new Rational(when, 1) / keyRate - clip.SourceIn).Seconds,
+                keys[when] = new KeyframePoint { TimeSeconds = (new Rational(when, 1) / keyRate - keyOrigin).Seconds,
                     Value = convert(keyValue + keyOffset) };
             }
             // Adobe represents fixed opacity with a redundant source-frame-zero key.
@@ -114,9 +114,8 @@ internal static class PremiereXmlAdjustments
         }
     }
 
-    public static IEnumerable<XElement> Write(Clip clip, Sequence sequence, StreamInfo stream, HashSet<string> warnings)
+    public static IEnumerable<XElement> Write(Clip clip, Sequence sequence, StreamInfo stream, Rational keyOrigin, HashSet<string> warnings)
     {
-        if (clip.Speed != Rational.One) Warn(clip, "Velocidad", "requiere revisión", warnings);
         foreach (var effect in clip.Effects.Where(effect => effect.Enabled))
             Warn(clip, effect.EffectId, "requiere revisión", warnings);
 
@@ -169,7 +168,7 @@ internal static class PremiereXmlAdjustments
             KeyframeAnimation.Evaluate(clip, target, clip.TimelineStart.Seconds + time, fallback);
         bool DifferentScale(double x, double y) => Math.Abs(x * scale.ScaleX - y * scale.ScaleY) > 1e-8;
         IEnumerable<XElement> KeyNodes(double[] times, Func<double, object> value) =>
-            times.GroupBy(time => PremiereXmlExport.Frames(clip.SourceIn + Rational.Time(time), sequence.Fps))
+            times.GroupBy(time => PremiereXmlExport.Frames(keyOrigin + Rational.Time(time), sequence.Fps))
                 .Select(group => new XElement("keyframe", new XElement("when", group.Key), new XElement("value", value(group.Last()))));
     }
 

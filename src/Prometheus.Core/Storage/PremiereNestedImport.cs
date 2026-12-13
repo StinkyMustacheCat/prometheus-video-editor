@@ -40,7 +40,7 @@ internal sealed class PremiereNestedImport(
             .ToDictionary(item => item.Id, item => item.Group);
         var tracks = parent.Tracks.ToDictionary(track => track.Id);
         var placements = parent.Clips.Where(references.ContainsKey).GroupBy(clip =>
-            (Child: references[clip], Link: groups.GetValueOrDefault(clip.Id) ?? clip.Id, clip.TimelineStart, clip.SourceIn, clip.Duration));
+            (Child: references[clip], Link: groups.GetValueOrDefault(clip.Id) ?? clip.Id, clip.TimelineStart, clip.SourceIn, clip.Duration, clip.Speed));
         var omitted = new HashSet<string>();
         foreach (var placement in placements)
         {
