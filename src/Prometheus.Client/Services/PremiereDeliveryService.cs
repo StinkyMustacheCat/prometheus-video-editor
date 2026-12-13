@@ -26,20 +26,23 @@ public sealed record PremiereDeliveryResult(IReadOnlyList<string> Projects, IRea
 public static class PremiereDeliveryService
 {
     public static Task<PremiereDeliveryResult> WriteAsync(Project source, string? sourcePath, string destination,
-        IReadOnlyList<int> indexes, PremiereDeliveryOptions options, IProgress<string>? progress, CancellationToken cancellation) =>
+        IReadOnlyList<int> indexes, PremiereDeliveryOptions options, IProgress<string>? progress, CancellationToken cancellation,
+        bool overwrite = true) =>
         WriteAsync(source, sourcePath, destination, indexes, options, progress, cancellation,
             (project, path, settings, media) => PremiereRenderService.PrepareAsync(project, sourcePath, path,
-                settings, progress, cancellation, media));
+                settings, progress, cancellation, media), overwrite);
 
     internal static async Task<PremiereDeliveryResult> WriteAsync(Project source, string? sourcePath, string destination,
         IReadOnlyList<int> indexes, PremiereDeliveryOptions options, IProgress<string>? progress, CancellationToken cancellation,
-        Func<Project, string, PremiereRenderOptions, string, Task<IReadOnlyList<string>>> render)
+        Func<Project, string, PremiereRenderOptions, string, Task<IReadOnlyList<string>>> render, bool overwrite = true)
     {
         destination = Path.GetFullPath(destination);
         var extension = Path.GetExtension(destination);
         var native = extension.Equals(".prproj", StringComparison.OrdinalIgnoreCase);
         if (!native && !extension.Equals(".xml", StringComparison.OrdinalIgnoreCase))
             throw new IOException("El archivo de entrega debe terminar en .xml o .prproj.");
+        if (!overwrite && File.Exists(destination))
+            throw new IOException("El archivo de salida ya existe.");
         var selected = indexes.Distinct().Order().ToArray();
         if (selected.Length == 0 || selected.Any(index => index < 0 || index >= source.Sequences.Count))
             throw new ArgumentException("Selecciona al menos un montaje disponible.", nameof(indexes));
@@ -105,7 +108,7 @@ public static class PremiereDeliveryService
             foreach (var (stage, path) in pending.OrderBy(item => item.Final.Equals(destination, StringComparison.OrdinalIgnoreCase)))
             {
                 var primary = path.Equals(destination, StringComparison.OrdinalIgnoreCase);
-                File.Move(stage, path, overwrite: primary);
+                File.Move(stage, path, overwrite: primary && overwrite);
                 if (!primary) published.Add(path);
             }
         }

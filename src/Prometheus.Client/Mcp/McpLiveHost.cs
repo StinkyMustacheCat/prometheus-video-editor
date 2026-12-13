@@ -21,6 +21,9 @@ internal sealed class McpLiveHost : IDisposable
     private readonly McpChangeService _changes;
     private readonly McpExportService _export;
     private readonly McpMediaWorkService _mediaWork;
+    private readonly McpPremiereService _premiere;
+    public bool HasPremiereDelivery => _premiere.IsExporting;
+    public Task CancelPremiereDeliveryAsync() => _premiere.CancelActiveAsync();
     private readonly CancellationTokenSource _stop = new();
     private readonly HashSet<Guid> _sessions = new();
     private Task? _loop;
@@ -34,6 +37,7 @@ internal sealed class McpLiveHost : IDisposable
         _changes = new McpChangeService(controller);
         _export = new McpExportService(controller);
         _mediaWork = new McpMediaWorkService(controller);
+        _premiere = new McpPremiereService(controller);
     }
 
     public void Start()
@@ -46,6 +50,7 @@ internal sealed class McpLiveHost : IDisposable
     {
         _mediaWork.CancelAll();
         _stop.Cancel();
+        await _premiere.CancelActiveAsync();
         if (_loop != null) await _loop;
         if (_failureLoop != null) await _failureLoop;
         _stop.Dispose();
@@ -95,6 +100,19 @@ internal sealed class McpLiveHost : IDisposable
                         });
                         response = await operation;
                     }
+                    else if (tool == "premiere_interchange")
+                    {
+                        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
+                        deadline.CancelAfter(TimeSpan.FromSeconds(40));
+                        var operation = await Dispatcher.UIThread.InvokeAsync<Task<object>>(() =>
+                        {
+                            EnsureToolAvailable(tool, args);
+                            deadline.Token.ThrowIfCancellationRequested();
+                            return ProjectHistory.WithOrigin(client, () => _premiere.ExecuteAsync(args, deadline.Token));
+                        });
+                        response = await operation;
+                        await Dispatcher.UIThread.InvokeAsync(() => LogMessage?.Invoke(tool + " · correcto"));
+                    }
                     else if (tool == "export_sequence")
                     {
                         var operation = await Dispatcher.UIThread.InvokeAsync<Task<object>>(() =>
@@ -126,11 +144,17 @@ internal sealed class McpLiveHost : IDisposable
                 using var pipe = new NamedPipeServerStream(PipeName + "-ExportFailures", PipeDirection.Out, 1,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(stopping);
-                var notices = await Dispatcher.UIThread.InvokeAsync(() => _controller.ExportQueue.Failures.Select(failure => new
-                {
-                    event_id = failure.EventId, job_id = failure.JobId, revision = failure.Revision,
-                    failed_utc = failure.FailedUtc
-                }).ToArray());
+                var notices = await Dispatcher.UIThread.InvokeAsync(() => _controller.ExportQueue.Failures.Select(failure =>
+                    failure.OutputPath == null ? (object)new
+                    {
+                        event_id = failure.EventId, job_id = failure.JobId, revision = failure.Revision,
+                        failed_utc = failure.FailedUtc
+                    } : new
+                    {
+                        event_id = failure.EventId, job_id = failure.JobId, revision = failure.Revision,
+                        failed_utc = failure.FailedUtc, kind = "premiere", output_path = failure.OutputPath,
+                        error = failure.Error
+                    }).ToArray());
                 using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true);
                 await writer.WriteLineAsync(JsonSerializer.Serialize(notices).AsMemory(), stopping);
                 await writer.FlushAsync(stopping);
@@ -196,7 +220,8 @@ internal sealed class McpLiveHost : IDisposable
         if (tool is "client_connected" or "get_state" or "inspect_clip" or "get_catalog" ||
             tool == "media_analysis" && operation is ("status" or "cancel") ||
             tool == "export_sequence" && operation is ("status" or "cancel" or "list" or "failures" or "ack_failure") ||
-            tool == "project_file" && operation == "recoveries") return;
+            tool == "project_file" && operation == "recoveries" ||
+            tool == "premiere_interchange" && operation is ("inspect" or "status" or "cancel")) return;
         _controller.AnalysisWork.EnsureIdle();
     }
 
@@ -276,7 +301,7 @@ internal sealed class McpLiveHost : IDisposable
             "all" => new { effects, transitions, constants, actions, editor_actions = editorActions,
                 supported_tools = new[] { "get_state", "inspect_clip", "get_catalog", "mgt_guide",
                     "evaluate_changelist", "apply_changelist", "editor_action", "editor_history",
-                    "capture_frame", "project_file", "export_sequence", "media_analysis" },
+                    "capture_frame", "project_file", "export_sequence", "media_analysis", "premiere_interchange" },
                 dependencies = RuntimeDependencies.Describe(),
                 analysis = new { whisper = WhisperTranscriptionService.IsAvailable, sam_seed = Sam2Bridge.IsAvailable,
                     sam_track = Sam2VideoBridge.IsAvailable, silence = true, alpha_proxy = true } },

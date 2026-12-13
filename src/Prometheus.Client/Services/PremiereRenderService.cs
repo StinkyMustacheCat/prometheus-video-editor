@@ -71,7 +71,14 @@ public static class PremiereRenderService
             sequence.MarkOutSeconds = range.End.Seconds;
             var path = Path.Combine(folder, $"{++count:000} {name}" + SequenceExportService.Extension(format));
             progress?.Report($"Renderizando {count} de {total} · {name}");
-            await render(project, path, format, cancellation);
+            try
+            {
+                await render(project, path, format, cancellation);
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                throw new InvalidOperationException($"No se pudo renderizar {name} en «{sequence.Name}». {error.Message}", error);
+            }
             cancellation.ThrowIfCancellationRequested();
             return path;
         }

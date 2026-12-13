@@ -13,7 +13,8 @@ internal sealed record ExportQueueJob(string Id, string OutputPath, string Proje
     string State = "prepared", string? Error = null, DateTime? FinishedUtc = null,
     ExportEncoder? Encoder = null, int ReusedVideoFrames = 0);
 
-internal sealed record ExportQueueFailure(string EventId, string JobId, int Revision, DateTime FailedUtc, string Error);
+internal sealed record ExportQueueFailure(string EventId, string JobId, int Revision, DateTime FailedUtc, string Error,
+    string? OutputPath = null);
 
 internal sealed record ExportQueueIndex(List<ExportQueueJob> Jobs, List<ExportQueueFailure> Failures)
 {

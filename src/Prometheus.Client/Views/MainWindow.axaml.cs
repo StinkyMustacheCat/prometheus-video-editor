@@ -182,7 +182,7 @@ public partial class MainWindow : Window
             finally { _closePromptOpen = false; }
             return;
         }
-        if (_projectController.ExportQueue.HasActiveWork || _projectController.Prerender.Busy)
+        if (_projectController.ExportQueue.HasActiveWork || _projectController.Prerender.Busy || _mcpHost?.HasPremiereDelivery == true)
         {
             e.Cancel = true;
             if (_closingExportQueue) return;
@@ -190,7 +190,9 @@ public partial class MainWindow : Window
             try
             {
                 await _projectController.Prerender.CloseAsync();
-                await _projectController.ExportQueue.SuspendAsync();
+                var suspend = _projectController.ExportQueue.SuspendAsync();
+                if (_mcpHost != null) await _mcpHost.CancelPremiereDeliveryAsync();
+                await suspend;
                 Close();
             }
             finally { _closingExportQueue = false; }

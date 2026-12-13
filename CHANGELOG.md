@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.52.0
+
+- MCP puede inspeccionar XML y PRPROJ con secuencias, anidados recomendados, advertencias y medios faltantes. También puede importar la selección y exportar uno o varios montajes con las opciones del editor.
+- Las entregas a Premiere por MCP se ejecutan en segundo plano. El puente informa los fallos con su causa y la ruta de salida.
+
 ## 3.51.0
 
 - El menú contextual de un montaje permite copiarlo como medio anidado a otro montaje o a uno nuevo. La cápsula reutiliza los medios del proyecto, conserva sus cortes y se puede editar de forma independiente.

@@ -38,7 +38,7 @@ public static async Task Main()
                         requested.GetString() is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25"
                             ? requested.GetString()! : "2025-11-25",
                     capabilities = new { tools = new { listChanged = false }, logging = new { } },
-                    instructions = "Para crear o adaptar una animación MGT, llama una vez a mgt_guide con los temas del encargo y su destino. El destino predeterminado es el motor en vivo de Prometheus.",
+                    instructions = "Para crear o adaptar una animación MGT, llama una vez a mgt_guide con los temas del encargo y su destino. El destino predeterminado es el motor en vivo de Prometheus. Para abrir o entregar XML y PRPROJ usa premiere_interchange.",
                     serverInfo = new { name = "prometheus-v3-2", version = Version }
                 }),
                 "ping" => Result(id, new { }),
@@ -105,8 +105,10 @@ static async Task ReportExportFailuresAsync(Func<bool> enabled, CancellationToke
                     foreach (var notice in notices.RootElement.EnumerateArray())
                     {
                         if (notice.GetProperty("event_id").GetString() is not { } key || sent.Contains(key)) continue;
+                        var logger = notice.TryGetProperty("kind", out var kind) && kind.GetString() == "premiere"
+                            ? "prometheus.premiere" : "prometheus.export_queue";
                         await WriteMessageAsync(new { jsonrpc = "2.0", method = "notifications/message",
-                            @params = new { level = "error", logger = "prometheus.export_queue", data = notice } }, cancellation);
+                            @params = new { level = "error", logger, data = notice } }, cancellation);
                         sent.Add(key);
                         break;
                     }
@@ -248,6 +250,22 @@ static readonly (string name, string description, object inputSchema)[] Tools =
             points = new { type = "array", items = Schema(new { x = new { type = "number", minimum = 0, maximum = 1 },
                 y = new { type = "number", minimum = 0, maximum = 1 }, positive = new { type = "boolean" } }, ["x", "y"]) }
         }, ["operation"])),
+    ("premiere_interchange", "Inspecciona o importa XML y PRPROJ de Premiere. Exporta montajes del proyecto activo en segundo plano y devuelve un job_id para status o cancel. Los fallos se notifican automáticamente.",
+        Schema(new { operation = new { type = "string", @enum = new[] { "inspect", "import", "export", "status", "cancel" } },
+            file_path = new { type = "string", description = "Ruta absoluta a XML o PRPROJ para inspect o import." },
+            sequence_indexes = new { type = "array", minItems = 1, items = new { type = "integer", minimum = 0 },
+                description = "Índices de inspect. Al omitirlos, se seleccionan las secuencias principales recomendadas." },
+            discard_unsaved = new { type = "boolean", description = "Permite que import reemplace el proyecto activo con cambios sin guardar." },
+            output_path = new { type = "string", description = "Ruta absoluta a .xml o .prproj para export." },
+            sequence_ids = new { type = "array", minItems = 1, items = new { type = "string" },
+                description = "IDs devueltos por get_state (scope project). Predeterminado: montaje activo." },
+            expected_project_id = new { type = "string" }, expected_revision = new { type = "integer" },
+            transitions = new { type = "string", @enum = new[] { "keep_and_render", "keep", "cuts", "render" }, @default = "keep_and_render" },
+            nested = new { type = "string", @enum = new[] { "editable", "render" }, @default = "editable" },
+            render_mgt = new { type = "boolean", @default = true },
+            subtitles = new { type = "boolean", description = "Guarda un SRT por montaje en la entrega XML." },
+            collect_media = new { type = "boolean" }, overwrite = new { type = "boolean" },
+            job_id = new { type = "string" } }, ["operation"])),
     ("export_sequence", "Prepara trabajos sin ejecutarlos, inicia la cola persistente y consulta fallos de exportación MP4, MOV o WAV.",
         Schema(new { operation = new { type = "string", @enum = new[] { "preflight", "prepare", "run_queue", "list",
                 "start", "resume", "status", "retry", "cancel", "remove", "failures", "ack_failure" } },

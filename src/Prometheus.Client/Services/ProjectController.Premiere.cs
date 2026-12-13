@@ -11,6 +11,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Prometheus.Core.Model;
+using Prometheus.Core.Preflight;
 using Prometheus.Core.Storage;
 using Prometheus.Core.Timeline;
 
@@ -32,16 +33,7 @@ public partial class ProjectController
             });
             if (files.Count == 0) return;
             var path = files[0].TryGetLocalPath() ?? throw new IOException("Selecciona un archivo local.");
-            var document = await Task.Run<(IReadOnlyList<PremiereSequenceChoice> Choices, Func<IReadOnlyList<int>, PremiereXmlImport> Convert)>(() =>
-            {
-                if (string.Equals(Path.GetExtension(path), ".prproj", StringComparison.OrdinalIgnoreCase))
-                {
-                    var native = PremiereProjectDocument.Read(path);
-                    return (native.ImportChoices, native.ConvertSequences);
-                }
-                var interchange = PremiereXmlDocument.Read(path);
-                return (interchange.ImportChoices, interchange.ConvertSequences);
-            });
+            var document = await Task.Run(() => PremiereImportService.Read(path));
             VerifyOpen(guard);
             var choices = document.Choices;
             var indexes = choices.Count == 1 ? [0] : await ChoosePremiereSequencesAsync(choices);
@@ -52,42 +44,37 @@ public partial class ProjectController
             guard = AfterOpenConsent(guard);
 
             ReportStatus(multiple ? "Importando montajes de Premiere…" : "Importando montaje de Premiere…");
-            var result = await Task.Run(() => document.Convert(indexes));
-            var warnings = result.Warnings.ToList();
-            foreach (var asset in result.Project.Assets)
-            {
-                var mediaPath = asset.EffectiveLocator?.Path;
-                if (mediaPath == null || !File.Exists(mediaPath)) continue;
-                try
-                {
-                    var probe = await LocalMediaService.ProbeAsync(mediaPath);
-                    ProjectMediaRecovery.Relink(result.Project, asset, mediaPath, probe);
-                    asset.PresentationOrigin = probe.PresentationOrigin;
-                    foreach (var stream in asset.Streams)
-                    {
-                        var match = probe.Streams.FirstOrDefault(item => item.Kind == stream.Kind && item.Ordinal == stream.Ordinal);
-                        if (match == null) continue;
-                        stream.PtsOrigin = match.PtsOrigin;
-                        stream.PixelFormat = match.PixelFormat;
-                    }
-                }
-                catch (Exception error) when (error is IOException or System.Text.Json.JsonException or InvalidDataException or
-                    TimeoutException or ArgumentException or NotSupportedException or InvalidOperationException or UnauthorizedAccessException)
-                {
-                    warnings.Add($"«{asset.Name}» requiere revisar el medio de origen. {error.Message}");
-                }
-            }
+            var result = await document.PrepareAsync(indexes);
 
             VerifyOpen(guard);
             if (!await AdoptWithDialogAsync(result.Project, null, path, null, recoveredVersion: false,
                     expected: guard, imported: true)) return;
-            if (warnings.Count > 0)
-                await ShowPremiereWarningsAsync(warnings);
+            if (result.Warnings.Count > 0)
+                await ShowPremiereWarningsAsync(result.Warnings);
         }
         catch (Exception error)
         {
             ReportStatus("Error al importar desde Premiere: " + error.Message);
         }
+    }
+
+    internal async Task<(PremiereXmlImport Import, PreflightReport Preflight, int Recovered)> ImportPremiereWithoutDialogAsync(
+        string path, int[]? indexes, bool discardUnsaved, CancellationToken cancellation)
+    {
+        if (IsDirty && !discardUnsaved)
+            throw new InvalidOperationException("Hay cambios sin guardar; guarda o indica discard_unsaved.");
+        var guard = BeginOpen();
+        var document = await Task.Run(() => PremiereImportService.Read(path), cancellation);
+        var result = await document.PrepareAsync(indexes ?? document.RecommendedIndexes, cancellation);
+        ProjectRecoveryStore.ResolveRelativeMedia(result.Project, path);
+        var recovered = await MediaRelinkService.RecoverAsync(result.Project, path, cancellation: cancellation);
+        var preflight = PreflightAuditor.Audit(result.Project, Path.GetDirectoryName(path), autoPurgeOrphans: false);
+        cancellation.ThrowIfCancellationRequested();
+        VerifyOpen(guard);
+        AdoptProject(result.Project, null, path, recoveryFile: null, dirty: true);
+        RecordAction("Importar de otro editor", $"{result.Project.Sequences.Count} montaje(s)");
+        ReportStatus($"{result.Project.Sequences.Count} montaje(s) importados · guarda el nuevo proyecto Prometheus");
+        return (result, preflight, recovered.Count);
     }
 
     public async Task ExportToEditorAsync()

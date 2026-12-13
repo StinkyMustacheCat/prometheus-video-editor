@@ -182,6 +182,18 @@ internal sealed class ExportQueueService : IDisposable
         if (!hasCheckpoint) RemoveSnapshot(id);
     }
 
+    internal void AddPremiereFailure(ExportQueueFailure failure)
+    {
+        var next = _index with { Failures = [.. Failures, failure] };
+        if (AvailabilityError == null)
+        {
+            try { Commit(next); return; }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { ReportStorageError(error); }
+        }
+        // The live bridge can still report this failure if the index is unavailable.
+        _index = next;
+    }
+
     internal bool Acknowledge(string eventId)
     {
         EnsureAvailable();
@@ -193,6 +205,7 @@ internal sealed class ExportQueueService : IDisposable
 
     internal void BeginInline(string destination)
     {
+        if (_suspended) throw new InvalidOperationException("El editor se está cerrando.");
         if (IsRendering) throw new InvalidOperationException("Ya hay una exportación en curso.");
         destination = Path.GetFullPath(destination);
         EnsureDestinationFree(destination);

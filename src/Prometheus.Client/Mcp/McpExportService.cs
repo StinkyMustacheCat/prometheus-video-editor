@@ -115,7 +115,8 @@ internal sealed class McpExportService(ProjectController controller)
         failures = Queue.Failures.Take(100).Select(failure => new
         {
             event_id = failure.EventId, job_id = failure.JobId, revision = failure.Revision,
-            failed_utc = failure.FailedUtc, error = failure.Error
+            failed_utc = failure.FailedUtc, error = failure.Error,
+            kind = failure.OutputPath == null ? "sequence" : "premiere", output_path = failure.OutputPath
         }).ToArray() };
 
     private static string JobId(JsonElement args) =>

@@ -6,7 +6,7 @@ Ejecuta `Configure-Mcp.ps1` desde la carpeta del portable para generar los ejemp
 
 El puente y el editor deben ejecutarse con el mismo usuario de Windows. Si Windows deniega el canal, comprueba primero que no se esté ejecutando uno como administrador y otro como usuario normal. La restricción de usuario del canal se conserva.
 
-Herramientas expuestas: `get_state`, `inspect_clip`, `get_catalog`, `evaluate_changelist`, `apply_changelist`, `editor_action`, `editor_history`, `capture_frame`, `project_file`, `media_analysis`, `export_sequence` y `mgt_guide`.
+Herramientas expuestas: `get_state`, `inspect_clip`, `get_catalog`, `evaluate_changelist`, `apply_changelist`, `editor_action`, `editor_history`, `capture_frame`, `project_file`, `media_analysis`, `export_sequence`, `premiere_interchange` y `mgt_guide`.
 
 Consulta `get_catalog` para conocer las operaciones y parámetros exactos de la versión. La edición usa evaluación previa y aplicación del plan; valida el resultado antes de guardar o exportar. La herramienta de estado permite limitar el contexto por rango, según su esquema. Las transcripciones, medios, rutas y capturas pueden contener información privada: compártelos solo con el cliente elegido.
 
@@ -35,6 +35,16 @@ Las guías integradas se basan en los prompts que utiliza MGT 1.9.0 y en los con
 - `status`, `cancel`, `retry` y `remove` usan `job_id`. Al reabrir el editor, el trabajo que se estaba ejecutando aparece como `interrupted`. Un MP4 recuperable puede continuar desde los tramos guardados. Usa `retry` para ese trabajo y `run_queue` para continuar con el resto.
 - Durante una sesión MCP inicializada, el puente envía un mensaje `notifications/message` de nivel `error` por cada fallo pendiente. El aviso incluye `event_id` y `job_id`. El puente envía el aviso por su cuenta. El cliente decide cómo mostrarlo o si activa un agente.
 - `failures` devuelve la causa de los avisos pendientes y `ack_failure` con `event_id` los marca como revisados. Puedes consultarlos al reconectar. Los trabajos completados y los cancelados se consultan desde la cola.
+
+## Intercambio con Premiere
+
+Usa `premiere_interchange` con rutas absolutas:
+
+- `inspect` recibe `file_path` (.xml o .prproj) y lista los índices, los montajes que usan cada secuencia hija, la selección recomendada, las advertencias de conversión y los medios faltantes. Si indicas `sequence_indexes`, las advertencias se calculan para esa selección.
+- `import` abre las secuencias de `sequence_indexes` como montajes de un proyecto Prometheus nuevo. Al omitir los índices, usa las secuencias principales recomendadas. Devuelve avisos y medios pendientes de reenlace. Usa `project_file` para guardar el proyecto resultante. Los cambios sin guardar requieren `discard_unsaved: true`.
+- `export` recibe `output_path` (.xml o .prproj) y `sequence_ids` obtenidos con `get_state` en `scope: "project"`. Puedes enviar `expected_project_id` y `expected_revision` para asegurar la selección. Las opciones de entrega son `transitions` (mantener y renderizar, mantener, cortes o renderizar), `nested` (editable o renderizado), `render_mgt`, `collect_media` y `subtitles` (SRT en XML). Para reemplazar el archivo principal se requiere `overwrite: true`.
+- `export` devuelve un `job_id`. Usa ese ID con `status` para ver el resultado, incluidas las rutas entregadas y las advertencias, o con `cancel` para detener el trabajo. La entrega sigue en el editor si el cliente MCP se desconecta.
+- Si falla una entrega, el puente emite `notifications/message` con el registrador `prometheus.premiere`, el identificador del aviso, la ruta y la causa. El cliente decide si muestra el evento o despierta a un agente. Puedes recuperar los fallos pendientes con `export_sequence` → `failures` y confirmarlos con `ack_failure`.
 
 ## Proxy con alfa
 

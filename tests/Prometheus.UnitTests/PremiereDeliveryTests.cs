@@ -89,6 +89,30 @@ public sealed class PremiereDeliveryTests
     }
 
     [Fact]
+    public async Task DeliveryWithoutOverwritePreservesAFileCreatedDuringRender()
+    {
+        var root = Directory.CreateTempSubdirectory("premiere-delivery-collision-");
+        try
+        {
+            var destination = Path.Combine(root.FullName, "Entrega.xml");
+            var project = ProjectStore.CreateNew();
+            await Assert.ThrowsAsync<IOException>(() => PremiereDeliveryService.WriteAsync(project, null, destination, [0],
+                new(PremiereTransitionDelivery.Render, true, false, false, false), null, default,
+                (_, _, _, folder) =>
+                {
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllBytes(Path.Combine(folder, "render.mov"), [1]);
+                    File.WriteAllText(destination, "Otra entrega");
+                    return Task.FromResult<IReadOnlyList<string>>([]);
+                }, overwrite: false));
+
+            Assert.Equal("Otra entrega", File.ReadAllText(destination));
+            Assert.Equal([destination], Directory.GetFileSystemEntries(root.FullName));
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
+    [Fact]
     public async Task FailedPreparationKeepsPriorDeliveryAndRemovesOwnedFiles()
     {
         var root = Directory.CreateTempSubdirectory("premiere-delivery-failed-");
