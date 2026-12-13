@@ -40,20 +40,24 @@ public sealed class PremiereXmlTimeRemapTests
             KeyframeAnimation.Set(montage.Clips[0], "visual.opacity", 4.4, .4);
 
             var package = PremiereXmlExport.Create(project, null);
-            Assert.Empty(package.Warnings);
+            var alignedIn = new Rational(121 * denominator / numerator, 30) * speed;
+            if (alignedIn != sourceIn)
+                Assert.Contains("ajusta el recorte", Assert.Single(package.Warnings));
+            else
+                Assert.Empty(package.Warnings);
             var nodes = package.Document.Descendants("clipitem").ToArray();
             Assert.Equal(3, nodes.Length);
             Assert.All(nodes, item =>
             {
-                Assert.Equal(254016000000L * 121 / 30, (long)item.Element("pproTicksIn")!);
-                Assert.Equal(254016000000L * 151 / 30, (long)item.Element("pproTicksOut")!);
+                Assert.Equal(254016000000L * alignedIn.N / alignedIn.D, (long)item.Element("pproTicksIn")!);
+                Assert.Equal(254016000000L * alignedIn.N / alignedIn.D + 254016000000L, (long)item.Element("pproTicksOut")!);
                 Assert.Equal((int)item.Element("end")! - (int)item.Element("start")!,
                     (int)item.Element("out")! - (int)item.Element("in")!);
                 var graph = item.Descendants("parameter").Single(p => p.Element("parameterid")?.Value == "graphdict");
                 var key = graph.Elements("keyframe").Single(k => k.Element("speedkfin") != null);
-                Assert.Equal(121, (decimal)key.Element("value")!);
-                item.Element("pproTicksIn")!.Remove();
-                item.Element("pproTicksOut")!.Remove();
+                Assert.Equal((decimal)alignedIn.N * 30 / alignedIn.D, (decimal)key.Element("value")!);
+                var last = graph.Elements("keyframe").Single(k => k.Element("speedkfout") != null);
+                Assert.Equal((decimal)numerator / denominator, (decimal)last.Element("value")! / (long)last.Element("when")!);
             });
 
             var interchange = Path.Combine(folder.FullName, "Roundtrip.xml");
@@ -73,6 +77,15 @@ public sealed class PremiereXmlTimeRemapTests
             Assert.Contains(restored.Clips, clip => clip.AudioChannelRouting == new AudioChannelRouting(0, 1));
             var resultPicture = restored.Clips.Single(clip => clip.KeyframeTracks.Count > 0);
             Assert.Equal([0, .4], resultPicture.KeyframeTracks.Single().Points.Select(point => point.TimeSeconds));
+
+            foreach (var node in nodes)
+            {
+                node.Element("pproTicksIn")!.Remove();
+                node.Element("pproTicksOut")!.Remove();
+            }
+            package.Document.Save(interchange);
+            var fallback = PremiereXmlDocument.Read(interchange).ConvertSequence(0);
+            Assert.All(fallback.Project.ActiveSequence!.Clips, clip => Assert.Equal(alignedIn, clip.SourceIn));
 
             var variable = package.Document.Descendants("parameter").Where(p => p.Element("parameterid")?.Value == "variablespeed");
             foreach (var parameter in variable) parameter.SetElementValue("value", 1);

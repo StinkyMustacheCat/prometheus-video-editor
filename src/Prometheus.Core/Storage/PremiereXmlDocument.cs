@@ -181,8 +181,8 @@ public sealed class PremiereXmlDocument
         var child = ChildSequence(entry.Element("sequence"));
         var sourceRate = ReadRate(entry) ?? ReadRate(file) ?? ReadRate(child) ?? sequenceRate;
         var duration = AtFrame(end.Value - start.Value, sequenceRate);
-        var speed = PremiereXmlTimeRemap.Read(entry, name, sourceRate, warnings, out var graphSourceIn);
-        var sourceIn = Number(entry, "pproTicksIn") is >= 0 and var ticks
+        var speed = PremiereXmlTimeRemap.Read(entry, name, sourceRate, warnings, out var graphSourceIn, out var exactSourceIn);
+        var sourceIn = exactSourceIn ? graphSourceIn!.Value : Number(entry, "pproTicksIn") is >= 0 and var ticks
             ? new Rational(ticks, PremiereTicksPerSecond)
             : graphSourceIn ?? AtFrame(Math.Max(0, Number(entry, "in") ?? 0), sourceRate) * speed;
         var transitionOffset = AtFrame(headAdvance, sequenceRate);

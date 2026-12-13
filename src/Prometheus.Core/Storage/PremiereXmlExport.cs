@@ -150,6 +150,12 @@ public static class PremiereXmlExport
                 var end = Frames(clip.TimelineStart + clip.Duration, rate);
                 var mediaIn = speed == Rational.One ? Frames(clip.SourceIn, rate) : PremiereXmlTimeRemap.RetimedIn(clip.SourceIn, rate, speed);
                 var mediaOut = mediaIn + end - start;
+                var tickRate = new Rational(TicksPerSecond, 1);
+                var sourceInTicks = Frames(clip.SourceIn, tickRate);
+                var alignedIn = speed == Rational.One ? clip.SourceIn : new Rational(mediaIn, 1) * speed / rate;
+                var alignedInTicks = Frames(alignedIn, tickRate);
+                if (sourceInTicks != alignedInTicks)
+                    warnings.Add($"«{clip.Name}» ajusta el recorte a la cuadrícula del XML de Premiere para mantener la velocidad y el vínculo de audio.");
                 var retimedDuration = Math.Max(Frames(source.Stream.Duration / speed, rate), mediaOut);
                 var node = new XElement("clipitem", new XAttribute("id", id));
                 if (kind == "audio") node.Add(new XAttribute("premiereChannelType", "stereo"));
@@ -158,8 +164,8 @@ public static class PremiereXmlExport
                     new XElement("duration", retimedDuration), Rate(rate),
                     new XElement("start", start), new XElement("end", end),
                     new XElement("in", mediaIn), new XElement("out", mediaOut),
-                    new XElement("pproTicksIn", Frames(clip.SourceIn, new Rational(TicksPerSecond, 1))),
-                    new XElement("pproTicksOut", Frames(sourceOut, new Rational(TicksPerSecond, 1))),
+                    new XElement("pproTicksIn", alignedInTicks),
+                    new XElement("pproTicksOut", Frames(alignedIn + clip.Duration * speed, tickRate)),
                     source.Nested is { } child
                         ? emittedChildren.Add(child.Id) ? WriteSequence(child.Montage, child.Id, depth + 1)
                             : new XElement("sequence", new XAttribute("id", child.Id))
@@ -172,7 +178,7 @@ public static class PremiereXmlExport
                         new XElement("mediatype", other.Kind), new XElement("trackindex", other.Track),
                         new XElement("clipindex", other.Index), other.Kind == "audio" ? new XElement("groupindex", 1) : null)));
                 if (speed != Rational.One)
-                    node.Add(PremiereXmlTimeRemap.Write(speed, rate, clip.SourceIn, mediaIn, mediaOut, retimedDuration, kind));
+                    node.Add(PremiereXmlTimeRemap.Write(speed, sourceInTicks, alignedInTicks, mediaIn, mediaOut, retimedDuration, kind));
                 var keyOrigin = speed == Rational.One ? clip.SourceIn : new Rational(mediaIn, 1) / rate;
                 node.Add(PremiereXmlAdjustments.Write(clip, sequence, source.Stream, keyOrigin, warnings));
                 return node;

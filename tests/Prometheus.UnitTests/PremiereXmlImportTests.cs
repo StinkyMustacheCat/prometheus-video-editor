@@ -295,7 +295,7 @@ public sealed class PremiereXmlImportTests
                 """);
             var result = PremiereXmlDocument.Read(input).ConvertSequence(0);
             var clip = Assert.Single(result.Project.ActiveSequence!.Clips);
-            Assert.Empty(result.Warnings);
+            Assert.Single(result.Warnings, warning => warning.Contains("manijas Bézier"));
             Assert.Equal(.6, clip.Visual.AnchorX, 6);
             Assert.Equal(.43, clip.Visual.AnchorY, 6);
             Assert.Equal(.79, clip.Visual.Opacity, 6);

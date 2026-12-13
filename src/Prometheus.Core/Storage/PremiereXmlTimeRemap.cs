@@ -9,9 +9,10 @@ internal static class PremiereXmlTimeRemap
 {
     public static bool IsTimeRemap(XElement filter) => filter.Element("effect")?.Element("effectid")?.Value == "timeremap";
 
-    public static Rational Read(XElement entry, string name, Rational rate, HashSet<string> warnings, out Rational? sourceIn)
+    public static Rational Read(XElement entry, string name, Rational rate, HashSet<string> warnings, out Rational? sourceIn, out bool exactSourceIn)
     {
         sourceIn = null;
+        exactSourceIn = false;
         var filters = entry.Elements("filter").Where(filter => IsTimeRemap(filter) && PremiereXmlAdjustments.IsActiveFilter(filter)).ToArray();
         if (filters.Length == 0) return Rational.One;
         if (filters.Length != 1 || !TryReadConstant(filters[0], out var speed))
@@ -24,6 +25,14 @@ internal static class PremiereXmlTimeRemap
         var first = graph?.Elements("keyframe").FirstOrDefault(key => IsTrue(key.Element("speedkfin")));
         if (TryReadDecimal(first?.Element("value"), out var sourceFrame) && sourceFrame >= 0)
             sourceIn = AsRat(sourceFrame) / rate;
+        var original = graph?.Elements("appspecificdata").FirstOrDefault(node =>
+            node.Element("appname")?.Value == "Prometheus")?.Element("data")?.Element("sourceinticks");
+        if (long.TryParse(original?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var ticks) &&
+            original?.Attribute("aligned")?.Value == entry.Element("pproTicksIn")?.Value)
+        {
+            sourceIn = new Rational(ticks, PremiereXmlExport.TicksPerSecond);
+            exactSourceIn = true;
+        }
         if (IsTrue(Parameter(filters[0], "frameblending")?.Element("value")))
             warnings.Add($"«{name}» conserva su velocidad. La mezcla de fotogramas requiere revisión.");
         return speed;
@@ -48,20 +57,21 @@ internal static class PremiereXmlTimeRemap
         return position.N / position.D;
     }
 
-    public static XElement Write(Rational speed, Rational rate, Rational sourceIn, long retimedIn, long retimedOut,
-        long retimedDuration, string kind)
+    public static XElement Write(Rational speed, long sourceInTicks, long alignedInTicks, long retimedIn,
+        long retimedOut, long retimedDuration, string kind)
     {
         var ratio = (decimal)speed.N / speed.D;
-        var sourcePosition = sourceIn * rate;
-        var exactIn = (decimal)sourcePosition.N / sourcePosition.D;
-        var phase = exactIn - retimedIn * ratio;
-        var graph = Value("graphdict", 0, 0, phase + retimedDuration * ratio);
-        if (retimedIn != 0) graph.Add(Key(0, phase, "speedkfstart"));
-        graph.Add(Key(retimedIn, exactIn, "speedkfin"),
-            Key(retimedOut, phase + retimedOut * ratio, "speedkfout"));
+        // Premiere derives the rate from the virtual graph's endpoint. An offset changes the rate.
+        var graph = Value("graphdict", 0, 0, retimedDuration * ratio);
+        if (retimedIn != 0) graph.Add(Key(0, 0, "speedkfstart"));
+        graph.Add(Key(retimedIn, retimedIn * ratio, "speedkfin"), Key(retimedOut, retimedOut * ratio, "speedkfout"));
         if (retimedDuration > retimedOut)
-            graph.Add(Key(retimedDuration, phase + retimedDuration * ratio, "speedkfend"));
+            graph.Add(Key(retimedDuration, retimedDuration * ratio, "speedkfend"));
         graph.Add(new XElement("interpolation", new XElement("name", "FCPCurve")));
+        if (sourceInTicks != alignedInTicks)
+            graph.Add(new XElement("appspecificdata", new XElement("appname", "Prometheus"),
+                new XElement("appmanufacturer", "Prometheus"), new XElement("appversion", 1),
+                new XElement("data", new XElement("sourceinticks", new XAttribute("aligned", alignedInTicks), sourceInTicks))));
 
         return new XElement("filter", new XElement("effect", new XElement("name", "Time Remap"),
             new XElement("effectid", "timeremap"), new XElement("effectcategory", "motion"),

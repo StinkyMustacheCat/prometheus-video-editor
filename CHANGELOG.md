@@ -1,5 +1,11 @@
 # Cambios
 
+## 3.47.0
+
+- El XML muestrea las curvas temporales de posición, escala uniforme, rotación y opacidad en fotogramas clave editables para Premiere.
+- El XML original de Prometheus conserva las manijas para recuperarlas al reimportarlo. Si Premiere devuelve un XML sin las manijas se importan sus claves disponibles.
+- Los recortes que caen entre fotogramas retimados se ajustan para Premiere con un aviso. El XML original de Prometheus conserva el recorte preciso para reimportarlo.
+
 ## 3.46.0
 
 - El XML de Premiere conserva la velocidad constante hacia delante, el recorte de origen y el vínculo de audio al importar y exportar.
