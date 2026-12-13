@@ -257,7 +257,7 @@ internal static class PremiereXmlAdjustments
         double.TryParse(node?.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) &&
         double.IsFinite(value) ? value : null;
 
-    private static (double PositionX, double PositionY, double ScaleX, double ScaleY)
+    internal static (double PositionX, double PositionY, double ScaleX, double ScaleY)
         Geometry(Sequence sequence, StreamInfo stream, string framing)
     {
         var width = stream.Width is > 0 ? stream.Width.Value : sequence.Width;

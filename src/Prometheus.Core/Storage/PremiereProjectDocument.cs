@@ -172,8 +172,7 @@ public sealed class PremiereProjectDocument
             Math.Abs((sourceOut - sourceTime) / (double)duration - 1) > .003)
             warnings.Add("Los cambios de velocidad de Premiere requieren revisión.");
         var effects = Resolve(clipItem?.Element("ComponentOwner")?.Element("Components"));
-        if (effects?.Element("ComponentChain")?.Descendants().Any(node => node.Attribute("ObjectRef") != null) == true)
-            warnings.Add("Los efectos, niveles y transformaciones de Premiere requieren revisión.");
+        var fitted = Number(sourceClip, "ScaleToFramePolicy") == 1;
 
         var clip = new Clip { Name = name, TrackId = track.Id, TimelineStart = Time(start), Duration = Time(duration),
             SourceIn = Time(sourceTime), Enabled = !True(clipItem?.Element("IsMuted")) &&
@@ -181,6 +180,10 @@ public sealed class PremiereProjectDocument
         if (ChildSequence(source) is { } child)
         {
             references.Add(clip, child);
+            var size = Dimensions(TrackGroups(child).FirstOrDefault(group => group.Name == "VideoTrackGroup")) ??
+                (sequence.Width, sequence.Height);
+            PremiereNativeAdjustments.Read(clip, sequence, new StreamInfo { Kind = track.Kind, Width = size.Width, Height = size.Height },
+                fitted, effects, Resolve, warnings);
             return clip;
         }
 
@@ -225,6 +228,7 @@ public sealed class PremiereProjectDocument
         clip.AssetId = asset.Id;
         clip.StreamId = stream.Id;
         clip.AudioChannelRouting = kind == "audio" ? Routing(sourceClip, source, stream.Channels, warnings) : null;
+        PremiereNativeAdjustments.Read(clip, sequence, stream, fitted, effects, Resolve, warnings);
         return clip;
     }
 

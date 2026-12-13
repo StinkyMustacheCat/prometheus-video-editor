@@ -103,8 +103,9 @@ public static partial class PremiereProjectExport
             V("AudioComponent", 3, V("Component", 6, parameters, E("Bypass", false), E("Intrinsic", false),
                 E("ArchivedType", 0), E("ID", id)), AudioLayout(Stereo, 1, sample), E("AudioComponentType", type));
 
-        private XElement ClipAudioChain(StreamInfo stream) => Object("AudioComponentChain", "3cb131d1-d3c0-47ae-a19a-bdf75ea11674", 3,
-            E("DefaultVol", true), E("DefaultVolumeComponentID", 1), E("DefaultChannelVolumeComponentID", 2), V("ComponentChain", 3),
+        private XElement ClipAudioChain(StreamInfo stream, double gain = 0) => Object("AudioComponentChain", "3cb131d1-d3c0-47ae-a19a-bdf75ea11674", 3,
+            gain == 0 ? E("DefaultVol", true) : null, E("DefaultVolumeComponentID", 1), E("DefaultChannelVolumeComponentID", 2),
+            V("ComponentChain", 3, gain == 0 ? null : Refs("Components", "Component", [ClipVolume(stream, gain)])),
             AudioLayout(Layout(stream), ChannelType(stream), AudioFrame(stream)), E("AutomationMode", 1));
 
         private XElement ChannelGroups(StreamInfo? stream)

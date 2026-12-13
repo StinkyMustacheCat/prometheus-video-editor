@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.48.0
+
+- El proyecto nativo de Premiere intercambia posición, escala, rotación, opacidad, anclaje fijo y volumen fijo. Los fotogramas clave lineales de movimiento y opacidad siguen editables.
+
 ## 3.47.0
 
 - El XML muestrea las curvas temporales de posición, escala uniforme, rotación y opacidad en fotogramas clave editables para Premiere.

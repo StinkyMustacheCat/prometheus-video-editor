@@ -96,6 +96,68 @@ public sealed class PremiereProjectExportTests
     }
 
     [Fact]
+    public void NativeProjectKeepsFixedAdjustmentsAndLinearKeysOnTrimmedMedia()
+    {
+        var directory = Directory.CreateTempSubdirectory("premiere-native-adjustments-");
+        try
+        {
+            var path = Path.Combine(directory.FullName, "Clip.mp4");
+            File.WriteAllBytes(path, [1]);
+            var project = ProjectStore.CreateNew("Parámetros");
+            var montage = project.ActiveSequence!;
+            montage.Width = 1280;
+            montage.Height = 720;
+            var video = new StreamInfo { Id = "v", Kind = "video", Width = 640, Height = 360, Duration = Rational.Time(12) };
+            var audio = new StreamInfo { Id = "a", Kind = "audio", Channels = 2, Duration = Rational.Time(12) };
+            project.Assets.Add(new Asset { Id = "media", Source = new MediaSource { Uri = path }, Streams = [video, audio] });
+            var picture = new Clip { Name = "Imagen", AssetId = "media", StreamId = video.Id,
+                TrackId = montage.Tracks.First(t => t.Kind == "video").Id, TimelineStart = Rational.Time(4),
+                Duration = Rational.Time(3), SourceIn = Rational.Time(2) };
+            picture.Visual.PositionX = -.12;
+            picture.Visual.PositionY = .1;
+            picture.Visual.ScaleX = .82;
+            picture.Visual.ScaleY = .9;
+            picture.Visual.AnchorX = .3;
+            picture.Visual.AnchorY = .7;
+            picture.Visual.Opacity = .75;
+            picture.Visual.RotationDegrees = 15;
+            var sound = new Clip { Name = "Audio", AssetId = "media", StreamId = audio.Id,
+                TrackId = montage.Tracks.First(t => t.Kind == "audio").Id, GainDb = -9,
+                TimelineStart = picture.TimelineStart, Duration = picture.Duration, SourceIn = picture.SourceIn };
+            montage.Clips.AddRange([picture, sound]);
+            montage.LinkGroups.Add(new LinkGroup { ClipIds = [picture.Id, sound.Id] });
+            foreach (var (target, from, to) in new[] { ("visual.position_x", -.12, .15), ("visual.position_y", .1, -.09),
+                         ("visual.scale_x", .82, .6), ("visual.scale_y", .9, 1.1), ("visual.rotation", 15d, 36d),
+                         ("visual.opacity", .75, .25) })
+            {
+                KeyframeAnimation.Set(picture, target, 4, from);
+                KeyframeAnimation.Set(picture, target, 5.5, to);
+            }
+
+            var destination = Path.Combine(directory.FullName, "Parámetros.prproj");
+            Assert.Empty(PremiereProjectExport.Write(project, null, destination));
+            var converted = PremiereProjectDocument.Read(destination).ConvertSequence(0);
+            Assert.Empty(converted.Warnings);
+            var restored = converted.Project.ActiveSequence!.Clips.Single(c => c.Name == "Imagen");
+            Assert.Equal(.3, restored.Visual.AnchorX, 6);
+            Assert.Equal(.7, restored.Visual.AnchorY, 6);
+            Assert.Equal(.82, restored.Visual.ScaleX, 6);
+            Assert.Equal(.9, restored.Visual.ScaleY, 6);
+            Assert.Equal(-9, converted.Project.ActiveSequence.Clips.Single(c => c.Name == "Audio").GainDb, 6);
+            Assert.Equal(2, Assert.Single(converted.Project.ActiveSequence.LinkGroups).ClipIds.Count);
+            foreach (var original in picture.KeyframeTracks)
+            {
+                var keys = KeyframeAnimation.Find(restored, original.Target)!;
+                Assert.Equal([0, 1.5], keys.Points.Select(key => key.TimeSeconds));
+                Assert.All(keys.Points, key => Assert.Equal("linear", key.Interpolation));
+                Assert.Equal(KeyframeAnimation.Evaluate(picture, original.Target, 5, 0),
+                    KeyframeAnimation.Evaluate(restored, original.Target, 5, 0), 7);
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
     public void SelectedMontagesShareMediaAndKeepSeparateEditableNestedPlacements()
     {
         var directory = Directory.CreateTempSubdirectory("premiere-project-nested-export-");

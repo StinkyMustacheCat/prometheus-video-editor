@@ -300,24 +300,22 @@ public static partial class PremiereProjectExport
         private XElement Placement(Sequence montage, Clip clip, Medium medium, Source source, bool audio)
         {
             if (clip.Speed != Rational.One) Warnings.Add("Los cambios de velocidad se exportaron como cortes a velocidad normal.");
-            if (clip.Effects.Any(effect => effect.Enabled) || clip.KeyframeTracks.Any(track => track.Points.Count > 0) ||
-                (audio ? clip.GainDb != 0 || clip.Balance != 0 : HasPictureAdjustments(clip)))
-                Warnings.Add("Los efectos y parámetros de clip requieren revisión. El XML admite más parámetros editables.");
+            if (clip.Effects.Any(effect => effect.Enabled) ||
+                (audio ? clip.Balance != 0 || clip.KeyframeTracks.Count > 0 : HasUnsupportedPictureAdjustments(clip)))
+                Warnings.Add($"«{clip.Name}» tiene efectos o parámetros de clip que requieren revisión en Premiere.");
 
             var start = Ticks(clip.TimelineStart);
             var finish = Math.Max(start + 1, Ticks(clip.TimelineStart + clip.Duration));
             var inPoint = Ticks(clip.SourceIn);
             var cut = SourceClip(source, medium.Markers, audio, clip.NestedContent == null ? 1 : 5, (inPoint, checked(inPoint + finish - start)));
-            if (!audio && clip.NestedContent == null && clip.Visual.Framing == "fit") cut.Add(E("ScaleToFramePolicy", 1));
+            var fitted = !audio && clip.NestedContent == null && clip.Visual.Framing == "fit";
+            if (fitted) cut.Add(E("ScaleToFramePolicy", 1));
             if (audio && clip.AudioChannelRouting is { } routing &&
                 routing != AudioChannelRouting.Original(source.Stream.Channels ?? 2))
                 Warnings.Add("Las asignaciones personalizadas de canales se exportaron usando los canales de origen.");
             var sub = Object("SubClip", "e0c58dc9-dbdd-4166-aef7-5db7e3f22e84", 5, Ref("Clip", cut),
                 Ref("MasterClip", medium.Master), E("OrigChGrp", 0), E("Name", clip.Name));
-            var chain = audio ? ClipAudioChain(source.Stream) :
-                Object("VideoComponentChain", "0970e08a-f58f-4108-b29a-1a717b8e12e2", 3,
-                    E("DefaultMotion", true), E("DefaultOpacity", true), E("DefaultMotionComponentID", 1),
-                    E("DefaultOpacityComponentID", 2), V("ComponentChain", 3));
+            var chain = audio ? ClipAudioChain(source.Stream, clip.GainDb) : VideoChain(montage, clip, source.Stream, fitted);
             var item = V("ClipTrackItem", 8, ComponentOwner(chain), V("TrackItem", 3,
                 E("Start", start), E("End", finish)), Ref("SubClip", sub));
             if (!clip.Enabled) item.Add(E("IsMuted", true));
@@ -374,12 +372,9 @@ public static partial class PremiereProjectExport
             return V("PersistentGroupContainer", 1, V("LinkContainer", 1, Refs("Links", "Link", links)));
         }
 
-        private static bool HasPictureAdjustments(Clip clip) =>
-            clip.Visual is { } visual &&
-            (visual.Framing != "fit" || visual.PositionX != 0 || visual.PositionY != 0 || visual.ScaleX != 1 ||
-                visual.ScaleY != 1 || visual.RotationDegrees != 0 || visual.AnchorX != .5 || visual.AnchorY != .5 ||
-                visual.FlipX || visual.FlipY || visual.Opacity != 1 || visual.BlendMode != "normal" ||
-                clip.SamMasks.Count > 0 || clip.SamMaskTracks.Count > 0 || clip.ShapeMask != null || clip.MaskLayers.Count > 0);
+        private static bool HasUnsupportedPictureAdjustments(Clip clip) =>
+            clip.Visual.FlipX || clip.Visual.FlipY || clip.Visual.BlendMode != "normal" ||
+            clip.SamMasks.Count > 0 || clip.SamMaskTracks.Count > 0 || clip.ShapeMask != null || clip.MaskLayers.Count > 0;
 
         private long PictureFrame(StreamInfo stream) => stream.NominalFps.N <= 0 ? FrameTicks(openingMontage.Fps) : FrameTicks(stream.NominalFps);
         private string PictureRect(StreamInfo stream) => Rect(stream.Width ?? openingMontage.Width, stream.Height ?? openingMontage.Height);
