@@ -145,7 +145,8 @@ public static class PremiereDeliveryService
                 {
                     Name = owner.Name, Width = sequence.Width, Height = sequence.Height, Fps = sequence.Fps,
                     ColorSpace = sequence.ColorSpace, MixChannels = sequence.MixChannels, MixSampleRate = sequence.MixSampleRate,
-                    Tracks = content.Tracks, Clips = content.Clips, LinkGroups = content.LinkGroups, EditGroups = content.EditGroups,
+                    Tracks = content.Tracks, Clips = content.Clips, LinkGroups = content.LinkGroups,
+                    EditGroups = content.EditGroups, Markers = content.Markers,
                     VideoTransitions = content.VideoTransitions, AudioTransitions = content.AudioTransitions
                 };
                 project.Sequences.Add(child);

@@ -29,7 +29,7 @@ internal sealed class PremiereNestedExport(Sequence parent, HashSet<string> name
         {
             Name = uniqueName, Width = parent.Width, Height = parent.Height, Fps = parent.Fps,
             MixSampleRate = parent.MixSampleRate, MixChannels = parent.MixChannels,
-            Tracks = content.Tracks, Clips = content.Clips, LinkGroups = content.LinkGroups,
+            Tracks = content.Tracks, Clips = content.Clips, LinkGroups = content.LinkGroups, Markers = content.Markers,
             VideoTransitions = content.VideoTransitions, AudioTransitions = content.AudioTransitions
         };
         _children.Add(placement, child);

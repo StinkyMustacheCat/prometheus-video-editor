@@ -236,6 +236,9 @@ public class ClipVisualState
 
 public class NestedContent
 {
+    [JsonPropertyName("markers")]
+    public List<SequenceMarker> Markers { get; set; } = new();
+
     [JsonPropertyName("video_transitions")]
     public List<VideoTransition> VideoTransitions { get; set; } = new();
 

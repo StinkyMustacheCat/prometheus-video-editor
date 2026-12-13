@@ -40,9 +40,17 @@ public static class SequenceOperations
     public static Sequence Duplicate(Project project, string sourceId)
     {
         var source = project.Sequences.Single(s => s.Id == sourceId);
+        var copy = DetachedCopy(source, UniqueName(project, source.Name + " copia"));
+        project.Sequences.Add(copy);
+        project.ActiveSequenceId = copy.Id;
+        return copy;
+    }
+
+    internal static Sequence DetachedCopy(Sequence source, string name)
+    {
         var copy = Clone(source);
         copy.Id = NewId();
-        copy.Name = UniqueName(project, source.Name + " copia");
+        copy.Name = name;
         var tracks = copy.Tracks.ToDictionary(t => t.Id, t => NewId());
         foreach (var track in copy.Tracks)
         {
@@ -97,8 +105,6 @@ public static class SequenceOperations
             group.ClipIds = group.ClipIds.Where(clips.ContainsKey).Select(id => clips[id]).ToList();
         }
         foreach (var marker in copy.Markers) marker.Id = NewId();
-        project.Sequences.Add(copy);
-        project.ActiveSequenceId = copy.Id;
         return copy;
     }
 

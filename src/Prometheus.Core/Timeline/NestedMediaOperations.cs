@@ -79,6 +79,99 @@ public static class NestedMediaOperations
         return video.Id;
     }
 
+    public static string CopySequenceAsNested(Project project, string sourceId, string name, string? destinationId = null,
+        Rational? position = null)
+    {
+        var source = project.Sequences.FirstOrDefault(sequence => sequence.Id == sourceId)
+            ?? throw new InvalidOperationException("El montaje de origen ya no está disponible.");
+        var destination = destinationId == null ? null : project.Sequences.FirstOrDefault(sequence => sequence.Id == destinationId)
+            ?? throw new InvalidOperationException("El montaje de destino ya no está disponible.");
+        if (destination == source) throw new InvalidOperationException("Elige otro montaje para colocar la cápsula.");
+        if (source.Clips.Count == 0) throw new InvalidOperationException("El montaje de origen está vacío.");
+        if (position is { N: < 0 } || position is { D: <= 0 })
+            throw new ArgumentOutOfRangeException(nameof(position), "La posición de la cápsula debe ser válida.");
+        var title = string.IsNullOrWhiteSpace(name) ? source.Name + " · cápsula" : name.Trim();
+        var montage = SequenceOperations.DetachedCopy(source, title);
+        var start = position ?? Rational.Zero;
+        var duration = montage.Clips.Max(clip => clip.TimelineStart + clip.Duration);
+        var used = montage.Clips.Select(clip => clip.TrackId).ToHashSet();
+        var kinds = montage.Tracks.Where(track => used.Contains(track.Id)).Select(track => track.Kind).Distinct().ToArray();
+        var placements = kinds.ToDictionary(kind => kind, kind => new Clip
+        {
+            Name = kind == "audio" && kinds.Length > 1 ? title + " · audio" : title,
+            TimelineStart = start, Duration = duration, GainDb = kind == "audio" ? source.MasterGainDb : 0
+        });
+        var containers = new Dictionary<string, (Asset Asset, Dictionary<string, string> Streams)>();
+        CopyContainers(montage.Clips);
+        project.Assets.AddRange(containers.Values.Select(item => item.Asset));
+        try
+        {
+            AttachSequence(project, destination ?? source, montage, placements);
+        }
+        catch
+        {
+            foreach (var item in containers.Values) project.Assets.Remove(item.Asset);
+            throw;
+        }
+
+        if (destination == null)
+        {
+            destination = SequenceOperations.Create(project, source.Name + " copia");
+            destination.Width = source.Width;
+            destination.Height = source.Height;
+            destination.Fps = source.Fps;
+            destination.ColorSpace = source.ColorSpace;
+            destination.MixSampleRate = source.MixSampleRate;
+            destination.MixChannels = source.MixChannels;
+        }
+        foreach (var (kind, clip) in placements)
+        {
+            var lane = kind == "video" ? PictureTrack(destination, start.Seconds, (start + duration).Seconds) :
+                FreeTrack(destination, kind, start.Seconds, (start + duration).Seconds);
+            clip.TrackId = lane.Id;
+            destination.Clips.Add(clip);
+        }
+        if (placements.Count > 1)
+            destination.LinkGroups.Add(new LinkGroup { ClipIds = placements.Values.Select(clip => clip.Id).ToList() });
+        project.ActiveSequenceId = destination.Id;
+        return (placements.GetValueOrDefault("video") ?? placements.Values.First()).Id;
+
+        void CopyContainers(IEnumerable<Clip> clips)
+        {
+            foreach (var clip in clips.Where(clip => clip.NestedContent != null))
+            {
+                if (!containers.TryGetValue(clip.AssetId, out var copy))
+                {
+                    var asset = Copy(project.Assets.Single(item => item.Id == clip.AssetId));
+                    asset.Id = Guid.NewGuid().ToString("N");
+                    asset.Source.Uri = "nested:" + asset.Id;
+                    var streams = new Dictionary<string, string>();
+                    foreach (var stream in asset.Streams)
+                    {
+                        var oldId = stream.Id;
+                        stream.Id = Guid.NewGuid().ToString("N");
+                        streams.Add(oldId, stream.Id);
+                    }
+                    copy = (asset, streams);
+                    containers.Add(clip.AssetId, copy);
+                }
+                clip.AssetId = copy.Asset.Id;
+                clip.StreamId = copy.Streams[clip.StreamId];
+                CopyContainers(clip.NestedContent!.Clips);
+            }
+        }
+
+        static Track PictureTrack(Sequence sequence, double at, double end)
+        {
+            var top = sequence.Tracks.Where(track => track.Kind == "video" && track.Role != "subtitle")
+                .OrderByDescending(track => track.Order).FirstOrDefault();
+            if (top is { Enabled: true, Locked: false } && !sequence.Clips.Any(clip => clip.TrackId == top.Id &&
+                clip.TimelineStart.Seconds < end - Epsilon && clip.EndSeconds > at + Epsilon))
+                return top;
+            return CollisionEngine.AddTrack(sequence, "video");
+        }
+    }
+
     internal static void AttachSequence(Project project, Sequence parent, Sequence child, IReadOnlyDictionary<string, Clip> components)
     {
         var length = child.Clips.Max(clip => clip.TimelineStart + clip.Duration);
@@ -88,6 +181,7 @@ public static class NestedMediaOperations
             Clips = child.Clips,
             LinkGroups = child.LinkGroups,
             EditGroups = child.EditGroups,
+            Markers = child.Markers,
             AudioTransitions = child.AudioTransitions
         };
         if (child.Fps == parent.Fps)
@@ -102,7 +196,6 @@ public static class NestedMediaOperations
             Id = assetId, Name = child.Name, Source = new MediaSource { Kind = "generated", Uri = "nested:" + assetId },
             ContainerFormat = "nested", RecommendedDuration = length
         };
-        project.Assets.Add(asset);
         foreach (var (kind, clip) in components)
         {
             var stream = new StreamInfo
@@ -121,6 +214,7 @@ public static class NestedMediaOperations
             clip.AudioChannelRouting = null;
             Validate(project, clip);
         }
+        project.Assets.Add(asset);
     }
 
     public static void Validate(Project project, Clip outer, int depth = 0, HashSet<string>? ancestors = null)

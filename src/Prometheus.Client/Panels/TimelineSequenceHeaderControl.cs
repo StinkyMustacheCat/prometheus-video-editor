@@ -90,6 +90,8 @@ public sealed class TimelineSequenceHeaderControl : UserControl
             {
                 Action("Renombrar", () => { if (Owner() is { } owner) _ = owner.RenameSequenceAsync(id); }),
                 Action("Duplicar", () => Owner()?.DuplicateSequence(id)),
+                Action("Copiar como medio anidado…", () => { if (Owner() is { } owner) _ = owner.CopySequenceAsNestedAsync(id); },
+                    enabled: sequence.Clips.Count > 0),
                 Action("Eliminar", () => Owner()?.DeleteSequence(id))
             }};
             _tabs.Children.Add(button);
@@ -106,9 +108,9 @@ public sealed class TimelineSequenceHeaderControl : UserControl
         UpdateArrows();
     }
 
-    private static MenuItem Action(string title, Action execute)
+    private static MenuItem Action(string title, Action execute, bool enabled = true)
     {
-        var item = new MenuItem { Header = title };
+        var item = new MenuItem { Header = title, IsEnabled = enabled };
         item.Click += (_, _) => execute();
         return item;
     }

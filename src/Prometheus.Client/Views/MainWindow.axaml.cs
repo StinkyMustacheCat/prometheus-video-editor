@@ -14,6 +14,7 @@ using Prometheus.Common.Docking;
 using Prometheus.Common.Persistence;
 using Prometheus.Core.Timeline;
 using Prometheus.Core.Model;
+using Prometheus.Core.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using System.Text.Json;
@@ -327,6 +328,59 @@ public partial class MainWindow : Window
             SaveSequenceView(p);
             SequenceOperations.Duplicate(p, id);
         }, "Duplicar secuencia");
+    }
+
+    internal async System.Threading.Tasks.Task CopySequenceAsNestedAsync(string id)
+    {
+        var project = _projectController.CurrentProject;
+        var source = project.Sequences.FirstOrDefault(sequence => sequence.Id == id);
+        if (source == null || source.Clips.Count == 0) return;
+        var targets = project.Sequences.Where(sequence => sequence.Id != id).ToList();
+        var name = new TextBox { Text = source.Name + " · cápsula", HorizontalAlignment = HorizontalAlignment.Stretch };
+        Avalonia.Automation.AutomationProperties.SetName(name, "Nombre de la cápsula");
+        var destination = new ComboBox
+        {
+            ItemsSource = new[] { "Nuevo montaje" }.Concat(targets.Select(sequence => sequence.Name)).ToArray(),
+            SelectedIndex = targets.FindIndex(sequence => sequence.Id == project.ActiveSequenceId) + 1,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        Avalonia.Automation.AutomationProperties.SetName(destination, "Montaje de destino");
+        var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
+        var accept = new Button { Content = "Copiar cápsula", Classes = { "nle-accent" } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8, Children = { cancel, accept } };
+        var dialog = new Window
+        {
+            Title = "Copiar como medio anidado", Width = 410, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Margin = new Thickness(18), Spacing = 10, Children =
+            {
+                new TextBlock { Text = "Nombre de la cápsula" }, name,
+                new TextBlock { Text = "Montaje de destino" }, destination,
+                new TextBlock { Text = "En un montaje existente, la cápsula se coloca en su cabezal.", TextWrapping = TextWrapping.Wrap },
+                buttons
+            } }
+        };
+        cancel.Click += (_, _) => dialog.Close(null);
+        accept.Click += (_, _) => dialog.Close((name.Text ?? "", destination.SelectedIndex > 0 ? targets[destination.SelectedIndex - 1].Id : null));
+        var chosen = await dialog.ShowDialog<(string Name, string? Destination)?>(this);
+        if (chosen is not { } copy) return;
+
+        try
+        {
+            _projectController.Transport.Pause();
+            _projectController.UndoRedo.Commit(current =>
+            {
+                SaveSequenceView(current);
+                var target = current.Sequences.FirstOrDefault(sequence => sequence.Id == copy.Destination);
+                var position = target == null ? Rational.Zero : Rational.Time(Math.Max(0, target.ViewPlayheadSeconds));
+                if (target != null)
+                    position = new Rational((long)Math.Round((position * target.Fps).Seconds), 1) / target.Fps;
+                NestedMediaOperations.CopySequenceAsNested(current, id, copy.Name, copy.Destination, position);
+            }, "Copiar montaje como medio anidado");
+            _projectController.ReportStatus("Cápsula copiada al montaje de destino.");
+        }
+        catch (Exception error) { _projectController.ReportStatus(error.Message); }
     }
 
     internal void DeleteSequence(string id)

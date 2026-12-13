@@ -1,5 +1,9 @@
 # Cambios
 
+## 3.51.0
+
+- El menú contextual de un montaje permite copiarlo como medio anidado a otro montaje o a uno nuevo. La cápsula reutiliza los medios del proyecto, conserva sus cortes y se puede editar de forma independiente.
+
 ## 3.50.0
 
 - La entrega a Premiere permite conservar disolvencias compatibles, usar cortes o renderizar las transiciones. Puede combinar disolvencias editables con otras transiciones renderizadas.
