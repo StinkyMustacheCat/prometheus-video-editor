@@ -55,7 +55,7 @@ internal sealed class PrerenderSettingsDialog : Window
                 controller.Apply(new(enabled.IsChecked == true, resolutions[resolution.SelectedIndex],
                     (int)(bitrate.Value ?? 0), (ExportEncoder)encoder.SelectedIndex, (int)(budget.Value ?? 4096),
                     automatic.IsChecked == true, (int)(idle.Value ?? 5),
-                    format.SelectedIndex == 1 ? ExportFormat.ProRes4444 : ExportFormat.Mp4));
+                    format.SelectedIndex == 1 ? ExportFormat.ProRes4444 : ExportFormat.Mp4, settings.PausedForStorage));
                 Close();
             }
             catch (Exception failure) { error.Text = failure.Message; }

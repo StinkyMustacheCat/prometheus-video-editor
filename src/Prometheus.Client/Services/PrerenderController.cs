@@ -139,7 +139,7 @@ internal sealed class PrerenderController
         NoteActivity();
     }
 
-    private bool CanSchedule => !_closed && Settings.Enabled && Settings.Automatic && !_automaticSettled &&
+    private bool CanSchedule => !_closed && Settings.Enabled && Settings.Automatic && !Settings.PausedForStorage && !_automaticSettled &&
         !_foregroundBusy && !_pointerDown && !Busy && !_manualStarting && _refresh == null && _hasPendingBars;
 
     private void ArmAutomatic()
@@ -208,7 +208,7 @@ internal sealed class PrerenderController
         }
     }
 
-    private static PrerenderBar[] InspectBars(Project project, string? path, PrerenderSettings settings, CancellationToken token)
+    internal static PrerenderBar[] InspectBars(Project project, string? path, PrerenderSettings settings, CancellationToken token)
     {
         var design = project.ActiveSequence!;
         var options = settings.Options(design);
@@ -351,6 +351,8 @@ internal sealed class PrerenderController
         CancelCurrent();
         ArmAutomatic();
     }
+
+    internal void SetStoragePause(bool paused) => Apply(Settings with { PausedForStorage = paused });
 
     internal async Task PauseForExportAsync()
     {

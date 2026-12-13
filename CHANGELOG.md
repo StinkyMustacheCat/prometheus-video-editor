@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.53.0
+
+- Ajustes incluye Almacenamiento y limpieza. Muestra tamaños del proyecto, medios externos, recursos, cachés y espacio libre por unidad.
+- Puedes limpiar cachés reconocidas y temporales abandonados, además de pausar el prerender automático para evitar que vuelva a ocupar el espacio recién liberado.
+
 ## 3.52.0
 
 - MCP puede inspeccionar XML y PRPROJ con secuencias, anidados recomendados, advertencias y medios faltantes. También puede importar la selección y exportar uno o varios montajes con las opciones del editor.

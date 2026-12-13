@@ -17,6 +17,7 @@ internal sealed class ExportQueueService : IDisposable
     private readonly HashSet<string> _preparing = new(StringComparer.OrdinalIgnoreCase);
     private ExportQueueIndex _index = new();
     private string? _inlineDestination;
+    private bool _storageMaintenance;
     private string? _activeId;
     private CancellationTokenSource? _activeCancellation;
     private Task _runTask = Task.CompletedTask;
@@ -27,9 +28,11 @@ internal sealed class ExportQueueService : IDisposable
     internal event Action? Changed;
     internal string? AvailabilityError { get; private set; }
     internal bool HasActiveWork => _activeId != null || _preparing.Count > 0;
-    internal bool IsRendering => _inlineDestination != null || _activeId != null;
+    internal bool IsRendering => _inlineDestination != null || _activeId != null || _storageMaintenance;
     internal IReadOnlyList<ExportQueueJob> Jobs => _index.Jobs;
     internal IReadOnlyList<ExportQueueFailure> Failures => _index.Failures;
+    internal string[] SnapshotFiles(string projectId) => _store == null ? [] :
+        Jobs.Where(job => job.ProjectId == projectId).Select(job => _store.SnapshotPath(job.Id)).ToArray();
 
     internal ExportQueueService(ProjectController controller)
     {
@@ -201,6 +204,21 @@ internal sealed class ExportQueueService : IDisposable
         if (remaining.Count == Failures.Count) return false;
         Commit(_index with { Failures = remaining });
         return true;
+    }
+
+    internal void BeginStorageMaintenance()
+    {
+        if (_suspended || IsRendering || _preparing.Count > 0)
+            throw new InvalidOperationException("Espera a que terminen las exportaciones en curso.");
+        _storageMaintenance = true;
+        Changed?.Invoke();
+    }
+
+    internal void EndStorageMaintenance()
+    {
+        _storageMaintenance = false;
+        Pump();
+        Changed?.Invoke();
     }
 
     internal void BeginInline(string destination)

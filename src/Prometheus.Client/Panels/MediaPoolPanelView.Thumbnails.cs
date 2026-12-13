@@ -135,7 +135,7 @@ public partial class MediaPoolPanelView
             var target = source;
             if (!imageFile)
             {
-                var folder = Path.Combine(Path.GetTempPath(), "Prometheus", "Thumbnails");
+                var folder = StorageRoots.ThumbnailFolder;
                 Directory.CreateDirectory(folder);
                 var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
                 target = Path.Combine(folder, hash + ".jpg");

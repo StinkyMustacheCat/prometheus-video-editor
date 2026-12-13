@@ -55,6 +55,7 @@
                                 <MenuItem Name="MenuWebDownloads" Header="Descargas web…" />
                                 <MenuItem Name="MenuPreviewSettings" Header="Previsualización y montaje…" />
                                 <MenuItem Name="MenuPrerenderSettings" Header="Ajustes de prerenderización…" />
+                                <MenuItem Name="MenuStorageCleanup" Header="Almacenamiento y limpieza…" />
                                 <MenuItem Name="MenuProcessingSettings" Header="Procesamiento…" />
                                 <Separator />
                                 <MenuItem Name="MenuAbout" Header="Acerca de Prometheus y licencias…" />

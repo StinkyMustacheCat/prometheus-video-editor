@@ -21,6 +21,17 @@ internal static class PrerenderCache
 
     internal static string Root => Environment.GetEnvironmentVariable("PROMETHEUS_PRERENDER_CACHE_ROOT") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "Prerender");
+    internal static FileStream? TryLease(string root, bool exclusive)
+    {
+        try
+        {
+            return new FileStream(Path.Combine(root, "storage.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite,
+                exclusive ? FileShare.None : FileShare.ReadWrite);
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
     private static string Video(string key, ExportFormat format) =>
         Path.Combine(Root, key + SequenceExportService.Extension(format));
     private static string Index(string key) => Path.Combine(Root, key + ".json");
@@ -46,6 +57,7 @@ internal static class PrerenderCache
     {
         if (spans.Count == 0) return;
         Directory.CreateDirectory(Root);
+        using var lease = TryLease(Root, exclusive: false) ?? throw new IOException("La caché de prerender está en mantenimiento.");
         var format = options.Format;
         var extension = SequenceExportService.Extension(format);
         var drive = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(Root))!);
@@ -109,6 +121,8 @@ internal static class PrerenderCache
     {
         var format = options.Format;
         if (!PrerenderPlan.Supports(format) || !Directory.Exists(Root)) return null;
+        using var lease = TryLease(Root, exclusive: false);
+        if (lease == null) return null;
         var extension = SequenceExportService.Extension(format);
         var prefix = "export-" + Guid.NewGuid().ToString("N");
         var concat = Path.Combine(Root, prefix + ".ffconcat");

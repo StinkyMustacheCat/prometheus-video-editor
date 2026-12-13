@@ -270,6 +270,7 @@ public partial class MainWindow : Window
         MenuWebDownloads.Click += async (_, _) => await OpenWebDownloadsAsync();
         MenuPreviewSettings.Click += async (_, _) => await OpenPreviewSettingsAsync();
         MenuPrerenderSettings.Click += async (_, _) => await new PrerenderSettingsDialog(_projectController.Prerender).ShowDialog(this);
+        MenuStorageCleanup.Click += async (_, _) => await new StorageCleanupDialog(_projectController).ShowDialog(this);
         MenuProcessingSettings.Click += async (_, _) =>
         {
             await ProcessingService.InitializeAsync();

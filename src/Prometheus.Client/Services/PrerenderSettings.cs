@@ -8,7 +8,7 @@ namespace Prometheus.Client.Services;
 
 internal sealed record PrerenderSettings(bool Enabled = true, int ShortEdge = 0, int VideoMbps = 0,
     ExportEncoder Encoder = ExportEncoder.Automatic, int DiskMiB = 4096, bool Automatic = true, int IdleSeconds = 5,
-    ExportFormat Format = ExportFormat.Mp4)
+    ExportFormat Format = ExportFormat.Mp4, bool PausedForStorage = false)
 {
     private static string FilePath => Environment.GetEnvironmentVariable("PROMETHEUS_PRERENDER_SETTINGS_PATH") ??
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "prerender.json");
