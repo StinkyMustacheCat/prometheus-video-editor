@@ -199,7 +199,7 @@ public static partial class PremiereProjectExport
                 else
                 {
                     var key = (clip.AssetId, clip.StreamId);
-                    _sourceEnds[key] = Math.Max(_sourceEnds.GetValueOrDefault(key), Ticks(clip.SourceIn + clip.Duration));
+                    _sourceEnds[key] = Math.Max(_sourceEnds.GetValueOrDefault(key), Ticks(clip.SourceIn + clip.Duration * clip.Speed));
                 }
             }
         }
@@ -299,7 +299,6 @@ public static partial class PremiereProjectExport
 
         private XElement Placement(Sequence montage, Clip clip, Medium medium, Source source, bool audio)
         {
-            if (clip.Speed != Rational.One) Warnings.Add("Los cambios de velocidad se exportaron como cortes a velocidad normal.");
             if (clip.Effects.Any(effect => effect.Enabled) ||
                 (audio ? clip.Balance != 0 || clip.KeyframeTracks.Count > 0 : HasUnsupportedPictureAdjustments(clip)))
                 Warnings.Add($"«{clip.Name}» tiene efectos o parámetros de clip que requieren revisión en Premiere.");
@@ -307,7 +306,8 @@ public static partial class PremiereProjectExport
             var start = Ticks(clip.TimelineStart);
             var finish = Math.Max(start + 1, Ticks(clip.TimelineStart + clip.Duration));
             var inPoint = Ticks(clip.SourceIn);
-            var cut = SourceClip(source, medium.Markers, audio, clip.NestedContent == null ? 1 : 5, (inPoint, checked(inPoint + finish - start)));
+            var outPoint = Math.Max(inPoint + 1, Ticks(clip.SourceIn + clip.Duration * clip.Speed));
+            var cut = SourceClip(source, medium.Markers, audio, clip.NestedContent == null ? 1 : 5, (inPoint, outPoint), clip.Speed);
             var fitted = !audio && clip.NestedContent == null && clip.Visual.Framing == "fit";
             if (fitted) cut.Add(E("ScaleToFramePolicy", 1));
             if (audio && clip.AudioChannelRouting is { } routing &&
@@ -326,10 +326,12 @@ public static partial class PremiereProjectExport
                     E("FrameRect", Rect(montage.Width, montage.Height)), E("PixelAspectRatio", "1,1"));
         }
 
-        private XElement SourceClip(Source source, XElement markers, bool audio, int label, (long In, long Out)? range = null)
+        private XElement SourceClip(Source source, XElement markers, bool audio, int label, (long In, long Out)? range = null, Rational? speed = null)
         {
             var clip = V("Clip", 18, V("Node", 1, V("Properties", 1, E("asl.clip.label.name", "BE.Prefs.LabelColors." + label))),
                 MarkerOwner(markers), Ref("Source", source.Node), E("ClipID", Guid.NewGuid()));
+            if (speed is { } rate && rate != Rational.One)
+                clip.Add(E("PlaybackSpeed", (decimal)rate.N / rate.D));
             if (range is { } time) clip.Add(E("InPoint", time.In), E("OutPoint", time.Out));
             if (!audio) return Object("VideoClip", "9308dbef-2440-4acb-9ab2-953b9a4e82ec", 11, clip);
             var channels = Enumerable.Range(0, ChannelCount(source.Stream)).Select(index =>

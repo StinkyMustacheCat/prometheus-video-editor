@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.49.0
+
+- El PRPROJ conserva velocidad constante hacia delante y el recorte de origen, incluso para clips vinculados dentro de cápsulas.
+- Las curvas temporales Bézier compatibles conservan sus manijas. La exportación aproxima con claves lineales las curvas que Premiere no puede representar con un solo control temporal.
+
 ## 3.48.0
 
 - El proyecto nativo de Premiere intercambia posición, escala, rotación, opacidad, anclaje fijo y volumen fijo. Los fotogramas clave lineales de movimiento y opacidad siguen editables.

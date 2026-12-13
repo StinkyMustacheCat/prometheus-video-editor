@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Prometheus.Core.Model;
+using Prometheus.Core.Primitives;
 using static Prometheus.Core.Storage.PremiereNativeAdjustments;
 
 namespace Prometheus.Core.Storage;
@@ -20,12 +21,10 @@ public static partial class PremiereProjectExport
             var tracks = clip.KeyframeTracks.Where(track => track.Points.Count > 0).GroupBy(track => track.Target)
                 .ToDictionary(group => group.Key, group => group.First().Points.OrderBy(point => point.TimeSeconds).ToArray());
             var supported = new HashSet<string>([PositionX, PositionY, ScaleX, ScaleY, Rotation, Opacity]);
-            foreach (var (target, track) in tracks)
+            foreach (var target in tracks.Keys)
             {
                 if (!supported.Contains(target))
                     Warnings.Add($"«{clip.Name}» · {target} requiere revisión en Premiere.");
-                else if (PremiereXmlCurves.HasCurve(track))
-                    Warnings.Add($"«{clip.Name}» · {target} se exportó con claves lineales.");
             }
             var opacity = visual.Opacity != 1 || tracks.ContainsKey(Opacity);
             var motion = visual.PositionX != 0 || visual.PositionY != 0 || visual.RotationDegrees != 0 ||
@@ -39,8 +38,9 @@ public static partial class PremiereProjectExport
 
             if (motion)
             {
-                var positions = KeyTimes(PositionX, PositionY).Select(time => new Key(AtTick(time),
-                    .5 + ValueAt(PositionX, time, visual.PositionX), .5 + ValueAt(PositionY, time, visual.PositionY)));
+                var horizontal = tracks.GetValueOrDefault(PositionX) ?? [];
+                var vertical = tracks.GetValueOrDefault(PositionY) ?? [];
+                var positions = PositionKeys(horizontal, vertical);
                 var scaledX = visual.ScaleX * scaleX;
                 var scaledY = visual.ScaleY * scaleY;
                 var keysX = MotionKeys(ScaleX, visual.ScaleX, x => x * scaleX);
@@ -68,9 +68,43 @@ public static partial class PremiereProjectExport
                 tracks.TryGetValue(target, out var track) ? KeyframeAnimation.EvaluateLocal(track, time) : fallback;
             IEnumerable<double> KeyTimes(params string[] targets) =>
                 targets.SelectMany(target => tracks.TryGetValue(target, out var keys) ? keys : []).Select(key => key.TimeSeconds).Distinct().Order();
-            Key[] MotionKeys(string target, double fallback, Func<double, double> convert) =>
-                KeyTimes(target).Select(time => new Key(AtTick(time), convert(ValueAt(target, time, fallback)))).ToArray();
-            long AtTick(double time) => Ticks(clip.SourceIn + Prometheus.Core.Primitives.Rational.Time(time));
+            Key[] MotionKeys(string target, double fallback, Func<double, double> convert)
+            {
+                if (!tracks.TryGetValue(target, out var track)) return [];
+                var keys = track.Select(point => new Key(AtTick(point.TimeSeconds), convert(point.Value))).ToArray();
+                if (PremiereNativeCurves.Write(keys, track.Select(PremiereNativeCurves.Handles.Of).ToArray()) is { } editable)
+                    return editable;
+                return Approximate(KeyframeAnimation.VisualTargets[target], [track],
+                    time => new Key(AtTick(time), convert(ValueAt(target, time, fallback))));
+            }
+
+            Key[] PositionKeys(KeyframePoint[] horizontal, KeyframePoint[] vertical)
+            {
+                var times = KeyTimes(PositionX, PositionY).ToArray();
+                var keys = times.Select(PointAt).ToArray();
+                var guide = horizontal.Length >= 2 ? horizontal : vertical;
+                var consistent = horizontal.Length < 2 || vertical.Length < 2 ||
+                    horizontal.Select(point => (point.TimeSeconds, PremiereNativeCurves.Handles.Of(point)))
+                        .SequenceEqual(vertical.Select(point => (point.TimeSeconds, PremiereNativeCurves.Handles.Of(point))));
+                if (consistent && guide.Length == times.Length &&
+                    PremiereNativeCurves.Write(keys, guide.Select(PremiereNativeCurves.Handles.Of).ToArray()) is { } editable)
+                    return editable;
+                if (!PremiereXmlCurves.HasCurve(horizontal) && !PremiereXmlCurves.HasCurve(vertical))
+                    return keys;
+                return Approximate("Posición", [horizontal, vertical], PointAt);
+            }
+
+            Key PointAt(double time) => new(AtTick(time), .5 + ValueAt(PositionX, time, visual.PositionX),
+                .5 + ValueAt(PositionY, time, visual.PositionY));
+
+            Key[] Approximate(string label, KeyframePoint[][] sources, Func<double, Key> at)
+            {
+                Warnings.Add($"«{clip.Name}» · {label}: se aproximó la curva con claves lineales para Premiere.");
+                var samples = PremiereXmlCurves.SampleTimes(sources, montage.Fps, Rational.Zero, clip.Duration, Rational.One, out _);
+                return samples.Values.Select(at).ToArray();
+            }
+
+            long AtTick(double time) => Ticks(clip.SourceIn + Rational.Time(time) * clip.Speed);
         }
 
         private XElement VideoComponent(string name, string match, int id, params XElement[] parameters) =>

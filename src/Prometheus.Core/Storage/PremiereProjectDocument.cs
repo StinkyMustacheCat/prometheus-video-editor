@@ -167,15 +167,17 @@ public sealed class PremiereProjectDocument
         var timing = sourceClip?.Element("Clip");
         var source = Resolve(timing?.Element("Source"));
         var sourceTime = Math.Max(0, Number(timing, "InPoint") ?? 0);
+        var backwards = True(timing?.Element("PlayBackwards"));
+        if (backwards && Number(source, "OriginalDuration") is > 0 and var sourceLength &&
+            Number(timing, "OutPoint") is >= 0 and var backwardsOut && backwardsOut <= sourceLength)
+            sourceTime = sourceLength - backwardsOut;
         var duration = end.Value - start;
-        if (Number(timing, "OutPoint") is { } sourceOut && sourceOut > sourceTime &&
-            Math.Abs((sourceOut - sourceTime) / (double)duration - 1) > .003)
-            warnings.Add("Los cambios de velocidad de Premiere requieren revisión.");
         var effects = Resolve(clipItem?.Element("ComponentOwner")?.Element("Components"));
+        var speed = ReadSpeed(timing, effects, name, backwards, sourceTime, duration, sequence.Fps, warnings);
         var fitted = Number(sourceClip, "ScaleToFramePolicy") == 1;
 
         var clip = new Clip { Name = name, TrackId = track.Id, TimelineStart = Time(start), Duration = Time(duration),
-            SourceIn = Time(sourceTime), Enabled = !True(clipItem?.Element("IsMuted")) &&
+            SourceIn = Time(sourceTime), Speed = speed, Enabled = !True(clipItem?.Element("IsMuted")) &&
                 !False(placement.Element("IsEnabled")) && !True(placement.Element("IsDisabled")) };
         if (ChildSequence(source) is { } child)
         {
@@ -223,13 +225,35 @@ public sealed class PremiereProjectDocument
                 Duration = Time(Math.Max(0, Number(native, "Duration") ?? Number(source, "OriginalDuration") ?? 0)) };
             asset.Streams.Add(stream);
         }
-        var sourceEnd = Time(sourceTime) + Time(duration);
+        var sourceEnd = Time(sourceTime) + Time(duration) * speed;
         if (stream.Duration < sourceEnd) stream.Duration = sourceEnd;
         clip.AssetId = asset.Id;
         clip.StreamId = stream.Id;
         clip.AudioChannelRouting = kind == "audio" ? Routing(sourceClip, source, stream.Channels, warnings) : null;
         PremiereNativeAdjustments.Read(clip, sequence, stream, fitted, effects, Resolve, warnings);
         return clip;
+    }
+
+    private Rational ReadSpeed(XElement? timing, XElement? effects, string name, bool backwards, long sourceIn, long duration,
+        Rational fps, HashSet<string> warnings)
+    {
+        var remapped = Walk(effects?.Element("ComponentChain"), "Components", "Component").Select(Resolve)
+            .Any(effect => effect?.Element("MatchName")?.Value.Contains("Time Remap", StringComparison.OrdinalIgnoreCase) == true &&
+                !True(effect.Element("Component")?.Element("Bypass")));
+        var raw = timing?.Element("PlaybackSpeed")?.Value;
+        var rate = 1m;
+        if (remapped || backwards || raw != null &&
+            (!decimal.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out rate) || rate is < .000001m or > 1000m))
+        {
+            warnings.Add($"«{name}» usa reproducción inversa o un remapeo de velocidad que requiere revisión. Se importó a velocidad normal.");
+            return Rational.One;
+        }
+        var speed = new Rational((long)Math.Round(rate * 1000000), 1000000);
+        if (Number(timing, "OutPoint") is { } sourceOut && sourceOut > sourceIn && fps.N > 0 &&
+            Math.Abs((sourceOut - sourceIn) / (double)PremiereXmlExport.TicksPerSecond - Time(duration).Seconds * speed.Seconds) >
+                Math.Max(1, speed.Seconds) / fps.Seconds)
+            warnings.Add($"«{name}» usa un rango de origen que requiere revisión para la velocidad importada.");
+        return speed;
     }
 
     private AudioChannelRouting? Routing(XElement? sourceClip, XElement? source, int? channelCount, HashSet<string> warnings)

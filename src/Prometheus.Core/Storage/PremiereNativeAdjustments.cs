@@ -17,14 +17,19 @@ internal static class PremiereNativeAdjustments
     public const string MotionName = "AE.ADBE Motion";
     public const string OpacityName = "AE.ADBE Opacity";
 
-    public readonly record struct Key(long Ticks, double X, double? Y = null, int Mode = 0)
+    public const int BezierMode = 5;
+
+    public readonly record struct Tangent(double Speed, double Influence);
+
+    public readonly record struct Key(long Ticks, double X, double? Y = null, int Mode = 0,
+        Tangent In = default, Tangent Out = default, (double X, double Y) SpatialIn = default, (double X, double Y) SpatialOut = default)
     {
         public string Serialize()
         {
             var value = Y is { } vertical ? FormattableString.Invariant($"{X:R}:{vertical:R}") :
                 X.ToString("R", CultureInfo.InvariantCulture);
-            var tangents = Ticks == FixedTick ? "0,0,0,0" : "0,0.16666666666666666,0,0.16666666666666666";
-            return FormattableString.Invariant($"{Ticks},{value},{Mode},0,{tangents}") + (Y.HasValue ? ",5,4,0,0,0,0" : "");
+            return FormattableString.Invariant($"{Ticks},{value},{Mode},0,{In.Speed:R},{In.Influence:R},{Out.Speed:R},{Out.Influence:R}") +
+                (Y.HasValue ? FormattableString.Invariant($",5,4,{SpatialIn.X:R},{SpatialIn.Y:R},{SpatialOut.X:R},{SpatialOut.Y:R}") : "");
         }
     }
 
@@ -93,22 +98,38 @@ internal static class PremiereNativeAdjustments
             if (Fixed(parameter) is { } original && (vertical ? original.Y : original.X) is { } initial)
                 set(convert(initial));
 
-            var points = new SortedDictionary<long, KeyframePoint>();
+            var keys = new SortedDictionary<long, Key>();
             foreach (var row in Rows(parameter))
             {
-                if (ParseKey(row) is not { } key || (vertical ? key.Y : key.X) is not { } value)
+                if (ParseKey(row) is not { } key || (vertical && key.Y == null))
                 {
                     Warn("Un fotograma clave de Premiere no se pudo leer");
                     continue;
                 }
-                if (key.Mode != 0) Warn("La interpolación nativa se importó con claves lineales");
-                points[key.Ticks] = new KeyframePoint
-                {
-                    TimeSeconds = (key.Ticks / (double)PremiereXmlExport.TicksPerSecond - clip.SourceIn.Seconds) / clip.Speed.Seconds,
-                    Value = convert(value)
-                };
+                keys[key.Ticks] = key;
             }
-            if (points.Count > 0) clip.KeyframeTracks.Add(new KeyframeTrack { Target = target, Points = points.Values.ToList() });
+            if (keys.Count == 0) return;
+            var ordered = keys.Values.ToArray();
+            var points = new List<KeyframePoint>(ordered.Length);
+            for (var i = 0; i < ordered.Length; i++)
+            {
+                var key = ordered[i];
+                var point = new KeyframePoint
+                {
+                    TimeSeconds = (new Rational(key.Ticks, PremiereXmlExport.TicksPerSecond) - clip.SourceIn).Seconds /
+                        clip.Speed.Seconds,
+                    Value = convert(vertical ? key.Y!.Value : key.X)
+                };
+                if (i + 1 < ordered.Length)
+                {
+                    if (!PremiereNativeCurves.Read(key, ordered[i + 1], point))
+                        Warn("Una interpolación temporal nativa requiere revisión y se importó lineal");
+                    if (!vertical && !PremiereNativeCurves.Straight(key, ordered[i + 1]))
+                        Warn("La trayectoria espacial de Premiere se importó en segmentos rectos");
+                }
+                points.Add(point);
+            }
+            clip.KeyframeTracks.Add(new KeyframeTrack { Target = target, Points = points });
         }
 
         void Warn(string message) => warnings.Add($"«{clip.Name}» · {message}.");
@@ -135,7 +156,12 @@ internal static class PremiereNativeAdjustments
         var values = columns[1].Split(':');
         if (Number(values[0]) is not { } x || values.Length > 2) return null;
         var y = values.Length == 2 ? Number(values[1]) : null;
-        return values.Length == 2 && y == null ? null : new Key(time, x, y, mode);
+        if (values.Length == 2 && y == null) return null;
+        var incoming = new Tangent(Field(4), Field(5));
+        var outgoing = new Tangent(Field(6), Field(7));
+        return new Key(time, x, y, mode, incoming, outgoing, (Field(10), Field(11)), (Field(12), Field(13)));
+
+        double Field(int i) => i < columns.Length ? Number(columns[i]) ?? 0 : 0;
     }
 
     private static double? Number(string? value) =>
