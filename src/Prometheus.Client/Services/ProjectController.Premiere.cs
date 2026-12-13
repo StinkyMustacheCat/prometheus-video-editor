@@ -102,12 +102,24 @@ public partial class ProjectController
                 SuggestedFileName = project.ActiveSequence?.Name ?? "Montaje",
                 DefaultExtension = "xml",
                 ShowOverwritePrompt = true,
-                FileTypeChoices = [new FilePickerFileType("Premiere · XML de intercambio (*.xml)") { Patterns = ["*.xml"] }]
+                FileTypeChoices =
+                [
+                    new FilePickerFileType("Premiere · XML de intercambio (*.xml)") { Patterns = ["*.xml"] },
+                    new FilePickerFileType("Premiere Pro 24 · Proyecto (*.prproj)") { Patterns = ["*.prproj"] }
+                ]
             });
             if (file == null) return;
             var destination = file.TryGetLocalPath() ?? throw new IOException("Elige una carpeta local.");
-            if (!string.Equals(Path.GetExtension(destination), ".xml", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("Elige un nombre que termine en .xml.");
+            var extension = Path.GetExtension(destination);
+            if (string.Equals(extension, ".prproj", StringComparison.OrdinalIgnoreCase))
+            {
+                var nativeWarnings = await Task.Run(() => PremiereProjectExport.Write(project, projectPath, destination));
+                ReportStatus("Proyecto exportado para Premiere Pro 24.");
+                if (nativeWarnings.Count > 0) await ShowPremiereWarningsAsync(nativeWarnings, "Revisión de exportación");
+                return;
+            }
+            if (!string.Equals(extension, ".xml", StringComparison.OrdinalIgnoreCase))
+                throw new IOException("Elige un nombre que termine en .xml o .prproj.");
             var renderSettings = await ChoosePremiereRenderAsync(project);
             if (renderSettings == null) return;
             var renderWarnings = renderSettings.Mgt || renderSettings.Transitions || renderSettings.Nested
@@ -139,7 +151,7 @@ public partial class ProjectController
         }
         catch (Exception error)
         {
-            ReportStatus("Error al exportar el XML de Premiere: " + error.Message);
+            ReportStatus("Error al exportar para Premiere: " + error.Message);
         }
     }
 

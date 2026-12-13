@@ -105,7 +105,8 @@ public sealed class PremiereProjectDocument
             sequence.MixSampleRate = (int)sampleRate.N;
 
         var clips = new Dictionary<string, Clip>(StringComparer.Ordinal);
-        if ((string?)_data.Element("Project")?.Attribute("Version") is { } version && version != "42")
+        if ((string?)_data.Elements("Project").FirstOrDefault(project => project.Attribute("ObjectID") != null)
+                ?.Attribute("Version") is { } version && version != "42")
             warnings.Add("El proyecto usa una revisión distinta de la verificada en Premiere 24.6.1.");
         foreach (var (group, kind) in new[] { (videoGroup, "video"), (audioGroup, "audio") })
         {
@@ -120,7 +121,8 @@ public sealed class PremiereProjectDocument
                 }
                 var metadata = sourceTrack.Element("Track");
                 var lane = new Track { Kind = kind, Order = position++,
-                    Name = Name(metadata, (kind == "video" ? "V" : "A") + position),
+                    Name = metadata?.Element("Node")?.Element("Properties")?.Element("MZ.TrackName")?.Value
+                        ?? Name(metadata, (kind == "video" ? "V" : "A") + position),
                     Enabled = !True(metadata?.Element("IsMuted")), Locked = True(metadata?.Element("IsLocked")) };
                 sequence.Tracks.Add(lane);
                 foreach (var clipRef in Walk(sourceTrack.Element("ClipItems"), "TrackItems", "TrackItem"))
@@ -174,7 +176,8 @@ public sealed class PremiereProjectDocument
             warnings.Add("Los efectos, niveles y transformaciones de Premiere requieren revisión.");
 
         var clip = new Clip { Name = name, TrackId = track.Id, TimelineStart = Time(start), Duration = Time(duration),
-            SourceIn = Time(sourceTime), Enabled = !False(placement.Element("IsEnabled")) && !True(placement.Element("IsDisabled")) };
+            SourceIn = Time(sourceTime), Enabled = !True(clipItem?.Element("IsMuted")) &&
+                !False(placement.Element("IsEnabled")) && !True(placement.Element("IsDisabled")) };
         if (ChildSequence(source) is { } child)
         {
             references.Add(clip, child);

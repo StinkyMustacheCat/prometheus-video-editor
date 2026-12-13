@@ -221,7 +221,7 @@ public static class PremiereXmlExport
         return "file://localhost/" + escaped.Replace(":/", "%3a/", StringComparison.Ordinal);
     }
 
-    private static string? ResolvePath(Asset? asset, string? projectPath)
+    internal static string? ResolvePath(Asset? asset, string? projectPath)
     {
         if (asset == null) return null;
         var locator = asset.EffectiveLocator;

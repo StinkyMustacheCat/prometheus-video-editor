@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.44.0
+
+- «Exportar a otro editor…» puede crear un proyecto nativo de Premiere Pro 24 (.prproj) con el montaje activo, sus pistas, cortes, recortes, vínculos de audio estéreo y marcadores.
+- El proyecto enlaza los medios locales. El XML sigue disponible para intercambiar parámetros editables, exportar subtítulos en SRT y preparar medios renderizados.
+
 ## 3.43.0
 
 - La exportación XML para Premiere admite cápsulas anidadas como secuencias hijas editables. Cada aparición se exporta con su propio contenido y conserva el recorte y el vínculo de audio.
