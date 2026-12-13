@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Prometheus.Core.Model;
 using Prometheus.Core.Primitives;
 using Prometheus.Core.Storage;
+using Prometheus.Core.Timeline;
 
 namespace Prometheus.UnitTests;
 
@@ -89,6 +90,98 @@ public sealed class PremiereProjectExportTests
                 var unique = definitions.ToHashSet();
                 Assert.Equal(definitions.Length, unique.Count);
                 Assert.All(root.Descendants().Attributes(reference), id => Assert.Contains(id.Value, unique));
+            }
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public void SelectedMontagesShareMediaAndKeepSeparateEditableNestedPlacements()
+    {
+        var directory = Directory.CreateTempSubdirectory("premiere-project-nested-export-");
+        try
+        {
+            var project = ProjectStore.CreateNew("Intercambio");
+            var root = project.ActiveSequence!;
+            root.Name = "Principal";
+            root.Width = 1280;
+            root.Height = 720;
+            var path = Path.Combine(directory.FullName, "Compartido.mp4");
+            File.WriteAllBytes(path, [1]);
+            var asset = new Asset { Id = "file", Name = "Compartido", Source = new MediaSource { Uri = path },
+                Streams = [new StreamInfo { Id = "v", Kind = "video", Duration = Rational.Time(20) },
+                    new StreamInfo { Id = "a", Kind = "audio", Duration = Rational.Time(20), Channels = 2, SampleRate = 48000 }] };
+            project.Assets.Add(asset);
+            for (var i = 0; i < 2; i++)
+            {
+                var clips = AddPair(root, i * 5, 4 + i, "Contenido " + i);
+                if (i == 0)
+                    NestedMediaOperations.Create(project, clips.Select(clip => clip.Id), "Otro nivel");
+                var outer = NestedMediaOperations.Create(project, root.Clips.Where(clip => clip.TimelineStart == Rational.Time(i * 5))
+                    .Select(clip => clip.Id), "Cápsula");
+                var video = root.Clips.Single(clip => clip.Id == outer);
+                var sound = NestedMediaOperations.Companion(root, video)!;
+                video.SourceIn = sound.SourceIn = Rational.Time(i);
+                video.Duration = sound.Duration = Rational.Time(2);
+            }
+
+            // Two appearances can still share the Prometheus asset after trims or copies.
+            var nestedPictures = root.Clips.Where(clip => clip.NestedRole == "video").OrderBy(clip => clip.TimelineStart).ToArray();
+            var firstSound = NestedMediaOperations.Companion(root, nestedPictures[0])!;
+            var secondSound = NestedMediaOperations.Companion(root, nestedPictures[1])!;
+            nestedPictures[1].AssetId = secondSound.AssetId = nestedPictures[0].AssetId;
+            nestedPictures[1].StreamId = nestedPictures[0].StreamId;
+            secondSound.StreamId = firstSound.StreamId;
+
+            var alternate = SequenceOperations.Create(project, "Otra secuencia");
+            alternate.Width = 1920;
+            alternate.Height = 1080;
+            alternate.Fps = new Rational(25, 1);
+            alternate.MixSampleRate = 44100;
+            AddPair(alternate, 0, 1, "Alterno");
+            alternate.Markers.Add(new SequenceMarker { Name = "Alterno a un segundo", Time = Rational.One });
+            SequenceOperations.Create(project, "Fuera de la selección");
+
+            var destination = Path.Combine(directory.FullName, "Intercambio.prproj");
+            Assert.Empty(PremiereProjectExport.Write(project, null, destination, [0, 1]));
+            var document = PremiereProjectDocument.Read(destination);
+            var choices = document.ImportChoices;
+            Assert.Equal(["Principal", "Otra secuencia"], choices.Where(choice => choice.UsedBy.Count == 0).Select(choice => choice.Name));
+            Assert.Equal(3, choices.Count(choice => choice.UsedBy.Count > 0));
+            Assert.Equal(2, choices.Count(choice => choice.UsedBy.SequenceEqual(["Principal"])));
+            var output = document.ConvertSequences([0, 1]);
+            Assert.Empty(output.Warnings);
+            var result = output.Project;
+            var imported = result.Sequences[0];
+            var other = result.Sequences[1];
+            Assert.Equal((1280, 720), (imported.Width, imported.Height));
+            Assert.Equal((1920, 1080, alternate.Fps, 44100), (other.Width, other.Height, other.Fps, other.MixSampleRate));
+            Assert.Equal(alternate.Markers[0].Name, Assert.Single(other.Markers).Name);
+            Assert.Single(result.Assets, item => item.Source.Kind == "local");
+            var visuals = imported.Clips.Where(clip => clip.NestedRole == "video").OrderBy(clip => clip.TimelineStart).ToArray();
+            Assert.Equal(2, visuals.Length);
+            Assert.NotEqual(visuals[0].AssetId, visuals[1].AssetId);
+            Assert.Equal([Rational.Zero, Rational.One], visuals.Select(clip => clip.SourceIn));
+            Assert.Equal(2, imported.LinkGroups.Count);
+            Assert.All(visuals, clip =>
+            {
+                var companion = NestedMediaOperations.Companion(imported, clip);
+                Assert.NotNull(companion);
+                Assert.Equal(clip.SourceIn, companion.SourceIn);
+                Assert.Equal(clip.Duration, companion.Duration);
+            });
+            var deeper = Assert.Single(visuals[0].NestedContent!.Clips, clip => clip.NestedRole == "video");
+            Assert.All(deeper.NestedContent!.Clips, clip => Assert.Equal("Contenido 0", clip.Name));
+            Assert.All(visuals[1].NestedContent!.Clips, clip => Assert.Equal("Contenido 1", clip.Name));
+
+            Clip[] AddPair(Sequence sequence, int start, int sourceIn, string name)
+            {
+                var pair = asset.Streams.Select(stream => new Clip { Name = name, AssetId = asset.Id, StreamId = stream.Id,
+                    TrackId = sequence.Tracks.First(track => track.Kind == stream.Kind).Id,
+                    TimelineStart = Rational.Time(start), SourceIn = Rational.Time(sourceIn), Duration = Rational.Time(3) }).ToArray();
+                sequence.Clips.AddRange(pair);
+                sequence.LinkGroups.Add(new LinkGroup { ClipIds = pair.Select(clip => clip.Id).ToList() });
+                return pair;
             }
         }
         finally { directory.Delete(recursive: true); }

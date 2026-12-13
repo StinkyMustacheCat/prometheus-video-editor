@@ -10,10 +10,10 @@ public static partial class PremiereProjectExport
         private void WriteHeader(XElement project, XElement sequence, XElement bin)
         {
             var video = Object("VideoSettings", "58474264-30c4-43a2-bba5-dc0812df8a3a", 9,
-                E("FrameRate", _frame), E("FrameSize", Rect(montage.Width, montage.Height)), E("PixelAspectRatio", "1,1"),
+                E("FrameRate", FrameTicks(openingMontage.Fps)), E("FrameSize", Rect(openingMontage.Width, openingMontage.Height)), E("PixelAspectRatio", "1,1"),
                 E("MaximumBitDepth", false));
             var audio = Object("AudioSettings", "6baf5521-b132-4634-840e-13cec5bc86a4", 7,
-                E("ChannelType", 1), E("FrameRate", _sample));
+                E("ChannelType", 1), E("FrameRate", SampleTicks(openingMontage)));
             var videoCompile = Object("VideoCompileSettings", "db372db5-7de2-4d3c-98ae-f42659d77b22", 9,
                 Ref("VideoSettings", video), E("Compressor", 1685288558), E("Depth", 24), E("Quality", 100));
             var audioCompile = Object("AudioCompileSettings", "34b10007-ab6d-49a7-bac5-7b60d919e387", 6,
@@ -47,7 +47,7 @@ public static partial class PremiereProjectExport
                 E("NextID", 1000001));
         }
 
-        private XElement Track(Track track, int index, List<XElement> items, bool enabled)
+        private XElement Track(Track track, int index, List<XElement> items, bool enabled, long sample)
         {
             var audio = track.Kind == "audio";
             var type = audio ? AudioType : VideoType;
@@ -55,7 +55,7 @@ public static partial class PremiereProjectExport
                 V("ClipItems", 3, Refs("TrackItems", "TrackItem", items), E("MediaType", type), E("Index", index)),
                 V("TransitionItems", 3, E("MediaType", type), E("Index", index)));
             return audio
-                ? Unique("AudioClipTrack", "097f6203-99ae-11d5-84f2-8cf14bde7040", 6, lane, AudioTrack(false), E("RecordChannel", 0))
+                ? Unique("AudioClipTrack", "097f6203-99ae-11d5-84f2-8cf14bde7040", 6, lane, AudioTrack(false, sample), E("RecordChannel", 0))
                 : Unique("VideoClipTrack", "f68dcd81-8805-11d5-af2d-9bfa89d4ddd4", 1, lane);
         }
 
@@ -71,37 +71,37 @@ public static partial class PremiereProjectExport
         private static XElement GroupEntry(XElement group, string mediaType, int index) =>
             V("TrackGroup", 1, new XAttribute("Index", index), E("First", mediaType), Ref("Second", group));
 
-        private XElement AudioMix(List<XElement> tracks)
+        private XElement AudioMix(List<XElement> tracks, long sample)
         {
             var inlet = Object("AudioTrackInlet", "be3af080-e8c6-11d5-abc4-a1c6d5dee670", 3,
-                Refs("Sources", "Source", tracks), AudioLayout(Stereo, 1, _sample));
+                Refs("Sources", "Source", tracks), AudioLayout(Stereo, 1, sample));
             return Object("AudioMixTrack", "4b1d8400-e89e-11d5-abc4-a1a13b1e80a0", 4,
-                AudioTrack(true), TrackState(null, AudioType, 0, 1, false, false), Ref("Inlet", inlet));
+                AudioTrack(true, sample), TrackState(null, AudioType, 0, 1, false, false), Ref("Inlet", inlet));
         }
 
-        private XElement AudioTrack(bool master)
+        private XElement AudioTrack(bool master, long sample)
         {
             var volume = Object("AudioComponentParam", "a714635e-a628-4b27-9d59-77eba47dbc1a", 9,
                 E("ParameterControlType", 2), E("UpperBound", 5.6234130859375), E("UnitsString", "dB"), E("Name", "Volume"));
             var mute = Object("AudioComponentParam", "32657501-3aa4-445f-a49b-d09ecb9fa1ae", 9,
                 E("ParameterControlType", 4), E("Name", "Mute"));
             var fader = Object("AudioFader", "1a38c583-ed5c-11d5-abc4-c1cbf61ec590", 3,
-                MixerComponent(1, 1, Refs("Params", "Param", [volume, mute])));
-            var meter = Object("AudioMeter", "72ea4700-f615-11d5-abc4-c186585e63e0", 2, MixerComponent(2, 2));
+                MixerComponent(1, 1, sample, Refs("Params", "Param", [volume, mute])));
+            var meter = Object("AudioMeter", "72ea4700-f615-11d5-abc4-c186585e63e0", 2, MixerComponent(2, 2, sample));
             var chain = Object("AudioComponentChain", "3cb131d1-d3c0-47ae-a19a-bdf75ea11674", 3,
                 V("ComponentChain", 3, Refs("Components", "Component", [fader, meter])),
-                AudioLayout(Stereo, 1, _sample), E("AutomationMode", 1));
+                AudioLayout(Stereo, 1, sample), E("AutomationMode", 1));
             var pan = Object("DefaultPanProcessor", "33a94282-ee2c-11d5-abc4-c1cd7f9e3c10", 2,
-                V("PanProcessor", 3, MixerComponent(0, 4294967280)),
+                V("PanProcessor", 3, MixerComponent(0, 4294967280, sample)),
                 E("DefaultPannerInputChannelType", 1), E("DefaultPannerOutputChannelType", 1));
-            return V("AudioTrack", 11, ComponentOwner(chain), Ref("Panner", pan), E("ChannelType", 1), E("FrameRate", _sample),
+            return V("AudioTrack", 11, ComponentOwner(chain), Ref("Panner", pan), E("ChannelType", 1), E("FrameRate", sample),
                 E("AutomationMode", 1), E("NextPannerID", 4294967279), E("Solo", 0), E("MutedBySolo", 0),
                 E("SubType", master ? 3 : 1), E("Assign", master ? 0 : 1), E("ID", Guid.NewGuid()));
         }
 
-        private XElement MixerComponent(int type, uint id, XElement? parameters = null) =>
+        private XElement MixerComponent(int type, uint id, long sample, XElement? parameters = null) =>
             V("AudioComponent", 3, V("Component", 6, parameters, E("Bypass", false), E("Intrinsic", false),
-                E("ArchivedType", 0), E("ID", id)), AudioLayout(Stereo, 1, _sample), E("AudioComponentType", type));
+                E("ArchivedType", 0), E("ID", id)), AudioLayout(Stereo, 1, sample), E("AudioComponentType", type));
 
         private XElement ClipAudioChain(StreamInfo stream) => Object("AudioComponentChain", "3cb131d1-d3c0-47ae-a19a-bdf75ea11674", 3,
             E("DefaultVol", true), E("DefaultVolumeComponentID", 1), E("DefaultChannelVolumeComponentID", 2), V("ComponentChain", 3),

@@ -36,10 +36,10 @@ public static class PremiereXmlExport
             if (depth >= NestedMediaOperations.MaxDepth)
                 throw new InvalidDataException("Demasiados niveles de medios anidados para exportar el XML.");
             var clips = sequence.Clips.ToLookup(clip => clip.TrackId);
-            var clipsById = sequence.Clips.ToDictionary(clip => clip.Id);
             var groupOf = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (id, group)))
                 .ToDictionary(entry => entry.id, entry => entry.group);
-            var children = new Dictionary<(string Group, string Asset, Rational Start, Rational SourceIn, Rational Duration), NestedSequence>();
+            var nested = new PremiereNestedExport(sequence, sequenceNames, groupOf);
+            var children = new Dictionary<Sequence, NestedSequence>();
             var lanes = new List<(Track Track, XElement Xml, List<Item> Items)>();
             var indexes = new Dictionary<string, int> { ["video"] = 0, ["audio"] = 0 };
             var useSolo = sequence.Tracks.Any(track => track.Kind == "audio" && track.Enabled && track.Solo);
@@ -118,28 +118,11 @@ public static class PremiereXmlExport
                 var stream = asset?.Streams.FirstOrDefault(stream => stream.Id == clip.StreamId);
                 if (clip.NestedContent != null && asset != null && stream != null)
                 {
-                    var group = groupOf.GetValueOrDefault(clip.Id);
-                    var placement = (group?.Id ?? clip.Id, clip.AssetId, clip.TimelineStart, clip.SourceIn, clip.Duration);
-                    if (!children.TryGetValue(placement, out var child))
+                    var montage = nested.ChildFor(clip);
+                    if (!children.TryGetValue(montage, out var child))
                     {
-                        var picture = group?.ClipIds.Select(id => clipsById.GetValueOrDefault(id))
-                            .FirstOrDefault(peer => peer is { NestedRole: "video", NestedContent: not null } &&
-                                peer.AssetId == clip.AssetId && peer.TimelineStart == clip.TimelineStart &&
-                                peer.SourceIn == clip.SourceIn && peer.Duration == clip.Duration);
-                        var representative = picture ?? clip;
-                        var name = representative.Name.Trim();
-                        if (name.Length == 0) name = "Medio anidado";
-                        var uniqueName = name;
-                        for (var suffix = 2; !sequenceNames.Add(uniqueName); suffix++) uniqueName = $"{name} {suffix}";
-                        var nested = representative.NestedContent!;
-                        child = new("sequence-" + ++nextSequence, new Sequence
-                        {
-                            Name = uniqueName, Width = sequence.Width, Height = sequence.Height, Fps = sequence.Fps,
-                            MixSampleRate = sequence.MixSampleRate, MixChannels = sequence.MixChannels,
-                            Tracks = nested.Tracks, Clips = nested.Clips, LinkGroups = nested.LinkGroups,
-                            VideoTransitions = nested.VideoTransitions, AudioTransitions = nested.AudioTransitions
-                        });
-                        children.Add(placement, child);
+                        child = new("sequence-" + ++nextSequence, montage);
+                        children.Add(montage, child);
                     }
                     // Editable children use the canvas on which Prometheus mixes their layers.
                     var geometry = new StreamInfo { Kind = stream.Kind, Duration = stream.Duration,

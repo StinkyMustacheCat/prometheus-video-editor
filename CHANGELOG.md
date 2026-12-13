@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.45.0
+
+- Al exportar un PRPROJ puedes elegir varios montajes y abrirlos como secuencias del mismo proyecto de Premiere con sus medios compartidos.
+- Las cápsulas se exportan como secuencias hijas editables. El video y audio vinculados comparten una secuencia hija y cada aparición mantiene su contenido y recorte.
+
 ## 3.44.0
 
 - «Exportar a otro editor…» puede crear un proyecto nativo de Premiere Pro 24 (.prproj) con el montaje activo, sus pistas, cortes, recortes, vínculos de audio estéreo y marcadores.

@@ -113,8 +113,15 @@ public partial class ProjectController
             var extension = Path.GetExtension(destination);
             if (string.Equals(extension, ".prproj", StringComparison.OrdinalIgnoreCase))
             {
-                var nativeWarnings = await Task.Run(() => PremiereProjectExport.Write(project, projectPath, destination));
-                ReportStatus("Proyecto exportado para Premiere Pro 24.");
+                var activeIndex = project.Sequences.IndexOf(project.ActiveSequence!);
+                var indexes = project.Sequences.Count > 1
+                    ? await ChoosePremiereSequencesAsync(project.Sequences.Select(montage =>
+                        new PremiereSequenceChoice(montage.Name, [])).ToArray(), activeIndex)
+                    : [activeIndex];
+                if (indexes == null) return;
+                var nativeWarnings = await Task.Run(() => PremiereProjectExport.Write(project, projectPath, destination, indexes));
+                ReportStatus(indexes.Length == 1 ? "Proyecto exportado para Premiere Pro 24." :
+                    $"Proyecto con {indexes.Length} montajes exportado para Premiere Pro 24.");
                 if (nativeWarnings.Count > 0) await ShowPremiereWarningsAsync(nativeWarnings, "Revisión de exportación");
                 return;
             }
@@ -235,8 +242,9 @@ public partial class ProjectController
         return path;
     }
 
-    private Task<int[]?> ChoosePremiereSequencesAsync(IReadOnlyList<PremiereSequenceChoice> sequences)
+    private Task<int[]?> ChoosePremiereSequencesAsync(IReadOnlyList<PremiereSequenceChoice> sequences, int? activeExport = null)
     {
+        var exporting = activeExport.HasValue;
         var choices = new StackPanel { Spacing = 6 };
         var hasChildren = sequences.Any(sequence => sequence.UsedBy.Count > 0);
         var hasRoots = sequences.Any(sequence => sequence.UsedBy.Count == 0);
@@ -249,7 +257,7 @@ public partial class ProjectController
             var check = new CheckBox
             {
                 Content = hasChildren ? new StackPanel { Spacing = 2, Children = { heading, detail } } : heading,
-                IsChecked = hasChildren && hasRoots ? !isChild : index == 0
+                IsChecked = exporting ? index == activeExport : hasChildren && hasRoots ? !isChild : index == 0
             };
             AutomationProperties.SetName(check, sequence.Name);
             return check;
@@ -263,12 +271,13 @@ public partial class ProjectController
             Spacing = 8, Children = { cancel, open } };
         var dialog = new Window
         {
-            Title = "Elegir secuencias de Premiere", Width = 560, SizeToContent = SizeToContent.Height,
+            Title = exporting ? "Elegir montajes para Premiere" : "Elegir secuencias de Premiere", Width = 560, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(18), Spacing = 12, Children =
             {
-                new TextBlock { Text = "Marca las secuencias que quieres abrir como montajes. Los anidados se importan dentro de su montaje.",
-                    TextWrapping = TextWrapping.Wrap, IsVisible = hasChildren },
+                new TextBlock { Text = exporting ? "Los montajes elegidos se guardarán en un solo proyecto. Sus cápsulas se incluirán como secuencias hijas." :
+                    "Marca las secuencias que quieres abrir como montajes. Los anidados se importan dentro de su montaje.",
+                    TextWrapping = TextWrapping.Wrap, IsVisible = exporting || hasChildren },
                 actions, new ScrollViewer { Content = choices, MaxHeight = 360 }, buttons
             } }
         };
@@ -298,7 +307,8 @@ public partial class ProjectController
         {
             all.IsEnabled = selectedCount < checks.Length;
             clear.IsEnabled = open.IsEnabled = selectedCount > 0;
-            open.Content = selectedCount <= 1 ? "Importar montaje" : $"Importar {selectedCount} montajes";
+            var action = exporting ? "Exportar" : "Importar";
+            open.Content = selectedCount <= 1 ? $"{action} montaje" : $"{action} {selectedCount} montajes";
         }
     }
 

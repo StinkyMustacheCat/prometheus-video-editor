@@ -18,11 +18,19 @@ public static partial class PremiereProjectExport
     private const string ColorSettings =
         """{"autoToneMapEnabled":true,"enableLogColorManagement":2,"graphicsWhiteLuminance":203,"lutInterpolationMethod":1}""";
 
-    public static IReadOnlyList<string> Write(Project project, string? projectPath, string destination)
+    public static IReadOnlyList<string> Write(Project project, string? projectPath, string destination,
+        IReadOnlyList<int>? montageIndexes = null)
     {
-        var montage = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
-        var writer = new Writer(montage, destination);
-        var document = writer.Create(project, projectPath);
+        var active = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
+        var indexes = montageIndexes?.Distinct().Order().ToArray() ?? [project.Sequences.IndexOf(active)];
+        if (indexes.Length == 0 || indexes[0] < 0 || indexes[^1] >= project.Sequences.Count)
+            throw new ArgumentOutOfRangeException(nameof(montageIndexes), "Selecciona montajes válidos para exportar.");
+        var montages = indexes.Select(index => project.Sequences[index]).ToArray();
+        var openingMontage = montages.Contains(active) ? active : montages[0];
+        var writer = new Writer(project, projectPath, destination, openingMontage);
+        if (montageIndexes == null && project.Sequences.Count > 1)
+            writer.Warnings.Add("Se exportó el montaje activo.");
+        var document = writer.Create(montages);
         var temporaryPath = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
@@ -38,34 +46,55 @@ public static partial class PremiereProjectExport
         }
     }
 
-    private sealed partial class Writer(Sequence montage, string destination)
+    private sealed partial class Writer(Project project, string? projectPath, string destination, Sequence openingMontage)
     {
         private readonly XElement _root = new("PremiereData", new XAttribute("Version", 3));
         private readonly List<XElement> _bin = [];
-        private readonly Dictionary<string, XElement> _placements = new(StringComparer.Ordinal);
-        private readonly long _frame = FrameTicks(montage.Fps);
-        private readonly long _sample = FrameTicks(new Rational(montage.MixSampleRate, 1));
+        private readonly Dictionary<string, Asset> _assets = project.Assets.ToDictionary(asset => asset.Id);
+        private readonly Dictionary<string, Medium> _media = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _sequenceNames = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<(string Asset, string Stream), long> _sourceEnds = [];
         private int _nextId;
 
         private sealed record Source(StreamInfo Stream, XElement Node, long Duration);
         private sealed record Medium(XElement Master, XElement Markers, Source? Picture, Source? Sound);
         public HashSet<string> Warnings { get; } = new(StringComparer.Ordinal);
 
-        public XDocument Create(Project project, string? projectPath)
+        public XDocument Create(IReadOnlyList<Sequence> montages)
         {
+            _sequenceNames.UnionWith(montages.Select(montage => montage.Name));
+            foreach (var montage in montages) MeasureSources(montage.Clips, 0);
+
             // Premiere's global graph contains both numeric object IDs and persistent UUIDs.
             var header = Object("Project", "62ad66dd-0dcd-42da-a660-6d8fbde94876", 42);
             _root.AddFirst(Ref("Project", header));
-            var sequence = Unique("Sequence", "6a15d903-8739-11d5-af2d-9b7855ad8974", 11);
-            var assets = project.Assets.ToDictionary(asset => asset.Id);
-            var media = new Dictionary<string, Medium>();
+            var sequences = montages.ToDictionary(montage => montage, _ => NewSequence());
+            foreach (var montage in montages)
+                WriteSequence(montage, sequences[montage], 0);
+            var bin = Unique("RootProjectItem", "1c307a89-9318-47d7-a583-bf2553736543", 1,
+                V("ProjectItem", 1, V("Node", 1, E("ID", 1000000)), E("Name", "Root Bin")),
+                V("ProjectItemContainer", 1, Refs("Items", "Item", _bin)));
+            WriteHeader(header, sequences[openingMontage], bin);
+            return new XDocument(new XDeclaration("1.0", "utf-8", null), _root);
+        }
+
+        private XElement NewSequence() => Unique("Sequence", "6a15d903-8739-11d5-af2d-9b7855ad8974", 11);
+
+        private Medium? WriteSequence(Sequence montage, XElement sequence, int depth)
+        {
+            var frame = FrameTicks(montage.Fps);
+            var sample = SampleTicks(montage);
+            var placements = new Dictionary<string, XElement>(StringComparer.Ordinal);
             var clipsByTrack = montage.Clips.ToLookup(clip => clip.TrackId);
-            var clipsByAsset = montage.Clips.ToLookup(clip => clip.AssetId);
+            var groups = montage.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (Id: id, Group: group)))
+                .ToDictionary(entry => entry.Id, entry => entry.Group);
+            var nested = new PremiereNestedExport(montage, _sequenceNames, groups);
+            var children = new Dictionary<Sequence, Medium?>();
+            var lanes = new List<(Track Track, List<XElement> Items)>();
             var video = new List<XElement>();
             var audio = new List<XElement>();
             var solo = montage.Tracks.Any(track => track.Kind == "audio" && track.Enabled && track.Solo);
 
-            if (project.Sequences.Count > 1) Warnings.Add("Se exportó el montaje activo.");
             if (montage.VideoTransitions.Count + montage.AudioTransitions.Count > 0)
                 Warnings.Add("Las transiciones se exportaron como cortes.");
             if (montage.Tracks.Any(track => track.Role == "subtitle" && clipsByTrack[track.Id].Any()))
@@ -78,53 +107,56 @@ public static partial class PremiereProjectExport
             {
                 if (track.Role == "subtitle" || track.Kind is not ("video" or "audio")) continue;
                 var isAudio = track.Kind == "audio";
-                var lanes = isAudio ? audio : video;
                 var items = new List<XElement>();
                 foreach (var clip in clipsByTrack[track.Id].OrderBy(clip => clip.TimelineStart))
                 {
                     if (clip.Duration.N <= 0) continue;
-                    if (!assets.TryGetValue(clip.AssetId, out var asset) || NestedMediaOperations.IsNested(clip) ||
-                        asset.Source.Kind is "mgt" or "generated" || PremiereXmlExport.ResolvePath(asset, projectPath) is not { } path)
+                    var entry = clip.NestedContent == null ? ResolveMedia(clip, isAudio) : ResolveChild(clip);
+                    var source = isAudio ? entry?.Sound : entry?.Picture;
+                    if (entry == null || source == null)
                     {
-                        Warnings.Add($"«{clip.Name}» requiere un medio local renderizado para exportarse como PRPROJ.");
+                        if (clip.NestedContent != null)
+                            Warnings.Add($"«{clip.Name}» tiene un componente anidado que no se pudo exportar.");
                         continue;
                     }
-                    if (!media.TryGetValue(asset.Id, out var entry))
-                    {
-                        entry = CreateMedium(asset, path, clipsByAsset[asset.Id]);
-                        media.Add(asset.Id, entry);
-                        if (!File.Exists(path)) Warnings.Add($"«{asset.Name}» requiere reenlace en Premiere.");
-                    }
-                    var source = isAudio ? entry.Sound : entry.Picture;
-                    if (source == null || source.Stream.Id != clip.StreamId)
-                    {
-                        Warnings.Add($"«{clip.Name}» usa un flujo de origen que requiere renderizarse por separado.");
-                        continue;
-                    }
-                    var item = Placement(clip, entry, source, isAudio);
+                    var item = Placement(montage, clip, entry, source, isAudio);
                     items.Add(item);
-                    _placements.Add(clip.Id, item);
+                    placements.Add(clip.Id, item);
                 }
 
-                lanes.Add(Track(track, lanes.Count, items, track.Enabled && (!isAudio || !solo || track.Solo)));
+                lanes.Add((track, items));
             }
-            if (_placements.Count == 0 && montage.Clips.Count > 0)
-                throw new InvalidDataException("El montaje no contiene cortes exportables como PRPROJ. Prueba la opción XML con medios renderizados.");
-            if (video.Count == 0) video.Add(Track(new Track(), 0, [], true));
-            if (audio.Count == 0) audio.Add(Track(new Track { Name = "A1", Kind = "audio" }, 0, [], true));
+            if (placements.Count == 0 && montage.Clips.Count > 0)
+            {
+                if (depth == 0)
+                    throw new InvalidDataException($"«{montage.Name}» no contiene cortes exportables como PRPROJ. Prueba XML con medios renderizados.");
+                sequence.Remove();
+                return null;
+            }
 
-            var end = _placements.Values.Select(item => (long)item.Element("ClipTrackItem")!.Element("TrackItem")!.Element("End")!)
+            var hasPicture = lanes.Any(lane => lane.Track.Kind == "video" && lane.Items.Count > 0);
+            var hasSound = lanes.Any(lane => lane.Track.Kind == "audio" && lane.Items.Count > 0);
+            foreach (var (track, items) in lanes)
+            {
+                var isAudio = track.Kind == "audio";
+                var tracks = isAudio ? audio : video;
+                tracks.Add(Track(track, tracks.Count, items, track.Enabled && (!isAudio || !solo || track.Solo), sample));
+            }
+            if (video.Count == 0) video.Add(Track(new Track(), 0, [], true, sample));
+            if (audio.Count == 0) audio.Add(Track(new Track { Name = "A1", Kind = "audio" }, 0, [], true, sample));
+
+            var end = placements.Values.Select(item => (long)item.Element("ClipTrackItem")!.Element("TrackItem")!.Element("End")!)
                 .DefaultIfEmpty(0).Max();
             var markers = Markers(montage.Markers);
             var videoGroup = Object("VideoTrackGroup", "9e9abf7a-0918-49c2-91ae-991b5dde77bb", 13,
-                TrackGroup(video, _frame, 1), E("FrameRect", Rect(montage.Width, montage.Height)),
+                TrackGroup(video, frame, 1), E("FrameRect", Rect(montage.Width, montage.Height)),
                 E("ColorManagementSettings", ColorSettings), E("PixelAspectRatio", "1,1"),
                 E("WorkingColorSpace", """{"baseColorProfile":{"colorProfileName":"BT.709 RGB Full"},"baseProfileType":1}"""),
                 E("FieldType", 0), E("AllowLinearCompositing", true));
             var audioGroup = Object("AudioTrackGroup", "9b9238b9-53a8-4cc3-b03f-b36246d052e6", 6,
-                TrackGroup(audio, _sample, 2), Ref("MasterTrack", AudioMix(audio)), E("AutomationSafeFlags", 0),
+                TrackGroup(audio, sample, 2), Ref("MasterTrack", AudioMix(audio, sample)), E("AutomationSafeFlags", 0),
                 E("NumAdaptiveChannels", 2), E("ID", Guid.NewGuid()));
-            var dataGroup = Object("DataTrackGroup", "b714b71d-6838-48dd-9b77-db19088ced7e", 1, TrackGroup([], _frame, 1));
+            var dataGroup = Object("DataTrackGroup", "b714b71d-6838-48dd-9b77-db19088ced7e", 1, TrackGroup([], frame, 1));
             sequence.Add(V("Node", 1, V("Properties", 1,
                     E("MZ.Sequence.EditingModeGUID", "9678af98-a7b7-4bdb-b477-7ac9c8df4a4e"),
                     E("MZ.Sequence.PreviewRenderingPresetPath", @"EncoderPresets\SequencePreview\9678af98-a7b7-4bdb-b477-7ac9c8df4a4e\QuickTime.epr"),
@@ -133,26 +165,72 @@ public static partial class PremiereProjectExport
                     E("MZ.Sequence.PreviewFrameSizeWidth", montage.Width), E("MZ.Sequence.PreviewFrameSizeHeight", montage.Height),
                     E("MZ.Sequence.VideoTimeDisplayFormat", 108), E("Monitor.ProgramZoomOut", end),
                     E("MZ.WorkInPoint", 0), E("MZ.WorkOutPoint", end))),
-                MarkerOwner(markers), Links(), V("TrackGroups", 1,
+                MarkerOwner(markers), Links(montage.LinkGroups, placements), V("TrackGroups", 1,
                     GroupEntry(videoGroup, VideoType, 0), GroupEntry(audioGroup, AudioType, 1), GroupEntry(dataGroup, DataType, 2)),
                 E("Name", montage.Name), E("PreviewFormatIdentifier", Guid.NewGuid()));
 
-            AddMaster(montage.Name, null, null,
-                new Source(new StreamInfo { Kind = "video" }, SequenceSource(sequence, false, end), end),
-                new Source(new StreamInfo { Kind = "audio", Channels = 2, SampleRate = montage.MixSampleRate },
-                    SequenceSource(sequence, true, end), end), markers, isSequence: true);
-            var bin = Unique("RootProjectItem", "1c307a89-9318-47d7-a583-bf2553736543", 1,
-                V("ProjectItem", 1, V("Node", 1, E("ID", 1000000)), E("Name", "Root Bin")),
-                V("ProjectItemContainer", 1, Refs("Items", "Item", _bin)));
-            WriteHeader(header, sequence, bin);
-            return new XDocument(new XDeclaration("1.0", "utf-8", null), _root);
+            var picture = new Source(new StreamInfo { Kind = "video", Width = montage.Width, Height = montage.Height, NominalFps = montage.Fps },
+                SequenceSource(sequence, false, end), end);
+            var sound = new Source(new StreamInfo { Kind = "audio", Channels = 2, SampleRate = montage.MixSampleRate },
+                SequenceSource(sequence, true, end), end);
+            var master = AddMaster(montage.Name, picture, sound, markers, isSequence: true);
+            return new Medium(master, markers, hasPicture ? picture : null, hasSound ? sound : null);
+
+            Medium? ResolveChild(Clip clip)
+            {
+                var child = nested.ChildFor(clip);
+                if (!children.TryGetValue(child, out var medium))
+                {
+                    medium = WriteSequence(child, NewSequence(), depth + 1);
+                    children.Add(child, medium);
+                }
+                return medium;
+            }
         }
 
-        private Medium CreateMedium(Asset asset, string path, IEnumerable<Clip> uses)
+        private void MeasureSources(IEnumerable<Clip> clips, int depth)
         {
+            if (depth >= NestedMediaOperations.MaxDepth)
+                throw new InvalidDataException("Demasiados niveles de medios anidados para exportar como PRPROJ.");
+            foreach (var clip in clips)
+            {
+                if (clip.NestedContent is { } nested)
+                    MeasureSources(nested.Clips, depth + 1);
+                else
+                {
+                    var key = (clip.AssetId, clip.StreamId);
+                    _sourceEnds[key] = Math.Max(_sourceEnds.GetValueOrDefault(key), Ticks(clip.SourceIn + clip.Duration));
+                }
+            }
+        }
+
+        private Medium? ResolveMedia(Clip clip, bool audio)
+        {
+            if (!_assets.TryGetValue(clip.AssetId, out var asset) || asset.TextOverlay != null ||
+                asset.Source.Kind is "mgt" or "generated" || PremiereXmlExport.ResolvePath(asset, projectPath) is not { } path)
+            {
+                Warnings.Add($"«{clip.Name}» requiere un medio local renderizado para exportarse como PRPROJ.");
+                return null;
+            }
             var picture = asset.Streams.Where(stream => stream.Kind is "video" or "image").MinBy(stream => stream.Ordinal);
             var sound = asset.Streams.Where(stream => stream.Kind == "audio").MinBy(stream => stream.Ordinal);
             if (sound?.Channels is > 2) sound = null;
+            if ((audio ? sound : picture)?.Id != clip.StreamId)
+            {
+                Warnings.Add($"«{clip.Name}» usa un flujo de origen que requiere renderizarse por separado.");
+                return null;
+            }
+            if (!_media.TryGetValue(asset.Id, out var medium))
+            {
+                medium = CreateMedium(asset, path, picture, sound);
+                _media.Add(asset.Id, medium);
+                if (!File.Exists(path)) Warnings.Add($"«{asset.Name}» requiere reenlace en Premiere.");
+            }
+            return medium;
+        }
+
+        private Medium CreateMedium(Asset asset, string path, StreamInfo? picture, StreamInfo? sound)
+        {
             var relative = Path.GetRelativePath(Path.GetDirectoryName(Path.GetFullPath(destination))!, path);
             var media = Unique("Media", "7a5c103e-f3ac-4391-b6b4-7cc3d2f9a7ff", 28,
                 Path.IsPathFullyQualified(relative) ? null : E("RelativePath", relative), E("FilePath", path),
@@ -161,13 +239,12 @@ public static partial class PremiereProjectExport
             var markers = Markers([]);
             var video = picture == null ? null : CreateSource(picture);
             var audio = sound == null ? null : CreateSource(sound);
-            var master = AddMaster(asset.Name, picture, sound, video, audio, markers);
+            var master = AddMaster(asset.Name, video, audio, markers);
             return new Medium(master, markers, video, audio);
 
             Source CreateSource(StreamInfo stream)
             {
-                var duration = Math.Max(Ticks(stream.Duration), uses.Where(clip => clip.StreamId == stream.Id)
-                    .Select(clip => Ticks(clip.SourceIn + clip.Duration)).DefaultIfEmpty(0).Max());
+                var duration = Math.Max(Ticks(stream.Duration), _sourceEnds.GetValueOrDefault((asset.Id, stream.Id)));
                 var audio = stream.Kind == "audio";
                 XElement nativeStream;
                 if (audio)
@@ -193,8 +270,7 @@ public static partial class PremiereProjectExport
             }
         }
 
-        private XElement AddMaster(string name, StreamInfo? picture, StreamInfo? sound, Source? video, Source? audio,
-            XElement markers, bool isSequence = false)
+        private XElement AddMaster(string name, Source? video, Source? audio, XElement markers, bool isSequence = false)
         {
             var label = isSequence ? 5 : 1;
             var laneClips = new List<XElement>();
@@ -205,7 +281,7 @@ public static partial class PremiereProjectExport
                 isSequence ? null : E("TimecodeFormat", 108),
                 isSequence ? null : E("MediaInPoint", 0),
                 isSequence ? null : E("MediaOutPoint", Math.Max(video?.Duration ?? 0, audio?.Duration ?? 0)),
-                E("MediaFrameRate", isSequence ? long.MaxValue : picture == null ? AudioFrame(sound) : PictureFrame(picture)));
+                E("MediaFrameRate", isSequence ? long.MaxValue : video == null ? AudioFrame(audio?.Stream) : PictureFrame(video.Stream)));
             var master = Unique("MasterClip", "fb11c33a-b0a9-4465-aa94-b6d5db2628cf", 11,
                 Ref("LoggingInfo", info),
                 audio == null ? null : Refs("AudioComponentChains", "AudioComponentChain", [ClipAudioChain(audio.Stream)]),
@@ -221,7 +297,7 @@ public static partial class PremiereProjectExport
             return master;
         }
 
-        private XElement Placement(Clip clip, Medium medium, Source source, bool audio)
+        private XElement Placement(Sequence montage, Clip clip, Medium medium, Source source, bool audio)
         {
             if (clip.Speed != Rational.One) Warnings.Add("Los cambios de velocidad se exportaron como cortes a velocidad normal.");
             if (clip.Effects.Any(effect => effect.Enabled) || clip.KeyframeTracks.Any(track => track.Points.Count > 0) ||
@@ -231,8 +307,8 @@ public static partial class PremiereProjectExport
             var start = Ticks(clip.TimelineStart);
             var finish = Math.Max(start + 1, Ticks(clip.TimelineStart + clip.Duration));
             var inPoint = Ticks(clip.SourceIn);
-            var cut = SourceClip(source, medium.Markers, audio, 1, (inPoint, checked(inPoint + finish - start)));
-            if (!audio && clip.Visual.Framing == "fit") cut.Add(E("ScaleToFramePolicy", 1));
+            var cut = SourceClip(source, medium.Markers, audio, clip.NestedContent == null ? 1 : 5, (inPoint, checked(inPoint + finish - start)));
+            if (!audio && clip.NestedContent == null && clip.Visual.Framing == "fit") cut.Add(E("ScaleToFramePolicy", 1));
             if (audio && clip.AudioChannelRouting is { } routing &&
                 routing != AudioChannelRouting.Original(source.Stream.Channels ?? 2))
                 Warnings.Add("Las asignaciones personalizadas de canales se exportaron usando los canales de origen.");
@@ -285,12 +361,12 @@ public static partial class PremiereProjectExport
                 E("LastMetadataState", Guid.Empty), E("LastContentState", Guid.Empty));
         }
 
-        private XElement Links()
+        private XElement Links(IEnumerable<LinkGroup> groups, IReadOnlyDictionary<string, XElement> placements)
         {
             var links = new List<XElement>();
-            foreach (var group in montage.LinkGroups)
+            foreach (var group in groups)
             {
-                var items = group.ClipIds.Distinct().Select(id => _placements.GetValueOrDefault(id)).OfType<XElement>().ToArray();
+                var items = group.ClipIds.Distinct().Select(id => placements.GetValueOrDefault(id)).OfType<XElement>().ToArray();
                 if (items.Length < 2) continue;
                 links.Add(Object("Link", "149d4ea5-a7d4-4b34-9bb7-16d783904bf2", 1,
                     V("TrackItemGroup", 1, Refs("TrackItems", "TrackItem", items))));
@@ -305,10 +381,11 @@ public static partial class PremiereProjectExport
                 visual.FlipX || visual.FlipY || visual.Opacity != 1 || visual.BlendMode != "normal" ||
                 clip.SamMasks.Count > 0 || clip.SamMaskTracks.Count > 0 || clip.ShapeMask != null || clip.MaskLayers.Count > 0);
 
-        private long PictureFrame(StreamInfo stream) => stream.NominalFps.N <= 0 ? _frame : FrameTicks(stream.NominalFps);
-        private string PictureRect(StreamInfo stream) => Rect(stream.Width ?? montage.Width, stream.Height ?? montage.Height);
+        private long PictureFrame(StreamInfo stream) => stream.NominalFps.N <= 0 ? FrameTicks(openingMontage.Fps) : FrameTicks(stream.NominalFps);
+        private string PictureRect(StreamInfo stream) => Rect(stream.Width ?? openingMontage.Width, stream.Height ?? openingMontage.Height);
         private long AudioFrame(StreamInfo? stream) =>
-            stream?.SampleRate is > 0 and var hz ? FrameTicks(new Rational(hz, 1)) : _sample;
+            stream?.SampleRate is > 0 and var hz ? FrameTicks(new Rational(hz, 1)) : SampleTicks(openingMontage);
+        private static long SampleTicks(Sequence montage) => FrameTicks(new Rational(montage.MixSampleRate, 1));
         private static string Rect(int width, int height) => FormattableString.Invariant($"0,0,{width},{height}");
         private static long Ticks(Rational time) => PremiereXmlExport.Frames(time, new Rational(PremiereXmlExport.TicksPerSecond, 1));
         private static long FrameTicks(Rational fps) => Math.Max(1, Ticks(Rational.One / fps));
