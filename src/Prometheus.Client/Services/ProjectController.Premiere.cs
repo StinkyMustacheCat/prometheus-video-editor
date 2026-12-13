@@ -111,50 +111,25 @@ public partial class ProjectController
             if (file == null) return;
             var destination = file.TryGetLocalPath() ?? throw new IOException("Elige una carpeta local.");
             var extension = Path.GetExtension(destination);
-            if (string.Equals(extension, ".prproj", StringComparison.OrdinalIgnoreCase))
-            {
-                var activeIndex = project.Sequences.IndexOf(project.ActiveSequence!);
-                var indexes = project.Sequences.Count > 1
-                    ? await ChoosePremiereSequencesAsync(project.Sequences.Select(montage =>
-                        new PremiereSequenceChoice(montage.Name, [])).ToArray(), activeIndex)
-                    : [activeIndex];
-                if (indexes == null) return;
-                var nativeWarnings = await Task.Run(() => PremiereProjectExport.Write(project, projectPath, destination, indexes));
-                ReportStatus(indexes.Length == 1 ? "Proyecto exportado para Premiere Pro 24." :
-                    $"Proyecto con {indexes.Length} montajes exportado para Premiere Pro 24.");
-                if (nativeWarnings.Count > 0) await ShowPremiereWarningsAsync(nativeWarnings, "Revisión de exportación");
-                return;
-            }
-            if (!string.Equals(extension, ".xml", StringComparison.OrdinalIgnoreCase))
+            var native = string.Equals(extension, ".prproj", StringComparison.OrdinalIgnoreCase);
+            if (!native && !string.Equals(extension, ".xml", StringComparison.OrdinalIgnoreCase))
                 throw new IOException("Elige un nombre que termine en .xml o .prproj.");
-            var renderSettings = await ChoosePremiereRenderAsync(project);
-            if (renderSettings == null) return;
-            var renderWarnings = renderSettings.Mgt || renderSettings.Transitions || renderSettings.Nested
-                ? await RenderForPremiereAsync(project, projectPath, destination, renderSettings)
-                : Array.Empty<string>();
-            if (renderWarnings == null) { ReportStatus("Exportación XML cancelada."); return; }
-            var result = await Task.Run(() =>
-            {
-                var output = PremiereXmlExport.Create(project, projectPath);
-                var subtitlePath = output.Subtitles == null ? null : UnusedSubtitlePath(destination);
-                var temporaryXml = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                try
-                {
-                    output.Document.Save(temporaryXml);
-                    if (subtitlePath != null)
-                    {
-                        using var subtitles = new StreamWriter(new FileStream(subtitlePath, FileMode.CreateNew));
-                        subtitles.Write(output.Subtitles);
-                    }
-                    File.Move(temporaryXml, destination, overwrite: true);
-                    return (Warnings: output.Warnings, Subtitles: subtitlePath);
-                }
-                finally { if (File.Exists(temporaryXml)) File.Delete(temporaryXml); }
-            });
-            ReportStatus(result.Subtitles == null ? "XML exportado para Premiere." :
-                $"XML y subtítulos exportados. SRT: {Path.GetFileName(result.Subtitles)}");
-            var warnings = renderWarnings.Concat(result.Warnings).ToArray();
-            if (warnings.Length > 0) await ShowPremiereWarningsAsync(warnings, "Revisión de exportación");
+            var activeIndex = project.Sequences.IndexOf(project.ActiveSequence!);
+            var indexes = project.Sequences.Count > 1
+                ? await ChoosePremiereSequencesAsync(project.Sequences.Select(montage =>
+                    new PremiereSequenceChoice(montage.Name, [])).ToArray(), activeIndex, separateXml: !native)
+                : [activeIndex];
+            if (indexes == null) return;
+            var settings = await ChoosePremiereDeliveryAsync(project, indexes, native);
+            if (settings == null) return;
+
+            var result = await WritePremiereDeliveryAsync(project, projectPath, destination, indexes, settings);
+            if (result == null) { ReportStatus("Exportación a Premiere cancelada."); return; }
+            var status = native ? $"Proyecto de Premiere exportado con {indexes.Length} montaje(s)." :
+                $"{result.Projects.Count} XML y {result.Subtitles.Count} SRT exportados para Premiere.";
+            ReportStatus(status);
+            if (result.Warnings.Count > 0)
+                await ShowPremiereWarningsAsync(result.Warnings, "Revisión de exportación");
         }
         catch (Exception error)
         {
@@ -162,37 +137,49 @@ public partial class ProjectController
         }
     }
 
-    private async Task<PremiereRenderOptions?> ChoosePremiereRenderAsync(Project project)
+    private async Task<PremiereDeliveryOptions?> ChoosePremiereDeliveryAsync(Project project, IReadOnlyList<int> indexes, bool native)
     {
-        var sequence = project.ActiveSequence!;
-        var templateAssets = project.Assets.Where(asset => asset.Source.Kind == "mgt").Select(asset => asset.Id).ToHashSet();
-        var hasMgt = sequence.Clips.Any(clip => templateAssets.Contains(clip.AssetId));
-        var hasTransitions = sequence.VideoTransitions.Count != 0 || sequence.AudioTransitions.Count != 0;
-        var hasNested = sequence.Clips.Any(NestedMediaOperations.IsNested);
-        if (!hasMgt && !hasTransitions && !hasNested) return new(false, false);
-        var mgt = new CheckBox { IsVisible = hasMgt, Content = "Renderizar MGT como medios con transparencia", IsChecked = hasMgt };
-        var transitions = new CheckBox { IsVisible = hasTransitions, Content = "Renderizar transiciones del montaje" };
-        var nested = new ComboBox { ItemsSource = new[] { "Secuencias hijas editables", "Medios renderizados (ProRes 4444 o WAV)" },
+        var selected = indexes.Select(index => project.Sequences[index]).ToArray();
+        var clips = PremiereDeliveryService.Clips(selected.SelectMany(sequence => sequence.Clips)).ToArray();
+        var templates = project.Assets.Where(asset => asset.Source.Kind == "mgt").Select(asset => asset.Id).ToHashSet();
+        var hasMgt = clips.Any(clip => templates.Contains(clip.AssetId));
+        var hasTransitions = selected.Any(sequence => sequence.VideoTransitions.Count + sequence.AudioTransitions.Count > 0) ||
+            clips.Any(clip => clip.NestedContent is { } nested && nested.VideoTransitions.Count + nested.AudioTransitions.Count > 0);
+        var hasNested = clips.Any(NestedMediaOperations.IsNested);
+        var hasSubtitles = !native && selected.Any(sequence => sequence.Tracks.Any(track => track.Role == "subtitle"));
+        var mgt = new CheckBox { IsVisible = hasMgt, Content = "Renderizar MGT con transparencia (ProRes 4444)", IsChecked = hasMgt };
+        var subtitles = new CheckBox { IsVisible = hasSubtitles, Content = "Guardar subtítulos SRT de cada montaje", IsChecked = hasSubtitles };
+        var collect = new CheckBox { Content = "Copiar los medios de origen a la carpeta de entrega" };
+        var transitions = new ComboBox { ItemsSource = new[]
+            {
+                "Conservar equivalentes y renderizar el resto", "Conservar solo las equivalentes",
+                "Convertir todas en cortes", "Renderizar todas"
+            }, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        AutomationProperties.SetName(transitions, "Transiciones");
+        var transitionOptions = new StackPanel { IsVisible = hasTransitions, Spacing = 4,
+            Children = { new TextBlock { Text = "Transiciones" }, transitions } };
+        var nestedChoice = new ComboBox { ItemsSource = new[] { "Secuencias hijas editables", "Medios renderizados (ProRes 4444 o WAV)" },
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-        AutomationProperties.SetName(nested, "Cápsulas anidadas");
+        AutomationProperties.SetName(nestedChoice, "Cápsulas anidadas");
         var nestedOptions = new StackPanel { IsVisible = hasNested, Spacing = 4,
-            Children = { new TextBlock { Text = "Cápsulas anidadas" }, nested } };
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8 };
+            Children = { new TextBlock { Text = "Cápsulas anidadas" }, nestedChoice } };
         var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
         var accept = new Button { Content = "Exportar", Classes = { "nle-accent" } };
-        buttons.Children.Add(cancel);
-        buttons.Children.Add(accept);
-        var dialog = new Window { Title = "Medios para Premiere", Width = 510, SizeToContent = SizeToContent.Height,
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8,
+            Children = { cancel, accept } };
+        var dialog = new Window { Title = "Entrega para Premiere", Width = 510, SizeToContent = SizeToContent.Height,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(18), Spacing = 10,
-                Children = { nestedOptions, mgt, transitions, new TextBlock { Text = "Las transiciones sin render se exportan como cortes." }, buttons } } };
+                Children = { transitionOptions, nestedOptions, mgt, subtitles, collect, buttons } } };
         cancel.Click += (_, _) => dialog.Close();
-        accept.Click += (_, _) => dialog.Close(new PremiereRenderOptions(mgt.IsChecked == true, transitions.IsChecked == true, nested.SelectedIndex == 1));
-        return await dialog.ShowDialog<PremiereRenderOptions?>(_ownerWindow);
+        accept.Click += (_, _) => dialog.Close(new PremiereDeliveryOptions(
+            hasTransitions ? (PremiereTransitionDelivery)transitions.SelectedIndex : PremiereTransitionDelivery.Cuts,
+            mgt.IsChecked == true, nestedChoice.SelectedIndex == 1, subtitles.IsChecked == true, collect.IsChecked == true));
+        return await dialog.ShowDialog<PremiereDeliveryOptions?>(_ownerWindow);
     }
 
-    private async Task<IReadOnlyList<string>?> RenderForPremiereAsync(Project project, string? projectPath,
-        string destination, PremiereRenderOptions options)
+    private async Task<PremiereDeliveryResult?> WritePremiereDeliveryAsync(Project project, string? projectPath,
+        string destination, IReadOnlyList<int> indexes, PremiereDeliveryOptions options)
     {
         ExportQueue.BeginInline(destination);
         try
@@ -200,13 +187,13 @@ public partial class ProjectController
             await Prerender.PauseForExportAsync();
             Transport.Pause();
             using var cancellation = new CancellationTokenSource();
-            var label = new TextBlock { Text = "Preparando medios…" };
+            var label = new TextBlock { Text = "Preparando archivos…", TextWrapping = TextWrapping.Wrap };
             var cancel = new Button { Content = "Cancelar", HorizontalAlignment = HorizontalAlignment.Right };
-            var dialog = new Window { Title = "Renderizando medios para Premiere", Width = 440, SizeToContent = SizeToContent.Height,
+            var dialog = new Window { Title = "Preparando entrega para Premiere", Width = 440, SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Content = new StackPanel { Margin = new Thickness(18), Spacing = 12, Children = { label, cancel } } };
             var finished = false;
-            IReadOnlyList<string>? result = null;
+            PremiereDeliveryResult? result = null;
             Exception? failure = null;
             cancel.Click += (_, _) => cancellation.Cancel();
             dialog.Closing += (_, args) =>
@@ -220,7 +207,7 @@ public partial class ProjectController
                 try
                 {
                     var progress = new Progress<string>(message => label.Text = message);
-                    result = await Task.Run(() => PremiereRenderService.PrepareAsync(project, projectPath, destination, options,
+                    result = await Task.Run(() => PremiereDeliveryService.WriteAsync(project, projectPath, destination, indexes, options,
                         progress, cancellation.Token));
                 }
                 catch (OperationCanceledException) { }
@@ -234,15 +221,8 @@ public partial class ProjectController
         finally { ExportQueue.EndInline(); }
     }
 
-    private static string UnusedSubtitlePath(string destination)
-    {
-        var stem = Path.Combine(Path.GetDirectoryName(destination)!, Path.GetFileNameWithoutExtension(destination));
-        var path = stem + ".srt";
-        for (var suffix = 2; File.Exists(path); suffix++) path = stem + "." + suffix + ".srt";
-        return path;
-    }
 
-    private Task<int[]?> ChoosePremiereSequencesAsync(IReadOnlyList<PremiereSequenceChoice> sequences, int? activeExport = null)
+    private Task<int[]?> ChoosePremiereSequencesAsync(IReadOnlyList<PremiereSequenceChoice> sequences, int? activeExport = null, bool separateXml = false)
     {
         var exporting = activeExport.HasValue;
         var choices = new StackPanel { Spacing = 6 };
@@ -275,7 +255,8 @@ public partial class ProjectController
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Content = new StackPanel { Margin = new Thickness(18), Spacing = 12, Children =
             {
-                new TextBlock { Text = exporting ? "Los montajes elegidos se guardarán en un solo proyecto. Sus cápsulas se incluirán como secuencias hijas." :
+                new TextBlock { Text = exporting ? separateXml ? "Se guardará un XML por montaje elegido." :
+                    "Los montajes elegidos se guardarán en un solo proyecto. Sus cápsulas se incluirán como secuencias hijas." :
                     "Marca las secuencias que quieres abrir como montajes. Los anidados se importan dentro de su montaje.",
                     TextWrapping = TextWrapping.Wrap, IsVisible = exporting || hasChildren },
                 actions, new ScrollViewer { Content = choices, MaxHeight = 360 }, buttons

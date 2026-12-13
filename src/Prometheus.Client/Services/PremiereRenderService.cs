@@ -12,7 +12,7 @@ using Prometheus.Core.Timeline;
 
 namespace Prometheus.Client.Services;
 
-public sealed record PremiereRenderOptions(bool Mgt, bool Transitions, bool Nested = false);
+public sealed record PremiereRenderOptions(bool Mgt, bool Transitions, bool Nested = false, bool KeepEquivalentTransitions = false);
 
 public static class PremiereRenderService
 {
@@ -20,16 +20,16 @@ public static class PremiereRenderService
 
     public static Task<IReadOnlyList<string>> PrepareAsync(Project exchange, string? projectPath,
         string xmlPath, PremiereRenderOptions settings, IProgress<string>? progress,
-        CancellationToken cancellation)
+        CancellationToken cancellation, string? mediaDirectory = null)
         => PrepareAsync(exchange, xmlPath, settings, progress, cancellation,
             async (project, path, format, token) =>
             {
                 await SequenceExportService.ExportGpuAsync(project, path, projectPath, cancellation: token,
                     options: new GpuExportOptions(true, 20, 192, format, Overwrite: false));
-            });
+            }, mediaDirectory);
 
     internal static async Task<IReadOnlyList<string>> PrepareAsync(Project exchange, string xmlPath, PremiereRenderOptions settings, IProgress<string>? progress,
-        CancellationToken cancellation, Func<Project, string, ExportFormat, CancellationToken, Task> render)
+        CancellationToken cancellation, Func<Project, string, ExportFormat, CancellationToken, Task> render, string? mediaDirectory = null)
     {
         var target = exchange.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var original = ProjectStore.Clone(exchange);
@@ -39,9 +39,13 @@ public static class PremiereRenderService
         var subtitleTracks = source.Tracks.Where(track => track.Role == "subtitle").Select(track => track.Id).ToHashSet();
         source.Clips.RemoveAll(clip => subtitleTracks.Contains(clip.TrackId));
         source.Tracks.RemoveAll(track => subtitleTracks.Contains(track.Id));
-        var pictureRanges = settings.Transitions ? Ranges(source, source.VideoTransitions
+        var pictures = settings.Transitions ? source.VideoTransitions
             .Select(transition => VideoTransitionOperations.Window(source, transition))
-            .OfType<VideoTransitionWindow>().Select(window => (window.Start, window.End))) : [];
+            .OfType<VideoTransitionWindow>()
+            .Where(window => !settings.KeepEquivalentTransitions || !PremiereTransitions.CanKeep(original, source, window.Transition) ||
+                settings.Nested && (window.Left.NestedContent != null || window.Right.NestedContent != null))
+            .ToArray() : [];
+        var pictureRanges = Ranges(source, pictures.Select(window => (window.Start, window.End)));
         var audioRanges = settings.Transitions ? Ranges(source, source.AudioTransitions
             .Select(transition => AudioTransitionOperations.Span(source.Clips, transition))
             .OfType<AudioTransitionSpan>().Select(span => (span.Start, span.End))) : [];
@@ -53,9 +57,9 @@ public static class PremiereRenderService
         var warnings = new List<string>();
         var total = templates.Length + nested.Length + pictureRanges.Count + audioRanges.Count;
         if (total == 0) return warnings;
-        var folder = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(xmlPath))!,
+        var folder = mediaDirectory ?? Path.Combine(Path.GetDirectoryName(Path.GetFullPath(xmlPath))!,
             Path.GetFileNameWithoutExtension(xmlPath) + " - medios");
-        if (Directory.Exists(folder) || File.Exists(folder)) folder += "-" + Guid.NewGuid().ToString("N")[..8];
+        if (mediaDirectory == null && (Directory.Exists(folder) || File.Exists(folder))) folder += "-" + Guid.NewGuid().ToString("N")[..8];
         Directory.CreateDirectory(folder);
         var count = 0;
 
@@ -113,7 +117,8 @@ public static class PremiereRenderService
                 var path = await Write(picture, range, "Transición de video", ExportFormat.ProRes422);
                 AddMedia(exchange, lane, path, range);
             }
-            target.VideoTransitions.Clear();
+            var baked = pictures.Select(window => window.Transition.Id).ToHashSet();
+            target.VideoTransitions.RemoveAll(transition => baked.Contains(transition.Id));
             warnings.Add("Los tramos de transición de video llevan la composición visible en una pista superior.");
         }
 
@@ -134,12 +139,13 @@ public static class PremiereRenderService
         return warnings;
     }
 
-    private static Clip[][] NestedPlacements(Sequence sequence, Dictionary<string, Track> tracks)
+    internal static Clip[][] NestedPlacements(Sequence sequence, Dictionary<string, Track> tracks)
     {
         var groups = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (Id: id, Group: group.Id)))
             .ToDictionary(item => item.Id, item => item.Group);
         return sequence.Clips.Where(clip => NestedMediaOperations.IsNested(clip) && tracks[clip.TrackId].Role != "subtitle")
-            .GroupBy(clip => (clip.AssetId, Link: groups.GetValueOrDefault(clip.Id) ?? clip.Id))
+            .GroupBy(clip => (clip.AssetId, Link: groups.GetValueOrDefault(clip.Id) ?? clip.Id,
+                clip.TimelineStart, clip.SourceIn, clip.Duration, clip.Speed))
             // Premiere keeps the A/V link through XML when both streams are in the same file.
             .SelectMany(group => group.Count() == 2 && group.Select(clip => tracks[clip.TrackId].Kind).Distinct().Count() == 2
                 ? new[] { group.ToArray() } : group.Select(clip => new[] { clip }))

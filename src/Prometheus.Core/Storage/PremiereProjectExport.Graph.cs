@@ -1,5 +1,6 @@
 using System.Xml.Linq;
 using Prometheus.Core.Model;
+using Prometheus.Core.Primitives;
 
 namespace Prometheus.Core.Storage;
 
@@ -47,16 +48,39 @@ public static partial class PremiereProjectExport
                 E("NextID", 1000001));
         }
 
-        private XElement Track(Track track, int index, List<XElement> items, bool enabled, long sample)
+        private XElement Track(Track track, int index, List<XElement> items, bool enabled, long sample,
+            IReadOnlyList<XElement>? transitions = null)
         {
             var audio = track.Kind == "audio";
             var type = audio ? AudioType : VideoType;
             var lane = V("ClipTrack", 2, TrackState(track.Name, type, index, index + (audio ? 2 : 1), track.Locked, !enabled),
                 V("ClipItems", 3, Refs("TrackItems", "TrackItem", items), E("MediaType", type), E("Index", index)),
-                V("TransitionItems", 3, E("MediaType", type), E("Index", index)));
+                V("TransitionItems", 3, transitions is { Count: > 0 } ? Refs("TrackItems", "TrackItem", transitions) : null,
+                    E("MediaType", type), E("Index", index)));
             return audio
                 ? Unique("AudioClipTrack", "097f6203-99ae-11d5-84f2-8cf14bde7040", 6, lane, AudioTrack(false, sample), E("RecordChannel", 0))
                 : Unique("VideoClipTrack", "f68dcd81-8805-11d5-af2d-9bfa89d4ddd4", 1, lane);
+        }
+
+        private XElement VideoTransition(PremiereTransitions.Cut cut, Rational rate)
+        {
+            var input = Object("VideoComponentParam", "2f2eb0a3-318c-4a93-99fc-f1d319edc864", 9,
+                E("IsTimeVarying", false), E("ParameterControlType", 13), E("ParameterID", 1), E("Name", "Input"),
+                E("StartKeyframe", "-91445760000000000,4294967293,0,0,0,0,0,0"), E("LowerBound", 0), E("UpperBound", uint.MaxValue));
+            var filter = Object("VideoFilterComponent", "d10da199-beea-4dd1-b941-ed3a78766d50", 9,
+                V("Component", 6, Refs("Params", "Param", [input]), E("Bypass", false), E("DisplayName", PremiereTransitions.DissolveName),
+                    E("Intrinsic", false), E("ArchivedType", 0), E("ID", 0)),
+                E("MatchName", PremiereTransitions.DissolveMatch), E("VideoFilterType", 2));
+            var start = Ticks(new Rational(cut.Start, 1) / rate);
+            var end = Ticks(new Rational(cut.End, 1) / rate);
+            var alignment = Ticks(new Rational(cut.Pivot, 1) / rate) - start;
+            return Object("VideoTransitionTrackItem", "3eeaed31-f78e-4144-b8e8-077656517181", 5,
+                V("TransitionTrackItem", 3, V("TrackItem", 3, E("Start", start), E("End", end)),
+                    E("DisplayName", PremiereTransitions.DissolveName), E("MatchName", PremiereTransitions.DissolveMatch),
+                    E("Alignment", alignment), E("HasOutgoingClip", true), E("HasIncomingClip", true)),
+                Ref("VideoFilterComponent", filter), E("StartPosition", "0.5,0.5"), E("EndPosition", "0.5,0.5"), E("CenterPosition", "0.5,0.5"),
+                E("StartPercent", 0), E("EndPercent", 1), E("BorderWidth", 0), E("BorderColor", "0,0,0"),
+                E("SwitchSources", false), E("Reverse", false), E("Direction", 0), E("AntiAliasQuality", 1));
         }
 
         private static XElement TrackState(string? name, string type, int index, int id, bool locked, bool muted) =>

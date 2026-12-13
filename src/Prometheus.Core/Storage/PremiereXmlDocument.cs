@@ -3,6 +3,7 @@ using System.Xml;
 using System.Xml.Linq;
 using Prometheus.Core.Model;
 using Prometheus.Core.Primitives;
+using Prometheus.Core.Timeline;
 
 namespace Prometheus.Core.Storage;
 
@@ -103,6 +104,7 @@ public sealed class PremiereXmlDocument
         var fromPremiere = source.Attribute("MZ.Sequence.EditingModeGUID") != null;
         var clips = new List<ImportedClip>();
         var references = new Dictionary<Clip, XElement>();
+        var transitions = new List<(Track Track, XElement Node)>();
         foreach (var kind in new[] { "video", "audio" })
         {
             var tracks = media.Element(kind)?.Elements("track").ToArray() ?? [];
@@ -118,22 +120,20 @@ public sealed class PremiereXmlDocument
                 };
                 target.Tracks.Add(track);
                 var entries = trackNode.Elements().Where(e => e.Name.LocalName is "clipitem" or "transitionitem" or "generatoritem").ToArray();
-                var clipIndex = 0;
                 for (var i = 0; i < entries.Length; i++)
                 {
                     var entry = entries[i];
                     if (entry.Name == "transitionitem")
                     {
-                        warnings.Add("Las transiciones se importaron como cortes.");
+                        transitions.Add((track, entry));
                         continue;
                     }
-                    clipIndex++;
                     var previous = i > 0 && entries[i - 1].Name == "transitionitem" ? entries[i - 1] : null;
                     var next = i + 1 < entries.Length && entries[i + 1].Name == "transitionitem" ? entries[i + 1] : null;
                     var clip = ReadClip(entry, track, trackNode, target, previous, next, project, assets, warnings, fromPremiere, references);
                     if (clip == null) continue;
                     target.Clips.Add(clip);
-                    clips.Add(new(clip, entry, kind, position + 1, clipIndex));
+                    clips.Add(new(clip, entry, kind, position + 1, i + 1));
                 }
             }
         }
@@ -142,6 +142,8 @@ public sealed class PremiereXmlDocument
         RestoreLinks(target, clips, warnings);
         ConsolidateStereoTracks(target, media.Element("audio"), references);
         nested.Attach(project, target, references, warnings);
+        foreach (var (track, transition) in transitions)
+            ReadTransition(project, target, track, transition, warnings);
         foreach (var marker in source.Elements("marker").Concat(source.Element("markers")?.Elements("marker") ?? []))
         {
             if (Number(marker, "in") is not >= 0) continue;
@@ -150,6 +152,32 @@ public sealed class PremiereXmlDocument
                 Name = Name(marker, "Marcador"), Time = AtFrame(Number(marker, "in")!.Value, target.Fps)
             });
         }
+    }
+
+    private static void ReadTransition(Project project, Sequence sequence, Track track, XElement node, HashSet<string> warnings)
+    {
+        var effect = node.Element("effect");
+        var name = effect?.Element("effectid")?.Value;
+        if (track.Kind == "video" && name is (PremiereTransitions.DissolveName or PremiereTransitions.DissolveMatch) &&
+            Number(node, "start") is { } start && Number(node, "end") is { } end &&
+            end - start is >= 2 and <= int.MaxValue && CutAt(node, sequence.Fps) is { } pivot)
+        {
+            var cut = AtFrame(pivot, sequence.Fps);
+            var lane = sequence.Clips.Where(clip => clip.TrackId == track.Id).ToArray();
+            var left = lane.FirstOrDefault(clip => clip.TimelineStart + clip.Duration == cut);
+            var right = lane.FirstOrDefault(clip => clip.TimelineStart == cut);
+            var frames = (int)(end - start);
+            if (left != null && right != null &&
+                VideoTransitionOperations.MaximumFrames(project, sequence, left.Id, right.Id, VideoTransitionOperations.Dissolve) >= frames)
+            {
+                sequence.VideoTransitions.Add(new VideoTransition { Kind = VideoTransitionOperations.Dissolve,
+                    LeftClipId = left.Id, RightClipId = right.Id, DurationFrames = frames });
+                if (pivot - start != frames / 2 + frames % 2)
+                    warnings.Add("Se centró una disolvencia de Premiere en el corte.");
+                return;
+            }
+        }
+        warnings.Add("Las transiciones se importaron como cortes.");
     }
 
     private Clip? ReadClip(XElement entry, Track track, XElement trackNode, Sequence sequence, XElement? previous, XElement? next,
@@ -455,6 +483,7 @@ public sealed class PremiereXmlDocument
         if (Number(transition, "cutPointTicks") is { } ticks)
         {
             var frames = new Rational(ticks, PremiereTicksPerSecond) * rate;
+            if (frames.D == 1 && frames.N >= 0 && frames.N <= end - start) return start + frames.N;
             if (frames.D == 1 && frames.N >= start && frames.N <= end) return frames.N;
         }
         return transition!.Element("alignment")?.Value.ToLowerInvariant() switch

@@ -19,7 +19,7 @@ public static partial class PremiereProjectExport
         """{"autoToneMapEnabled":true,"enableLogColorManagement":2,"graphicsWhiteLuminance":203,"lutInterpolationMethod":1}""";
 
     public static IReadOnlyList<string> Write(Project project, string? projectPath, string destination,
-        IReadOnlyList<int>? montageIndexes = null)
+        IReadOnlyList<int>? montageIndexes = null, bool keepTransitions = false)
     {
         var active = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var indexes = montageIndexes?.Distinct().Order().ToArray() ?? [project.Sequences.IndexOf(active)];
@@ -27,7 +27,7 @@ public static partial class PremiereProjectExport
             throw new ArgumentOutOfRangeException(nameof(montageIndexes), "Selecciona montajes válidos para exportar.");
         var montages = indexes.Select(index => project.Sequences[index]).ToArray();
         var openingMontage = montages.Contains(active) ? active : montages[0];
-        var writer = new Writer(project, projectPath, destination, openingMontage);
+        var writer = new Writer(project, projectPath, destination, openingMontage, keepTransitions);
         if (montageIndexes == null && project.Sequences.Count > 1)
             writer.Warnings.Add("Se exportó el montaje activo.");
         var document = writer.Create(montages);
@@ -46,7 +46,7 @@ public static partial class PremiereProjectExport
         }
     }
 
-    private sealed partial class Writer(Project project, string? projectPath, string destination, Sequence openingMontage)
+    private sealed partial class Writer(Project project, string? projectPath, string destination, Sequence openingMontage, bool keepTransitions)
     {
         private readonly XElement _root = new("PremiereData", new XAttribute("Version", 3));
         private readonly List<XElement> _bin = [];
@@ -95,8 +95,6 @@ public static partial class PremiereProjectExport
             var audio = new List<XElement>();
             var solo = montage.Tracks.Any(track => track.Kind == "audio" && track.Enabled && track.Solo);
 
-            if (montage.VideoTransitions.Count + montage.AudioTransitions.Count > 0)
-                Warnings.Add("Las transiciones se exportaron como cortes.");
             if (montage.Tracks.Any(track => track.Role == "subtitle" && clipsByTrack[track.Id].Any()))
                 Warnings.Add("Los subtítulos se pueden exportar con la opción XML y su archivo SRT.");
             if (montage.MasterGainDb != 0 || montage.Tracks.Any(track => track.GainDb != 0 || track.Balance != 0 ||
@@ -134,13 +132,22 @@ public static partial class PremiereProjectExport
                 return null;
             }
 
+            var editable = montage.VideoTransitions.Select(transition => keepTransitions
+                    ? PremiereTransitions.EditableCut(project, montage, transition) : null)
+                .OfType<PremiereTransitions.Cut>()
+                .Where(cut => placements.ContainsKey(cut.Left.Id) && placements.ContainsKey(cut.Right.Id)).ToArray();
+            if (editable.Length != montage.VideoTransitions.Count || montage.AudioTransitions.Count > 0)
+                Warnings.Add($"«{montage.Name}» incluye transiciones exportadas como cortes.");
+
             var hasPicture = lanes.Any(lane => lane.Track.Kind == "video" && lane.Items.Count > 0);
             var hasSound = lanes.Any(lane => lane.Track.Kind == "audio" && lane.Items.Count > 0);
             foreach (var (track, items) in lanes)
             {
                 var isAudio = track.Kind == "audio";
                 var tracks = isAudio ? audio : video;
-                tracks.Add(Track(track, tracks.Count, items, track.Enabled && (!isAudio || !solo || track.Solo), sample));
+                var transitions = editable.Where(cut => cut.Left.TrackId == track.Id).OrderBy(cut => cut.Start)
+                    .Select(cut => VideoTransition(cut, montage.Fps)).ToArray();
+                tracks.Add(Track(track, tracks.Count, items, track.Enabled && (!isAudio || !solo || track.Solo), sample, transitions));
             }
             if (video.Count == 0) video.Add(Track(new Track(), 0, [], true, sample));
             if (audio.Count == 0) audio.Add(Track(new Track { Name = "A1", Kind = "audio" }, 0, [], true, sample));

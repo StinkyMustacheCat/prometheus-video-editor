@@ -16,7 +16,7 @@ public static class PremiereXmlExport
     private sealed record Media(Asset Asset, StreamInfo Stream, string? Path, NestedSequence? Nested = null);
     private sealed record Item(Clip Clip, Media Media, string Id, string Kind, int Track, int Index, int? SourceChannel);
 
-    public static PremiereXmlPackage Create(Project project, string? projectPath, bool includeSubtitles = true)
+    public static PremiereXmlPackage Create(Project project, string? projectPath, bool includeSubtitles = true, bool keepTransitions = false)
     {
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var warnings = new HashSet<string>(StringComparer.Ordinal);
@@ -44,8 +44,6 @@ public static class PremiereXmlExport
             var indexes = new Dictionary<string, int> { ["video"] = 0, ["audio"] = 0 };
             var useSolo = sequence.Tracks.Any(track => track.Kind == "audio" && track.Enabled && track.Solo);
 
-            if (sequence.VideoTransitions.Count + sequence.AudioTransitions.Count > 0)
-                warnings.Add("Las transiciones se exportaron como cortes.");
             if (sequence.MasterGainDb != 0)
                 warnings.Add("La ganancia maestra requiere revisión en Premiere.");
 
@@ -85,15 +83,41 @@ public static class PremiereXmlExport
                 }
             }
 
+            var available = lanes.SelectMany(lane => lane.Items).Select(item => item.Clip.Id).ToHashSet();
+            var editable = sequence.VideoTransitions.Select(transition => keepTransitions
+                    ? PremiereTransitions.EditableCut(project, sequence, transition) : null)
+                .OfType<PremiereTransitions.Cut>()
+                .Where(cut => available.Contains(cut.Left.Id) && available.Contains(cut.Right.Id)).ToArray();
+            if (editable.Length != sequence.VideoTransitions.Count || sequence.AudioTransitions.Count > 0)
+                warnings.Add($"«{sequence.Name}» incluye transiciones exportadas como cortes.");
+            var incoming = editable.ToDictionary(cut => cut.Right.Id);
+            var outgoing = editable.ToDictionary(cut => cut.Left.Id);
+            foreach (var (_, _, items) in lanes)
+            {
+                var transitionCount = 0;
+                for (var i = 0; i < items.Count; i++)
+                {
+                    // Premiere resolves numeric link positions across both clips and transitions.
+                    items[i] = items[i] with { Index = i + 1 + transitionCount };
+                    if (outgoing.ContainsKey(items[i].Clip.Id)) transitionCount++;
+                }
+            }
             var allItems = lanes.SelectMany(lane => lane.Items).ToLookup(item => item.Clip.Id);
             foreach (var (_, xml, items) in lanes.OrderBy(lane => lane.Track.Kind == "audio"))
-                xml.AddFirst(items.Select(item =>
+            {
+                var nodes = new List<XElement>();
+                foreach (var item in items)
                 {
                     var members = groupOf.TryGetValue(item.Clip.Id, out var group)
                         ? group.ClipIds.SelectMany(id => allItems[id]).ToArray()
                         : allItems[item.Clip.Id].ToArray();
-                    return ClipNode(item, members);
-                }));
+                    var head = incoming.GetValueOrDefault(item.Clip.Id);
+                    var tail = outgoing.GetValueOrDefault(item.Clip.Id);
+                    nodes.Add(ClipNode(item, members, head?.Lead ?? 0, tail?.Tail ?? 0));
+                    if (tail != null) nodes.Add(TransitionNode(tail, sequence.Fps));
+                }
+                xml.AddFirst(nodes);
+            }
 
             var audio = new XElement("audio",
                 new XElement("numOutputChannels", 2),
@@ -140,19 +164,21 @@ public static class PremiereXmlExport
                 return new Media(asset!, stream, localPath);
             }
 
-            XElement ClipNode(Item item, Item[] linked)
+            XElement ClipNode(Item item, Item[] linked, long transitionLead, long transitionTail)
             {
                 var (clip, source, id, kind, _, _, channel) = item;
                 var rate = sequence.Fps;
                 var speed = clip.Speed;
-                var sourceOut = clip.SourceIn + clip.Duration * speed;
+                var extension = new Rational(transitionTail, 1) / rate;
+                var extendedIn = clip.SourceIn - new Rational(transitionLead, 1) / rate;
+                var sourceOut = clip.SourceIn + clip.Duration * speed + extension;
                 var start = Frames(clip.TimelineStart, rate);
                 var end = Frames(clip.TimelineStart + clip.Duration, rate);
-                var mediaIn = speed == Rational.One ? Frames(clip.SourceIn, rate) : PremiereXmlTimeRemap.RetimedIn(clip.SourceIn, rate, speed);
-                var mediaOut = mediaIn + end - start;
+                var mediaIn = speed == Rational.One ? Frames(extendedIn, rate) : PremiereXmlTimeRemap.RetimedIn(clip.SourceIn, rate, speed);
+                var mediaOut = mediaIn + end - start + transitionLead + transitionTail;
                 var tickRate = new Rational(TicksPerSecond, 1);
-                var sourceInTicks = Frames(clip.SourceIn, tickRate);
-                var alignedIn = speed == Rational.One ? clip.SourceIn : new Rational(mediaIn, 1) * speed / rate;
+                var sourceInTicks = Frames(extendedIn, tickRate);
+                var alignedIn = speed == Rational.One ? extendedIn : new Rational(mediaIn, 1) * speed / rate;
                 var alignedInTicks = Frames(alignedIn, tickRate);
                 if (sourceInTicks != alignedInTicks)
                     warnings.Add($"«{clip.Name}» ajusta el recorte a la cuadrícula del XML de Premiere para mantener la velocidad y el vínculo de audio.");
@@ -162,10 +188,10 @@ public static class PremiereXmlExport
                 node.Add(new XElement("masterclipid", "master-" + (source.Nested?.Id ?? source.Asset.Id)),
                     new XElement("name", clip.Name), Bool("enabled", clip.Enabled),
                     new XElement("duration", retimedDuration), Rate(rate),
-                    new XElement("start", start), new XElement("end", end),
+                    new XElement("start", transitionLead == 0 ? start : -1), new XElement("end", transitionTail == 0 ? end : -1),
                     new XElement("in", mediaIn), new XElement("out", mediaOut),
                     new XElement("pproTicksIn", alignedInTicks),
-                    new XElement("pproTicksOut", Frames(alignedIn + clip.Duration * speed, tickRate)),
+                    new XElement("pproTicksOut", Frames(speed == Rational.One ? sourceOut : alignedIn + clip.Duration * speed, tickRate)),
                     source.Nested is { } child
                         ? emittedChildren.Add(child.Id) ? WriteSequence(child.Montage, child.Id, depth + 1)
                             : new XElement("sequence", new XAttribute("id", child.Id))
@@ -215,7 +241,7 @@ public static class PremiereXmlExport
         return "file://localhost/" + escaped.Replace(":/", "%3a/", StringComparison.Ordinal);
     }
 
-    internal static string? ResolvePath(Asset? asset, string? projectPath)
+    public static string? ResolvePath(Asset? asset, string? projectPath)
     {
         if (asset == null) return null;
         var locator = asset.EffectiveLocator;
@@ -249,6 +275,15 @@ public static class PremiereXmlExport
         var denominator = (Int128)time.D * rate.D;
         return checked((long)((numerator + denominator / 2) / denominator));
     }
+
+    private static XElement TransitionNode(PremiereTransitions.Cut cut, Rational rate) =>
+        new("transitionitem", new XElement("start", cut.Start), new XElement("end", cut.End),
+            new XElement("alignment", "center"), new XElement("cutPointTicks", Frames(new Rational(cut.Lead, 1) / rate, new Rational(TicksPerSecond, 1))),
+            Rate(rate), new XElement("effect", new XElement("name", PremiereTransitions.DissolveName),
+                new XElement("effectid", PremiereTransitions.DissolveName), new XElement("effectcategory", "Dissolve"),
+                new XElement("effecttype", "transition"), new XElement("mediatype", "video"),
+                new XElement("wipecode", 0), new XElement("wipeaccuracy", 100),
+                new XElement("startratio", 0), new XElement("endratio", 1), Bool("reverse", false)));
 
     private static XElement Bool(string name, bool value) => new(name, value ? "TRUE" : "FALSE");
     private static XElement Rate(Rational rate) => new("rate",

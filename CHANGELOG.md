@@ -1,5 +1,10 @@
 # Cambios
 
+## 3.50.0
+
+- La entrega a Premiere permite conservar disolvencias compatibles, usar cortes o renderizar las transiciones. Puede combinar disolvencias editables con otras transiciones renderizadas.
+- Los MGT se pueden entregar como ProRes 4444 con transparencia en XML y PRPROJ. Al exportar XML se escribe un archivo por montaje y se pueden incluir subtítulos SRT y una copia de los medios de origen.
+
 ## 3.49.0
 
 - El PRPROJ conserva velocidad constante hacia delante y el recorte de origen, incluso para clips vinculados dentro de cápsulas.
