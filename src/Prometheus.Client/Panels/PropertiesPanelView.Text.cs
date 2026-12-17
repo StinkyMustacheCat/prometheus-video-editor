@@ -32,6 +32,7 @@ public partial class PropertiesPanelView
         }
         TextContentBox.TextChanged += (_, _) => Changed();
         TextFontBox.TextChanged += (_, _) => Changed();
+        TextFontPicker.Click += (_, _) => ShowTitleFontPicker();
         TextColorBox.HexChanged += (_, _) => Changed();
         TextOutlineColorBox.HexChanged += (_, _) => Changed();
         TextColorBox.PickRequested += (_, _) => BeginTextColorPick(TextColorBox);
@@ -50,6 +51,19 @@ public partial class PropertiesPanelView
         TextFadeInButton.Click += (_, _) => ApplyTextAnimation("fade-in");
         TextFadeOutButton.Click += (_, _) => ApplyTextAnimation("fade-out");
         TextSlideInButton.Click += (_, _) => ApplyTextAnimation("slide-in");
+    }
+
+    private void ShowTitleFontPicker()
+    {
+        var clipId = _selectedId;
+        var projectId = _controller?.CurrentProject.Id;
+        if (clipId == null || projectId == null) return;
+        FontFamilyPicker.Show(TextFontPicker, TextFontBox.Text, font =>
+        {
+            if (_selectedId != clipId || _controller?.CurrentProject.Id != projectId) return;
+            TextFontBox.Text = font;
+            CommitTextEdits();
+        });
     }
 
     private void RefreshTextEditors(Clip? clip)
@@ -114,22 +128,8 @@ public partial class PropertiesPanelView
         var assetId = asset.Id;
         _controller.UndoRedo.Commit(project =>
         {
-            var target = project.Assets.FirstOrDefault(item => item.Id == assetId);
             var selected = Locate(project, clipId)?.Clip;
-            if (target == null || selected == null || selected.AssetId != assetId) return;
-            if (NestedMediaOperations.FindAssetOccurrences(project, assetId).Count > 1)
-            {
-                target = JsonSerializer.Deserialize<Asset>(JsonSerializer.Serialize(target))!;
-                target.Id = Guid.NewGuid().ToString("N");
-                target.Source.Uri = "text:" + target.Id;
-                target.Streams.ForEach(stream => stream.Id = Guid.NewGuid().ToString("N"));
-                project.Assets.Add(target);
-                selected.AssetId = target.Id;
-                selected.StreamId = target.Streams[0].Id;
-            }
-            target.TextOverlay = updated;
-            target.Name = GeneratedText.DisplayName(updated);
-            selected.Name = target.Name;
+            if (selected != null && selected.AssetId == assetId) GeneratedText.UpdateClip(project, selected, updated);
         }, "Editar texto");
     }
 

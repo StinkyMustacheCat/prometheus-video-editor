@@ -1,6 +1,7 @@
 using System;
 using Avalonia.Controls;
 using Prometheus.Client.Panels;
+using Prometheus.Client.Services;
 using Prometheus.Common.Docking;
 
 namespace Prometheus.Client.Docking;
@@ -16,6 +17,7 @@ public partial class FloatingPanelWindow : Window
     public FloatingPanelWindow()
     {
         InitializeComponent();
+        ProjectController.Instance?.Prerender.WatchInput(this);
     }
 
     public void Initialize(FloatingWindowDescriptor descriptor)

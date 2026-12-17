@@ -13,7 +13,7 @@ using Prometheus.Core.Model;
 
 namespace Prometheus.Client.Views;
 
-internal sealed record ExportSetupResult(string Path, GpuExportOptions Options);
+internal sealed record ExportSetupResult(string Path, GpuExportOptions Options, bool AddToQueue = false);
 
 internal sealed class ExportSetupDialog : Window
 {
@@ -50,6 +50,7 @@ internal sealed class ExportSetupDialog : Window
     private readonly TextBlock _summary;
     private readonly TextBlock _readiness;
     private readonly Button _start;
+    private readonly Button _queue;
     private bool _advanced;
     private bool _overwriteArmed;
     private ExportSetupResult? _validatedRequest;
@@ -57,7 +58,7 @@ internal sealed class ExportSetupDialog : Window
     private int _validationVersion;
     private bool _closed;
     private sealed record Validation(ExportSetupResult? Request, string Issue, ExportInspection? Inspection,
-        RecoverableExport.Checkpoint? Checkpoint = null, RecoverableExport.Space? Space = null);
+        RecoverableExport.Checkpoint? Checkpoint = null, RecoverableExport.Space? Space = null, double? PreparedVideo = null);
     private readonly StackPanel _advancedPanel;
     private readonly Button _advancedButton;
 
@@ -203,19 +204,11 @@ internal sealed class ExportSetupDialog : Window
         var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
         cancel.Click += (_, _) => Close(null);
         _start = new Button { Content = "Exportar", Classes = { "nle-accent" }, MinWidth = 115 };
-        _start.Click += (_, _) =>
-        {
-            if (_validatedRequest is not { } result || !_start.IsEnabled) return;
-            if (File.Exists(result.Path) && !_overwriteArmed)
-            {
-                _overwriteArmed = true;
-                _start.Content = "Confirmar reemplazo";
-                _readiness.Text = "El archivo ya existe. Confirma para reemplazarlo.";
-                return;
-            }
-            Close(result! with { Options = result.Options with { Overwrite = _overwriteArmed } });
-        };
+        _queue = new Button { Content = "Añadir a la cola", Classes = { "nle-btn" } };
+        _start.Click += (_, _) => Submit(addToQueue: false);
+        _queue.Click += (_, _) => Submit(addToQueue: true);
         actions.Children.Add(cancel);
+        actions.Children.Add(_queue);
         actions.Children.Add(_start);
         root.Children.Add(actions);
         Content = new ScrollViewer { Content = root };
@@ -235,15 +228,29 @@ internal sealed class ExportSetupDialog : Window
         Refresh();
     }
 
+    private void Submit(bool addToQueue)
+    {
+        if (_validatedRequest is not { } result || !_start.IsEnabled) return;
+        if (File.Exists(result.Path) && (!_overwriteArmed || _overwriteQueue != addToQueue))
+        {
+            _overwriteArmed = true;
+            _overwriteQueue = addToQueue;
+            _queue.Content = addToQueue ? "Confirmar reemplazo" : "Añadir a la cola";
+            _start.Content = addToQueue ? "Reemplazar y exportar" : "Confirmar reemplazo";
+            _readiness.Text = "El archivo ya existe. Confirma para reemplazarlo.";
+            return;
+        }
+        Close(result with { AddToQueue = addToQueue, Options = result.Options with { Overwrite = _overwriteArmed } });
+    }
+
+    private bool _overwriteQueue;
+
     private static TextBlock Caption(string text) => new() { Text = text, FontWeight = FontWeight.SemiBold };
 
     private int PresetRate(int index)
     {
         var size = OutputSize();
-        var scale = SelectedFormat == ExportFormat.Hevc ? 0.65 : 1;
-        // 12 Mbps at 1080p30; scale with the actual output, capped at 60 for Equilibrada.
-        var baseline = Math.Clamp((int)((long)size.Width * size.Height * _sequence.Fps.Seconds * scale / 5_184_000),
-            SelectedFormat == ExportFormat.Hevc ? 8 : 12, 60);
+        var baseline = ExportPresentation.BalancedBitrate(size.Width, size.Height, _sequence.Fps.Seconds, SelectedFormat);
         return index switch { 0 => Math.Max(4, baseline / 2), 2 => Math.Min(100, baseline * 2), _ => baseline };
     }
 
@@ -289,7 +296,7 @@ internal sealed class ExportSetupDialog : Window
         var checkpoint = SequenceExportService.SupportsRecovery(request.Options.Format) ? RecoverableExport.Find(request.Path) : null;
         if (checkpoint != null)
             return new Validation(request with { Options = checkpoint.Options with { Recoverable = true, Resume = true } }, "", null, checkpoint, checkpoint.Space);
-        var inspection = SequenceExportService.Prepare(_project, _projectPath, request.Path, request.Options, cancellation).Inspection;
+        var (inspection, media) = SequenceExportService.Prepare(_project, _projectPath, request.Path, request.Options, cancellation);
         RecoverableExport.Space? space = null;
         var issue = string.Join(Environment.NewLine, inspection.Issues);
         if (request.Options.Recoverable && inspection.Ready)
@@ -299,7 +306,18 @@ internal sealed class ExportSetupDialog : Window
             if (!space.Fits) issue = "Espacio insuficiente para el MP4 y sus tramos.";
         }
         cancellation.ThrowIfCancellationRequested();
-        return new Validation(issue.Length == 0 ? request : null, issue, inspection, Space: space);
+        double? prepared = null;
+        if (inspection.Ready && !request.Options.Recoverable && PrerenderPlan.Supports(request.Options.Format) &&
+            PrerenderSettings.Load().Enabled && Directory.Exists(PrerenderCache.Root))
+        {
+            var output = ExportPresentation.OutputSequence(_sequence, request.Options);
+            var spans = PrerenderPlan.Build(_project, _projectPath, media!, output, request.Options,
+                inspection.StartSeconds, inspection.EndSeconds);
+            if (spans.Count > 0)
+                prepared = spans.Where(span => PrerenderCache.Find(span, request.Options.Format) != null).Sum(span => span.Frames) /
+                    (double)spans.Sum(span => span.Frames);
+        }
+        return new Validation(issue.Length == 0 ? request : null, issue, inspection, Space: space, PreparedVideo: prepared);
     }, cancellation);
 
     private async void Refresh()
@@ -311,7 +329,8 @@ internal sealed class ExportSetupDialog : Window
         _validationCancellation = cancellation;
         _overwriteArmed = false;
         _validatedRequest = null; _checkpoint = null; _space = null;
-        _start.IsEnabled = false;
+        _start.IsEnabled = _queue.IsEnabled = false;
+        _queue.Content = "Añadir a la cola";
         _readiness.Text = "Comprobando medios…";
         _summary.Text = "Revisando los ajustes de salida…";
         var format = SelectedFormat;
@@ -346,7 +365,7 @@ internal sealed class ExportSetupDialog : Window
         var request = _validatedRequest = validation.Request;
         var issue = validation.Issue; var inspection = validation.Inspection;
         var ready = request != null;
-        _start.IsEnabled = ready;
+        _start.IsEnabled = _queue.IsEnabled = ready;
         _start.Content = _checkpoint != null ? "Reanudar" :
             ready && File.Exists(request!.Path) ? "Reemplazar y exportar" : "Exportar";
         var warnings = inspection?.Warnings;
@@ -375,6 +394,8 @@ internal sealed class ExportSetupDialog : Window
             _summary.Text = $"Se reanudará la exportación con su resolución y ajustes guardados" +
                 (savedRange.Options.Width is { } sw ? $" · {sw} × {savedRange.Options.Height}" : "") +
                 $". Rango: {ExportMediaPlan.Timecode(savedRange.StartSeconds)}–{ExportMediaPlan.Timecode(savedRange.EndSeconds)}.";
+        if (validation.PreparedVideo is { } coverage)
+            _summary.Text += Environment.NewLine + $"Vídeo prerenderizado para este perfil: {coverage:P0}";
         if (_space != null) _summary.Text += Environment.NewLine + _space.Description;
     }
 

@@ -22,13 +22,12 @@ public static class NestedRenderTree
         IReadOnlyList<Track>? tracks)
     {
         if (tracks?.Any(HasTrackEffects) != true)
-            return depth == 0 ? WrapTransitions(BuildClips(layers, depth), layers) : BuildClips(layers, depth);
+            return WrapTransitions(BuildClips(layers, depth), layers, depth);
         var result = new List<NestedRenderNode>();
         foreach (var lane in layers.GroupBy(layer => TrackIdAtDepth(layer, depth)))
         {
             var laneLayers = lane.ToArray();
-            var children = BuildClips(laneLayers, depth);
-            if (depth == 0) children = WrapTransitions(children, laneLayers);
+            var children = WrapTransitions(BuildClips(laneLayers, depth), laneLayers, depth);
             var track = tracks.FirstOrDefault(item => item.Id == lane.Key);
             if (track == null || !HasTrackEffects(track)) result.AddRange(children);
             else
@@ -52,9 +51,12 @@ public static class NestedRenderTree
     }
 
     private static IReadOnlyList<NestedRenderNode> WrapTransitions(IReadOnlyList<NestedRenderNode> nodes,
-        IReadOnlyList<NestedRenderLayer> layers)
+        IReadOnlyList<NestedRenderLayer> layers, int depth)
     {
-        var frames = layers.Select(layer => layer.Transition).OfType<VideoTransitionFrame>().Distinct().ToArray();
+        var frames = depth == 0
+            ? layers.Select(layer => layer.Transition).OfType<VideoTransitionFrame>().Distinct().ToArray()
+            : layers.SelectMany(layer => layer.NestedTransitions).Where(item => item.Depth == depth)
+                .Select(item => item.Frame).Distinct().ToArray();
         if (frames.Length == 0) return nodes;
         var result = new List<NestedRenderNode>();
         var added = new HashSet<string>();
@@ -97,7 +99,7 @@ public static class NestedRenderTree
     public static bool NeedsGroupComposition(IReadOnlyList<NestedRenderLayer> layers, Sequence? sequence = null) =>
         layers.Any(layer => ClipBlendModes.GpuId(layer.Clip.Visual.BlendMode) != 0 ||
             layer.Containers.Any(c => ClipBlendModes.GpuId(c.Visual.BlendMode) != 0)) ||
-        layers.Any(layer => layer.Transition != null) ||
+        layers.Any(layer => layer.Transition != null || layer.NestedTransitions.Count != 0) ||
         (sequence?.Tracks.Any(track => HasTrackEffects(track) &&
             layers.Any(layer => TrackIdAtDepth(layer, 0) == track.Id)) ?? false) ||
         layers.Any(layer => layer.Containers.Select((container, index) => (container, index))

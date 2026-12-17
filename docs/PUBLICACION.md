@@ -1,8 +1,15 @@
-# Publicación de Prometheus 3.24.0
+# Estado de publicación de Prometheus 3.53.0
 
-La rama `release/3.24.0` y las etiquetas `v3.24.0` y `runtime-v3.24.0` apuntan al mismo commit. La compilación se distribuye como preliminar. La prueba de esta versión en 7320U, 5300U y equipos híbridos continúa pendiente.
+La integración de código 3.53.0 en `main` no es una publicación estable ni binaria. No se creó una etiqueta `v3.53.0`, no se publicó un release y no se adjuntó ningún instalador, portable, archivo ZIP o dependencia. El único paquete verificado de esta versión pertenece a la auditoría local; no hay una URL pública de descarga.
 
-1. Publica primero [los componentes de instalación](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/runtime-v3.24.0). Adjunta los paquetes `.tar.gz` fijados en el inventario del instalador, los dos ZIP de fuentes de terceros, su manifiesto y sus sumas. yt-dlp se descarga directamente de su proveedor en GitHub.
-2. Verifica tamaños y SHA-256 remotos y prueba el instalador completo en una ubicación limpia. Publica después [Prometheus 3.24.0](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/v3.24.0) con `Prometheus-3.24.0-Setup.exe`, su manifiesto y sus sumas.
+La rama `release/3.31.0`, la etiqueta `v3.31.0` y los releases existentes se conservan sin cambios. No descargues el instalador 3.24.0 esperando que contenga código 3.53.0.
 
-El código de Prometheus y el del instalador quedan en el repositorio. El EXE incluye también una copia comprimida del árbol del commit. Los avisos se instalan junto al producto y las fuentes correspondientes de terceros se ofrecen junto a las dependencias. [Procedencia y fuentes](FUENTES_TERCEROS.md) · [Manifiesto de componentes](../tools/Installer/RuntimeLock.json)
+Antes de una futura publicación binaria:
+
+1. Resolver el bloqueo crítico de exportación PRPROJ con clips incluidos en varios grupos de vínculo, o documentar una decisión de aceptación y el impacto para los usuarios.
+2. Corregir y ejecutar completamente la prueba MCP heredada, incluidas rutas FFmpeg/FFprobe, preparación de marcas, exportación y cancelación.
+3. Probar en Windows limpio y en Ryzen 7320U, Ryzen 5300U y hardware híbrido.
+4. Preparar y verificar los artefactos, sus fuentes de terceros, manifiestos y sumas; probar la descarga completa desde un entorno limpio.
+5. Actualizar `docs/release-readiness.json` con la evidencia de esa publicación. La publicación automatizada debe permanecer deshabilitada mientras `public_binary_release_ready` sea `false`.
+
+El código y los archivos de licencia permanecen en el repositorio. La inclusión de fuentes y avisos en una futura distribución debe seguir [procedencia y fuentes](FUENTES_TERCEROS.md), el [manifiesto de componentes](../tools/Installer/RuntimeLock.json) y el inventario [de licencias](../licenses/TERCEROS.md).

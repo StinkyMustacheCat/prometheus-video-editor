@@ -411,6 +411,23 @@ public class TimelineTests
 
         Assert.True(snapForward.IsSnapped);
         Assert.Equal(7.0, snapForward.SnappedTime); // 10.0s - 3.0s = 7.0s inicio imantado
+        Assert.Equal(10.0, snapForward.GuideTime);
+    }
+
+    [Fact]
+    public void ExternalDropCanSnapToALockedReferenceCut()
+    {
+        var sequence = ProjectStore.CreateNew().ActiveSequence!;
+        var track = sequence.Tracks.First(t => t.Kind == "video");
+        track.Locked = true;
+        sequence.Clips.Add(new Clip { TrackId = track.Id, TimelineStart = Rational.Zero, Duration = Rational.Time(4) });
+
+        var ordinary = SnappingEngine.SnapClip(1.08, 3, sequence, 9, 50);
+        var external = SnappingEngine.SnapClip(1.08, 3, sequence, 9, 50, includeLockedTracks: true);
+
+        Assert.False(ordinary.IsSnapped);
+        Assert.Equal(1, external.SnappedTime);
+        Assert.Equal(4, external.GuideTime);
     }
 
     [Fact]

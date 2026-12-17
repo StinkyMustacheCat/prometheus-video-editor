@@ -1,17 +1,43 @@
 {
-  "version": "3.24.0",
-  "release_track": "prerelease",
+  "version": "3.53.0",
+  "release_track": "development",
+  "public_binary_release_ready": false,
   "source_repository_prepared": true,
   "target": "Windows x64",
   "sdk": "10.0.404",
   "self_contained_runtime": "10.0.15",
   "asset_limit_bytes_exclusive": 2147483648,
-  "binary_release_receipt": "Use the release-readiness.json staged beside the verified Release assets.",
-  "tested_hardware": "Ryzen 9 3900, GeForce RTX 3060, Windows x64",
-  "hardware_pending_for_stable": ["Ryzen 7320U", "Ryzen 5300U", "hybrid GPU"],
+  "binary_release_receipt": null,
+  "tested_hardware": "Ryzen 9 3900, GeForce RTX 3060, 32 GB RAM, Windows x64",
+  "hardware_pending": [
+    "Windows clean-install verification",
+    "Ryzen 7320U",
+    "Ryzen 5300U",
+    "hybrid GPU"
+  ],
+  "verification": {
+    "dotnet_tests": {
+      "passed": 661,
+      "failed": 0,
+      "skipped": 0
+    },
+    "python_tests_passed": 3,
+    "functional_flows_passed": 6,
+    "portable_extraction_files_sha256_verified": 51209,
+    "premiere_pro_2024_synthetic_project": "passed"
+  },
+  "blocking_limitations": [
+    "PRPROJ export can fail with 'An item with the same key has already been added' when a clip belongs to overlapping link groups.",
+    "The complete legacy MCP smoke test, including export cancellation, was not approved.",
+    "Clean Windows and Ryzen 7320U, Ryzen 5300U, and hybrid GPU hardware verification remain pending."
+  ],
   "distribution_requirements": [
-    "Publish the runtime-v3.24.0 dependency release with the pinned payloads and matching third-party sources.",
-    "Publish the single Windows installer in v3.24.0 after validating a full download from the runtime release.",
-    "Upload the staged SHA256SUMS and manifests alongside their assets."
-  ]
+    "Resolve or explicitly accept the PRPROJ export blocker and add regression coverage for overlapping link groups.",
+    "Correct and approve the complete legacy MCP smoke test, including FFmpeg/FFprobe paths, export marks, export and cancellation.",
+    "Validate installation and operation on a clean Windows system.",
+    "Test Ryzen 7320U, Ryzen 5300U and hybrid GPU hardware.",
+    "Stage, verify and publish the portable assets, third-party sources, manifests and SHA-256 sums before enabling public binary publication.",
+    "Set public_binary_release_ready to true only after all blocking requirements are evidenced."
+  ],
+  "published_binary_release": false
 }

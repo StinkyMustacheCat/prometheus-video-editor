@@ -162,7 +162,8 @@ internal sealed partial class McpChangeService
         if (!VideoTransitionOperations.Supports(kind) && mgt == null)
             throw new ArgumentException("La transición no está en el catálogo.");
         var transition = VideoTransitionOperations.Apply(project, left.Id,
-            right ?? throw new ArgumentException("Falta right_clip_id."), kind, frames, mgt);
+            right ?? throw new ArgumentException("Falta right_clip_id."), kind, frames, mgt,
+            action.TryGetProperty("repeat_edge_frames", out _) ? McpJson.Bool(action, "repeat_edge_frames") : null);
         Alias(action, aliases, transition.Id);
     }
 
@@ -203,9 +204,7 @@ internal sealed partial class McpChangeService
         }
         else
         {
-            var clip = Clip(sequence, action, aliases);
-            Unlocked(sequence, clip);
-            var asset = project.Assets.Single(item => item.Id == clip.AssetId);
+            var (clip, asset) = MgtClip(project, sequence, action, aliases);
             parameters = asset.MgtParameters;
             current = clip.MgtOverrides;
         }
@@ -218,14 +217,44 @@ internal sealed partial class McpChangeService
                 double.IsFinite(n) && n >= (parameter.Min ?? double.NegativeInfinity) &&
                 n <= (parameter.Max ?? double.PositiveInfinity),
             "boolean" or "bool" => value.ValueKind is JsonValueKind.True or JsonValueKind.False,
-            "select" or "choice" => value.ValueKind == JsonValueKind.String && parameter.Options.Contains(value.GetString()!),
+            "select" or "choice" or "image" => value.ValueKind == JsonValueKind.String && parameter.Options.Contains(value.GetString()!),
             "color" => value.ValueKind == JsonValueKind.String && value.GetString() is { } color &&
                 color.Length is 7 or 9 && color[0] == '#' && color.Skip(1).All(Uri.IsHexDigit),
             "text" or "string" => value.ValueKind == JsonValueKind.String,
+            "font" => value.ValueKind == JsonValueKind.String && MgtParameter.IsFontFamily(value.GetString()),
             _ => false
         };
         if (!valid) throw new ArgumentException("El valor no coincide con el tipo o rango de " + parameterId);
         current[parameterId] = value.Clone();
+    }
+
+    private static (Clip Clip, Asset Asset) MgtClip(Project project, Sequence sequence, JsonElement action,
+        Dictionary<string, string> aliases)
+    {
+        var location = ProjectClipLookup.Find(sequence, Required(action, "clip_id", aliases), 0)
+            ?? throw new ArgumentException("Medio no encontrado.");
+        if (location.Track.Locked)
+            throw new InvalidOperationException("La pista del medio está bloqueada.");
+        var asset = project.Assets.SingleOrDefault(item => item.Id == location.Clip.AssetId && item.Source.Kind == "mgt")
+            ?? throw new ArgumentException("El medio no es una composición MGT.");
+        return (location.Clip, asset);
+    }
+
+    private static MgtImageStore.PreparedImage SetMgtImage(Project project, Sequence sequence, JsonElement action,
+        Dictionary<string, string> aliases, IReadOnlyDictionary<string, ImagePreparation>? prepared, string? resourceProjectPath)
+    {
+        var (clip, asset) = MgtClip(project, sequence, action, aliases);
+        var parameterId = Required(action, "parameter_id", aliases);
+        if (!asset.MgtParameters.Any(parameter => parameter.Id == parameterId && parameter.Type == "image"))
+            throw new ArgumentException("El clip MGT no declara ese parámetro de imagen.");
+        var path = McpJson.String(action, "resource_path")
+            ?? throw new ArgumentException("Indica resource_path con la ruta absoluta de la imagen.");
+        if (prepared == null || !prepared.TryGetValue(path, out var input))
+            throw new InvalidOperationException("Evalúa el lote con la ruta de la imagen.");
+        var image = input.Image ?? throw new ArgumentException(input.Error ?? "No se pudo preparar la imagen.");
+        var resource = new EffectResource { Id = image.Id, Kind = MgtImageStore.Kind, Uri = image.Source };
+        MgtImageStore.Assign(project, clip, parameterId, resource, Path.GetFileName(image.Source), resourceProjectPath);
+        return image;
     }
 
     private static void EditText(Project project, Sequence sequence, JsonElement action,

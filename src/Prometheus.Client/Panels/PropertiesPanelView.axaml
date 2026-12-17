@@ -49,7 +49,11 @@
                         <TextBlock Text="Texto" FontSize="10" FontWeight="Bold" Foreground="{StaticResource PrometheusOrangeBrush}" />
                         <TextBox Name="TextContentBox" AcceptsReturn="True" TextWrapping="Wrap" Height="78" MaxLength="2000" Watermark="Texto en pantalla" FontSize="11" />
                         <TextBlock Text="Fuente" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" />
-                        <TextBox Name="TextFontBox" FontSize="10" Height="25" Watermark="Arial" />
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBox Name="TextFontBox" FontSize="10" Height="25" Watermark="Arial" />
+                            <Button Name="TextFontPicker" Grid.Column="1" Content="Fuentes ▾" Margin="4,0,0,0"
+                                    FontSize="10" ToolTip.Tip="Buscar fuentes y ver cada nombre en su propia tipografía" />
+                        </Grid>
                         <Grid ColumnDefinitions="70,*,38">
                             <TextBlock Text="Tamaño" FontSize="10" VerticalAlignment="Center" />
                             <Slider Name="TextSizeSlider" Grid.Column="1" Minimum="8" Maximum="400" Value="72" />
@@ -366,6 +370,34 @@
                             <Slider Name="BalanceSlider" Grid.Column="1" Minimum="-1.0" Maximum="1.0" Value="0.0" />
                             <TextBlock Name="BalanceText" Grid.Column="2" Text="C" FontSize="10" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center" TextAlignment="Right" />
                         </Grid>
+                        <StackPanel Name="AudioChannelControls" Spacing="5" IsVisible="False">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="Canales" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <Button Name="AudioChannelReset" Grid.Column="1" Classes="nle-btn" Content="Original" FontSize="10"
+                                        ToolTip.Tip="Usar los canales originales del medio" />
+                            </Grid>
+                            <Grid ColumnDefinitions="75,*" RowDefinitions="Auto,Auto"
+                                  ToolTip.Tip="Elige un canal de origen por salida. Usa el mismo canal en ambas para escucharlo centrado.">
+                                <TextBlock Text="Izquierdo" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox Name="AudioLeftSource" Grid.Column="1" HorizontalAlignment="Stretch" FontSize="11"
+                                          AutomationProperties.Name="Canal de salida izquierdo" />
+                                <TextBlock Text="Derecho" Grid.Row="1" Margin="0,4,0,0" FontSize="10" Foreground="{StaticResource TextSecondaryBrush}" VerticalAlignment="Center" />
+                                <ComboBox Name="AudioRightSource" Grid.Row="1" Grid.Column="1" Margin="0,4,0,0" HorizontalAlignment="Stretch" FontSize="11"
+                                          AutomationProperties.Name="Canal de salida derecho" />
+                            </Grid>
+                            <Expander Name="AudioChannelDetails" Header="Edición por canal" FontSize="11" HorizontalAlignment="Stretch">
+                                <StackPanel Spacing="5">
+                                    <CheckBox Name="AudioMuteLeft" Content="Silenciar salida izquierda" FontSize="11" />
+                                    <CheckBox Name="AudioMuteRight" Content="Silenciar salida derecha" FontSize="11" />
+                                    <Button Name="AudioSplitOutputs" Content="Separar L/R en pistas" Classes="nle-btn" FontSize="11" />
+                                    <StackPanel Name="AudioExtraChannel" Spacing="5">
+                                        <ComboBox Name="AudioExtraSource" HorizontalAlignment="Stretch" FontSize="11"
+                                                  AutomationProperties.Name="Canal para añadir a otra pista" />
+                                        <Button Name="AudioAddSource" Content="Añadir canal a otra pista" Classes="nle-btn" FontSize="11" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Expander>
+                        </StackPanel>
                     </StackPanel>
                 </Border>
                 <StackPanel Name="AudioEffectsHost" Spacing="10" />

@@ -413,6 +413,60 @@ public class AudioMixPlanTests
         finally { File.Delete(a); File.Delete(b); }
     }
 
+    [Theory]
+    [InlineData(0, 1, 3000, 11000)]
+    [InlineData(1, 0, 11000, 3000)]
+    [InlineData(1, 1, 11000, 11000)]
+    [InlineData(null, 1, 0, 11000)]
+    public void ChannelRoutingSelectsSourcesWithoutChangingGain(int? left, int? right, int expectedLeft, int expectedRight)
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"prometheus-stereo-{Guid.NewGuid():N}.wav");
+        try
+        {
+            WriteConstantWave(path, value: 3000, rightValue: 11000);
+            var project = ProjectStore.CreateNew();
+            var track = project.ActiveSequence!.Tracks.First(track => track.Kind == "audio");
+            var clip = PlaceTone(project, track, path, 0, 0, 1, 1);
+            project.Assets[0].Streams[0].Channels = 2;
+            clip.AudioChannelRouting = new(left, right);
+            var pcm = Mix(ProjectStore.Clone(project), 0);
+            var offset = 24000 * 4;
+            Assert.InRange(BitConverter.ToInt16(pcm, offset), expectedLeft - 15, expectedLeft + 15);
+            Assert.InRange(BitConverter.ToInt16(pcm, offset + 2), expectedRight - 15, expectedRight + 15);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public void SeparatingAudioOutputsPreservesMixTimingAndVideoLink()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"prometheus-split-stereo-{Guid.NewGuid():N}.wav");
+        try
+        {
+            WriteConstantWave(path, value: 3000, rightValue: 11000);
+            var project = ProjectStore.CreateNew();
+            var sequence = project.ActiveSequence!;
+            var track = sequence.Tracks.First(track => track.Kind == "audio");
+            var clip = PlaceTone(project, track, path, .25, .1, .7, 1);
+            project.Assets[0].Streams[0].Channels = 2;
+            clip.AudioChannelRouting = new(0, 1) { MuteRight = true };
+            var video = new Clip { TrackId = sequence.Tracks.First(item => item.Kind == "video").Id };
+            sequence.Clips.Add(video);
+            var group = new LinkGroup { ClipIds = [clip.Id, video.Id] };
+            sequence.LinkGroups.Add(group);
+            var before = Mix(project, 0);
+            Assert.Equal(0, BitConverter.ToInt16(before, 24000 * 4 + 2));
+            var right = AudioChannelOperations.SeparateOutputs(project, clip.Id);
+            Assert.NotEqual(clip.TrackId, right.TrackId);
+            Assert.Equal((clip.SourceIn, clip.TimelineStart, clip.Duration), (right.SourceIn, right.TimelineStart, right.Duration));
+            Assert.Contains(right.Id, group.ClipIds);
+            Assert.Equal(before, Mix(ProjectStore.Clone(project), 0));
+            right.AudioChannelRouting = right.AudioChannelRouting! with { MuteRight = false };
+            Assert.InRange(BitConverter.ToInt16(Mix(project, 0), 24000 * 4 + 2), 10985, 11015);
+        }
+        finally { File.Delete(path); }
+    }
+
     private static Clip PlaceTone(Project project, Track track, string path, double start, double sourceIn,
         double duration, double sourceDuration)
     {
@@ -439,7 +493,7 @@ public class AudioMixPlanTests
 
     private static short Sample(byte[] pcm, double time) => BitConverter.ToInt16(pcm, (int)Math.Round(time * 48000) * 4);
 
-    private static void WriteConstantWave(string path, int frames = 48000, short value = 1000)
+    private static void WriteConstantWave(string path, int frames = 48000, short value = 1000, short? rightValue = null)
     {
         using var writer = new BinaryWriter(File.Create(path));
         writer.Write("RIFF".ToCharArray());
@@ -455,6 +509,6 @@ public class AudioMixPlanTests
         writer.Write((short)16);
         writer.Write("data".ToCharArray());
         writer.Write(frames * 4);
-        for (var i = 0; i < frames; i++) { writer.Write(value); writer.Write(value); }
+        for (var i = 0; i < frames; i++) { writer.Write(value); writer.Write(rightValue ?? value); }
     }
 }

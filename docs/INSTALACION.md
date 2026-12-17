@@ -1,15 +1,21 @@
 # Instalación y componentes
 
-1. Descarga y ejecuta `Prometheus-3.24.0-Setup.exe` desde la [versión de GitHub](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/v3.24.0). Elige la carpeta de instalación.
-2. Mantén la conexión durante la descarga de SAM, Whisper y yt-dlp. Las versiones y sumas de esos componentes están fijadas en el instalador. Si la conexión falla, puedes volver a intentar en la misma ubicación para reutilizar las descargas verificadas.
-3. Abre Prometheus desde el menú Inicio. La carpeta `CodigoFuente` de la instalación conserva el código comprimido y su commit. Los modelos de SAM y Whisper se usan localmente después de instalar.
-4. Consulta **Ajustes → Procesamiento** para comprobar los adaptadores y la ruta de cada función. Mantén actualizado el controlador del fabricante correspondiente. No se instala un controlador desde este paquete.
-5. En un Windows recién instalado, CEF y algunas bibliotecas de IA pueden necesitar Microsoft Visual C++ Redistributable x64. Se incluye el instalador original firmado en `Prerequisitos/vc_redist.x64.exe`; ejecútalo si falta ese componente. Durante la preparación no se instaló ni modificó el runtime del sistema.
+## Estado de 3.53.0
 
-Se necesita espacio para el programa extraído, las descargas durante la instalación y las cachés de trabajo. El instalador comprueba el espacio antes de comenzar y quita sus descargas temporales cuando termina correctamente.
+No hay un instalador ni un portable 3.53.0 publicado en GitHub. El portable verificado durante la auditoría es una entrega local y no se adjuntó a esta integración. La etiqueta `v3.24.0` corresponde a una versión anterior; no la uses como sustituto de 3.53.0.
 
-El programa incluye .NET 10.0.15 y requiere los servicios gráficos y multimedia de Windows. La carpeta debe permitir escritura. Algunas cachés y recursos se guardan en `Prometheus` en la raíz del disco de la aplicación. Los ajustes de interfaz se guardan en los datos locales del usuario. [Alcance y limitaciones](LIMITACIONES.md)
+Para probar el código, clona este repositorio y sigue los pasos de compilación de la raíz. Se necesita Windows x64, PowerShell y el SDK de .NET 10.0.404 fijado en `global.json`. Las pruebas locales confirmaron que el portable de auditoría incluye .NET 10.0.15 en cliente, puente MCP y MgtLive; esto no constituye un paquete público descargable.
 
-No sobrescribas tu proyecto ni elimines sus carpetas de assets para actualizar. Conserva una copia de los proyectos antes de abrirlos con una versión nueva.
+## Requisitos para una futura publicación
+
+- Validar la publicación en un Windows limpio, incluidos los prerrequisitos nativos y la instalación completa.
+- Completar la regresión MCP heredada, incluida la cancelación, y resolver la disponibilidad del paquete runtime.
+- Probar en Ryzen 7320U, Ryzen 5300U y hardware híbrido.
+- Resolver o documentar una decisión de aceptación para la limitación crítica de exportación PRPROJ con grupos de vínculo superpuestos.
+- Adjuntar artefactos, manifiestos, sumas y fuentes de terceros verificadas según [publicación](PUBLICACION.md).
+
+Prometheus requiere permisos de escritura para el proyecto, recursos y cachés. No sobrescribas proyectos ni elimines sus carpetas de assets para actualizar. Conserva una copia de los proyectos antes de abrirlos con una versión nueva.
 
 No hay cookies, sesiones web ni cuentas preconfiguradas. Las cookies son opcionales y se configuran en Ajustes → Descargas web. Los vídeos restringidos pueden requerir una cuenta autorizada; no se ofrece una autenticación universal del navegador.
+
+[Alcance y limitaciones](LIMITACIONES.md)

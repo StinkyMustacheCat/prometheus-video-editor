@@ -13,4 +13,6 @@ public sealed class MgtParameter
     [JsonPropertyName("max")] public double? Max { get; set; }
     [JsonPropertyName("step")] public double? Step { get; set; }
     [JsonPropertyName("options")] public List<string> Options { get; set; } = [];
+
+    public static bool IsFontFamily(string? value) => !string.IsNullOrWhiteSpace(value) && value.Length <= 160;
 }

@@ -14,6 +14,7 @@ using Prometheus.Common.Docking;
 using Prometheus.Common.Persistence;
 using Prometheus.Core.Timeline;
 using Prometheus.Core.Model;
+using Prometheus.Core.Primitives;
 using Avalonia.Layout;
 using Avalonia.Media;
 using System.Text.Json;
@@ -42,9 +43,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        BuildVersionLabel.Text = typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+        BuildVersionLabel.Text = ProjectController.ClientVersion;
 
         _projectController = new ProjectController(this);
+        InitializePresentation();
         AddHandler(KeyDownEvent, TransportKeyDown, RoutingStrategies.Tunnel);
         AddHandler(KeyUpEvent, TransportKeyUp, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerPressedEvent, RestoreTransportFocus, RoutingStrategies.Tunnel);
@@ -180,7 +182,25 @@ public partial class MainWindow : Window
             finally { _closePromptOpen = false; }
             return;
         }
+        if (_projectController.ExportQueue.HasActiveWork || _projectController.Prerender.Busy || _mcpHost?.HasPremiereDelivery == true)
+        {
+            e.Cancel = true;
+            if (_closingExportQueue) return;
+            _closingExportQueue = true;
+            try
+            {
+                await _projectController.Prerender.CloseAsync();
+                var suspend = _projectController.ExportQueue.SuspendAsync();
+                if (_mcpHost != null) await _mcpHost.CancelPremiereDeliveryAsync();
+                await suspend;
+                Close();
+            }
+            finally { _closingExportQueue = false; }
+            return;
+        }
         _closed = true;
+        _ = _projectController.Prerender.CloseAsync();
+        _projectController.ExportQueue.Dispose();
         TimelinePanelView.ShelfShortcutChanged -= UpdateShelfHotkey;
         _shelfHotkey?.Dispose();
         _mcpHost?.Dispose();
@@ -226,11 +246,14 @@ public partial class MainWindow : Window
 
         MenuNewProject.Click += async (_, _) => await _projectController.NewProjectAsync();
         MenuOpenProject.Click += async (_, _) => await _projectController.OpenProjectAsync();
+        MenuImportFromEditor.Click += async (_, _) => await _projectController.ImportFromEditorAsync();
         MenuCloseProject.Click += async (_, _) => await _projectController.CloseProjectAsync();
         MenuRecoverProject.Click += async (_, _) => await _projectController.OfferRecoveryAsync();
         MenuSaveProject.Click += async (_, _) => await _projectController.SaveProjectAsync();
         MenuSaveProjectAs.Click += async (_, _) => await _projectController.SaveProjectAsync(saveAs: true);
         MenuExportProject.Click += async (_, _) => await ExportActiveSequenceAsync();
+        MenuExportToEditor.Click += async (_, _) => await _projectController.ExportToEditorAsync();
+        MenuExportQueue.Click += (_, _) => ShowExportQueue();
         MenuUndo.Click += (_, _) => _projectController.Undo();
         MenuRedo.Click += (_, _) => _projectController.Redo();
     }
@@ -246,6 +269,8 @@ public partial class MainWindow : Window
         };
         MenuWebDownloads.Click += async (_, _) => await OpenWebDownloadsAsync();
         MenuPreviewSettings.Click += async (_, _) => await OpenPreviewSettingsAsync();
+        MenuPrerenderSettings.Click += async (_, _) => await new PrerenderSettingsDialog(_projectController.Prerender).ShowDialog(this);
+        MenuStorageCleanup.Click += async (_, _) => await new StorageCleanupDialog(_projectController).ShowDialog(this);
         MenuProcessingSettings.Click += async (_, _) =>
         {
             await ProcessingService.InitializeAsync();
@@ -308,6 +333,59 @@ public partial class MainWindow : Window
         }, "Duplicar secuencia");
     }
 
+    internal async System.Threading.Tasks.Task CopySequenceAsNestedAsync(string id)
+    {
+        var project = _projectController.CurrentProject;
+        var source = project.Sequences.FirstOrDefault(sequence => sequence.Id == id);
+        if (source == null || source.Clips.Count == 0) return;
+        var targets = project.Sequences.Where(sequence => sequence.Id != id).ToList();
+        var name = new TextBox { Text = source.Name + " · cápsula", HorizontalAlignment = HorizontalAlignment.Stretch };
+        Avalonia.Automation.AutomationProperties.SetName(name, "Nombre de la cápsula");
+        var destination = new ComboBox
+        {
+            ItemsSource = new[] { "Nuevo montaje" }.Concat(targets.Select(sequence => sequence.Name)).ToArray(),
+            SelectedIndex = targets.FindIndex(sequence => sequence.Id == project.ActiveSequenceId) + 1,
+            HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        Avalonia.Automation.AutomationProperties.SetName(destination, "Montaje de destino");
+        var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
+        var accept = new Button { Content = "Copiar cápsula", Classes = { "nle-accent" } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8, Children = { cancel, accept } };
+        var dialog = new Window
+        {
+            Title = "Copiar como medio anidado", Width = 410, SizeToContent = SizeToContent.Height,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new StackPanel { Margin = new Thickness(18), Spacing = 10, Children =
+            {
+                new TextBlock { Text = "Nombre de la cápsula" }, name,
+                new TextBlock { Text = "Montaje de destino" }, destination,
+                new TextBlock { Text = "En un montaje existente, la cápsula se coloca en su cabezal.", TextWrapping = TextWrapping.Wrap },
+                buttons
+            } }
+        };
+        cancel.Click += (_, _) => dialog.Close(null);
+        accept.Click += (_, _) => dialog.Close((name.Text ?? "", destination.SelectedIndex > 0 ? targets[destination.SelectedIndex - 1].Id : null));
+        var chosen = await dialog.ShowDialog<(string Name, string? Destination)?>(this);
+        if (chosen is not { } copy) return;
+
+        try
+        {
+            _projectController.Transport.Pause();
+            _projectController.UndoRedo.Commit(current =>
+            {
+                SaveSequenceView(current);
+                var target = current.Sequences.FirstOrDefault(sequence => sequence.Id == copy.Destination);
+                var position = target == null ? Rational.Zero : Rational.Time(Math.Max(0, target.ViewPlayheadSeconds));
+                if (target != null)
+                    position = new Rational((long)Math.Round((position * target.Fps).Seconds), 1) / target.Fps;
+                NestedMediaOperations.CopySequenceAsNested(current, id, copy.Name, copy.Destination, position);
+            }, "Copiar montaje como medio anidado");
+            _projectController.ReportStatus("Cápsula copiada al montaje de destino.");
+        }
+        catch (Exception error) { _projectController.ReportStatus(error.Message); }
+    }
+
     internal void DeleteSequence(string id)
     {
         try
@@ -356,6 +434,17 @@ public partial class MainWindow : Window
 
     private void TransportKeyDown(object? sender, KeyEventArgs e)
     {
+        if (_presentedMonitor != null)
+        {
+            HandlePresentationKey(e);
+            return;
+        }
+        if (PanelRegistry.GetExistingPanelContent("timeline") is TimelinePanelView textTimeline &&
+            textTimeline.TryHandleTextModeShortcut(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.V && e.KeyModifiers == KeyModifiers.Control &&
             !SpaceShortcutPolicy.IsTextInput(e.Source) && e.Source is not ComboBox)
         {

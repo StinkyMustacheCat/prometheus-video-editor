@@ -14,21 +14,47 @@ namespace Prometheus.Client.Mcp;
 
 internal sealed partial class McpChangeService
 {
-    public static async Task<IReadOnlyDictionary<string, Asset>> PrepareAssetsAsync(JsonElement args)
+    internal sealed record ImagePreparation(MgtImageStore.PreparedImage? Image, string? Error);
+    internal sealed record PreparedChanges(IReadOnlyDictionary<string, Asset> Assets,
+        IReadOnlyDictionary<string, ImagePreparation> Images);
+
+    public static async Task<PreparedChanges> PrepareChangesAsync(JsonElement args)
     {
-        var prepared = new Dictionary<string, Asset>(StringComparer.OrdinalIgnoreCase);
+        var assets = new Dictionary<string, Asset>(StringComparer.OrdinalIgnoreCase);
+        var images = new Dictionary<string, ImagePreparation>(StringComparer.OrdinalIgnoreCase);
         if (args.ValueKind != JsonValueKind.Object || !args.TryGetProperty("actions", out var actions) ||
-            actions.ValueKind != JsonValueKind.Array) return prepared;
+            actions.ValueKind != JsonValueKind.Array || actions.GetArrayLength() is < 1 or > 200)
+            return new(assets, images);
         foreach (var action in actions.EnumerateArray())
         {
-            if (McpJson.String(action, "op") != "media.import_local") continue;
-            var requested = McpJson.String(action, "resource_path")
-                ?? throw new ArgumentException("media.import_local requiere resource_path");
-            var path = Path.GetFullPath(requested);
-            if (!File.Exists(path)) throw new FileNotFoundException("Medio local no encontrado", path);
-            if (!prepared.ContainsKey(path)) prepared[path] = await LocalMediaService.ProbeAsync(path).ConfigureAwait(false);
+            var op = McpJson.String(action, "op");
+            if (op == "media.import_local")
+            {
+                var requested = McpJson.String(action, "resource_path")
+                    ?? throw new ArgumentException("media.import_local requiere resource_path");
+                var path = Path.GetFullPath(requested);
+                if (!File.Exists(path)) throw new FileNotFoundException("Medio local no encontrado", path);
+                if (!assets.ContainsKey(path)) assets[path] = await LocalMediaService.ProbeAsync(path).ConfigureAwait(false);
+            }
+            else if (op == "mgt.set_image" && McpJson.String(action, "resource_path") is { } requested &&
+                     !images.ContainsKey(requested))
+                images[requested] = await Task.Run(() => PrepareImage(requested)).ConfigureAwait(false);
         }
-        return prepared;
+        return new(assets, images);
+    }
+
+    private static ImagePreparation PrepareImage(string path)
+    {
+        try
+        {
+            if (!Path.IsPathFullyQualified(path))
+                throw new ArgumentException("resource_path debe ser la ruta absoluta de un archivo de imagen.");
+            return new(MgtImageStore.Prepare(Path.GetFullPath(path)), null);
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or ArgumentException)
+        {
+            return new(null, error.Message);
+        }
     }
 
     private static void ExecuteAdditional(Project p, Sequence s, JsonElement a, string op,

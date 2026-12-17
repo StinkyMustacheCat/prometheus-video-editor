@@ -9,7 +9,7 @@ public readonly record struct TitleBox(double CenterX, double CenterY, double Wi
 
 public static class TitlePlacement
 {
-    public static Clip Add(Project project, double atSeconds, TitleBox box)
+    public static Clip Add(Project project, double atSeconds, TitleBox box, string content = "Nuevo texto")
     {
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var fps = sequence.Fps.Seconds > 0 ? sequence.Fps : new Rational(60, 1);
@@ -17,7 +17,7 @@ public static class TitlePlacement
         var frame = (long)Math.Floor(Math.Max(0, atSeconds) * fps.Seconds + 1e-8);
         var start = new Rational(frame * fps.D, fps.N);
         const double duration = 5;
-        var asset = GeneratedText.CreateAsset("Nuevo texto", "title", sequence.Width, sequence.Height);
+        var asset = GeneratedText.CreateAsset(content, "title", sequence.Width, sequence.Height);
         var text = asset.TextOverlay!;
         text.PositionX = box.CenterX;
         text.PositionY = box.CenterY;

@@ -50,7 +50,12 @@ public partial class TimelinePanelView
         TimelineCanvas.Focus();
         var item = Menu("Quitar fundido", () => RemoveTransition(id));
         item.IsEnabled = sequence.Tracks.Any(t => t.Id == span.Clip.TrackId && !t.Locked);
-        ShowMenu(TimelineCanvas, new[] { item });
+        var items = new List<MenuItem> { item };
+        if (SpeedMenu(span.Clip, span.Right == null ? "Velocidad" : "Velocidad del clip saliente") is { } left)
+            items.Add(left);
+        if (span.Right != null && SpeedMenu(span.Right, "Velocidad del clip entrante") is { } right)
+            items.Add(right);
+        ShowMenu(TimelineCanvas, items);
         return true;
     }
 }

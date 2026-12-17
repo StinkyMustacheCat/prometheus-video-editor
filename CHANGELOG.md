@@ -1,10 +1,167 @@
 # Cambios
 
-## 3.24.1 | Smoke test MCP
+## 3.53.0
 
-- Se actualiza la prueba de humo para el runtime y el rango de exportación de 3.24.0, incluida la comprobación del MP4 con FFprobe.
-- La espera de inicio MCP admite arranques lentos y detecta el cierre de la aplicación.
-- Se actualiza la versión del código a 3.24.1; no se publica un nuevo instalador en este cambio.
+- Ajustes incluye Almacenamiento y limpieza. Muestra tamaños del proyecto, medios externos, recursos, cachés y espacio libre por unidad.
+- Puedes limpiar cachés reconocidas y temporales abandonados, además de pausar el prerender automático para evitar que vuelva a ocupar el espacio recién liberado.
+- Limitación conocida: la exportación PRPROJ puede fallar si un clip pertenece a varios grupos de vínculo. Véase [Alcance y limitaciones](docs/LIMITACIONES.md); no se considera resuelta en esta integración.
+- El ensayo MCP heredado completo sigue pendiente; esta rama no constituye una publicación binaria.
+
+## 3.52.0
+
+- MCP puede inspeccionar XML y PRPROJ con secuencias, anidados recomendados, advertencias y medios faltantes. También puede importar la selección y exportar uno o varios montajes con las opciones del editor.
+- Las entregas a Premiere por MCP se ejecutan en segundo plano. El puente informa los fallos con su causa y la ruta de salida.
+
+## 3.51.0
+
+- El menú contextual de un montaje permite copiarlo como medio anidado a otro montaje o a uno nuevo. La cápsula reutiliza los medios del proyecto, conserva sus cortes y se puede editar de forma independiente.
+
+## 3.50.0
+
+- La entrega a Premiere permite conservar disolvencias compatibles, usar cortes o renderizar las transiciones. Puede combinar disolvencias editables con otras transiciones renderizadas.
+- Los MGT se pueden entregar como ProRes 4444 con transparencia en XML y PRPROJ. Al exportar XML se escribe un archivo por montaje y se pueden incluir subtítulos SRT y una copia de los medios de origen.
+
+## 3.49.0
+
+- El PRPROJ conserva velocidad constante hacia delante y el recorte de origen, incluso para clips vinculados dentro de cápsulas.
+- Las curvas temporales Bézier compatibles conservan sus manijas. La exportación aproxima con claves lineales las curvas que Premiere no puede representar con un solo control temporal.
+
+## 3.48.0
+
+- El proyecto nativo de Premiere intercambia posición, escala, rotación, opacidad, anclaje fijo y volumen fijo. Los fotogramas clave lineales de movimiento y opacidad siguen editables.
+
+## 3.47.0
+
+- El XML muestrea las curvas temporales de posición, escala uniforme, rotación y opacidad en fotogramas clave editables para Premiere.
+- El XML original de Prometheus conserva las manijas para recuperarlas al reimportarlo. Si Premiere devuelve un XML sin las manijas se importan sus claves disponibles.
+- Los recortes que caen entre fotogramas retimados se ajustan para Premiere con un aviso. El XML original de Prometheus conserva el recorte preciso para reimportarlo.
+
+## 3.46.0
+
+- El XML de Premiere conserva la velocidad constante hacia delante, el recorte de origen y el vínculo de audio al importar y exportar.
+
+## 3.45.0
+
+- Al exportar un PRPROJ puedes elegir varios montajes y abrirlos como secuencias del mismo proyecto de Premiere con sus medios compartidos.
+- Las cápsulas se exportan como secuencias hijas editables. El video y audio vinculados comparten una secuencia hija y cada aparición mantiene su contenido y recorte.
+
+## 3.44.0
+
+- «Exportar a otro editor…» puede crear un proyecto nativo de Premiere Pro 24 (.prproj) con el montaje activo, sus pistas, cortes, recortes, vínculos de audio estéreo y marcadores.
+- El proyecto enlaza los medios locales. El XML sigue disponible para intercambiar parámetros editables, exportar subtítulos en SRT y preparar medios renderizados.
+
+## 3.43.0
+
+- La exportación XML para Premiere admite cápsulas anidadas como secuencias hijas editables. Cada aparición se exporta con su propio contenido y conserva el recorte y el vínculo de audio.
+- Puedes renderizar las cápsulas para conservar su apariencia. Prometheus guarda los pares vinculados en MOV ProRes 4444 con alfa y el audio independiente en WAV, junto al XML.
+
+## 3.42.0
+
+- Los anidados de Premiere se importan como cápsulas editables desde PRPROJ y XML. Cada aparición tiene sus propios recortes, pistas y clips internos.
+- El selector muestra en qué secuencias se usa cada hija. Puedes abrirla también como un montaje independiente.
+
+## 3.41.0
+
+- Al importar un PRPROJ o un XML de Premiere puedes elegir una, varias o todas sus secuencias. Cada una se abre como un montaje del mismo proyecto, con una bandeja de medios compartida.
+
+## 3.40.0
+
+- Proyecto agrupa «Importar de otro editor…» y «Exportar a otro editor…». La importación acepta XML de intercambio y proyectos nativos de Premiere Pro 24.
+- El XML intercambia posición, escala uniforme, rotación, opacidad, anclaje fijo y volumen fijo. Los fotogramas clave lineales de movimiento y opacidad se mantienen editables. Los ajustes que requieren revisión se indican al convertir.
+
+## 3.39.0
+
+- Lectura directa de proyectos .prproj de Premiere Pro 24, con selección de secuencia, cortes, pistas, audio vinculado, marcadores y reenlace de medios.
+
+## 3.38.0
+
+- El XML de intercambio puede llevar cápsulas MGT como medios ProRes con transparencia y transiciones de video o audio como tramos renderizados. Se incluyen en una carpeta junto al XML.
+
+## 3.37.0
+
+- Exportación de la secuencia activa a XML de intercambio para Premiere con medios, cortes, pistas, marcas y audio vinculado. Los subtítulos activos se pueden acompañar con un archivo SRT.
+
+## 3.36.0
+
+- La cápsula de audio permite silenciar y recuperar cada salida de forma independiente, separar el par en pistas o añadir un canal de origen en mono.
+
+## 3.35.0
+
+- Los pares estéreo de Premiere se importan como una cápsula cuando comparten cortes y vínculo. La asignación de los canales se conserva en la previsualización y la exportación.
+- Los controles de medio permiten elegir el origen de cada canal de salida de la cápsula.
+
+- Proyecto permite importar un montaje desde el XML de intercambio de Premiere. Conserva cortes, pistas, vínculos de audio y video y marcadores del montaje, con reenlace de los medios movidos.
+
+## 3.34.0
+
+- MCP permite cargar o reemplazar una imagen de un clip MGT con `mgt.set_image`. La evaluación comprueba el archivo y la aplicación lo copia a los recursos del proyecto.
+
+## 3.33.0
+
+- Básicos permite cargar, reemplazar y restablecer imágenes PNG, JPEG y WebP en los parámetros de un clip MGT. La imagen se guarda en los recursos del proyecto y conserva la animación de la plantilla.
+
+## 3.32.1
+
+- El selector de títulos y plantillas MGT muestra cada nombre en su familia tipográfica. También está disponible en los controles de subtítulos MGT.
+- `mgt.set_parameter` permite cambiar un parámetro `font` del clip y recuperar el valor de la plantilla.
+
+## 3.32.0
+
+- MCP ofrece `mgt_guide` para consultar en una sola llamada las reglas de creación MGT, los temas del encargo y los límites del motor elegido. La guía está disponible con el editor cerrado.
+
+## 3.31.0
+
+- Ajustes de prerenderización ofrece ProRes 4444 en MOV con canal alfa para el prerender manual y en reposo. H.264 sigue siendo el formato predeterminado.
+- La exportación MOV ProRes 4444 reutiliza los tramos compatibles sin volver a codificar el vídeo ni perder la transparencia.
+
+## 3.30.0
+
+- El prerender H.264 en reposo se puede desactivar desde sus ajustes. La espera base es de cinco segundos y aumenta con las ediciones seguidas. La edición, reproducción, exportación y análisis tienen prioridad.
+- El prerender automático y el manual procesan primero los tramos rojos y luego los amarillos punteados. El automático cubre el montaje activo. Enter usa el rango marcado, la selección o el montaje completo.
+
+## 3.29.0
+
+- Enter en la línea de tiempo prerenderiza los tramos pesados del rango o selección. La franja superior muestra los tramos pesados en rojo o verde y los sencillos en amarillo punteado o continuo.
+- La exportación MP4 H.264 reutiliza tramos compatibles ya verificados. Ajustes de prerenderización permite elegir resolución, codificador, bitrate y límite de disco.
+
+## 3.28.1
+
+- El navegador horizontal de la línea de tiempo vuelve a situarse debajo de las pistas.
+
+## 3.28.0
+
+- La cola de exportación conserva los trabajos y la revisión del montaje entre sesiones. Se puede preparar desde el diálogo de exportación o por MCP e iniciar cuando convenga.
+- Si un trabajo falla, la lista sigue con los siguientes. Los errores quedan pendientes de revisión y los clientes MCP conectados reciben un aviso por fallo.
+
+## 3.27.0
+
+- El imán alinea el inicio o el final de un B-roll al soltarlo desde Medios, con una guía sobre el corte o cabezal de referencia.
+- Los medios web se pueden reservar, mover y recortar mientras se descargan. La conexión mantiene la posición y el tramo que el material permite.
+- El navegador del montaje está debajo de la regla de tiempo.
+- La previsualización ofrece un modo Presentación a pantalla completa con reproducción, barra de posición y salida por Esc.
+
+## 3.26.0
+
+- La herramienta Texto permite escribir y editar en la previsualización. Un doble clic en un título de la línea de tiempo con la herramienta activa abre su texto directamente.
+- Controles de medio ofrece una lista de fuentes instaladas con búsqueda y muestras en cada tipografía.
+- Los colores sólidos se crean en la bandeja de medios y se pueden colocar, recortar, editar y exportar desde el montaje.
+
+## 3.25.0
+
+- Las disolvencias pueden repetir los fotogramas de borde cuando no hay suficiente material de origen. La transición se señala en la línea de tiempo y el corte mantiene su posición.
+- Las minipistas de video admiten transiciones internas. Los cortes conservan sus transiciones al anidar y desanidar, y las transiciones internas también se componen con las del montaje principal.
+
+## 3.24.2
+
+- Al rodar un corte de video, los cortes de audio vinculados y alineados se mueven juntos. La previsualización y el cambio comparten los límites de origen, transiciones y pistas bloqueadas.
+
+## 3.24.1
+
+- Hacer clic en la regla devuelve el foco a la línea de tiempo para avanzar o retroceder con las flechas.
+- El tirador de Roll Edit resalta el corte y comparte una sola zona de dibujo y detección del puntero.
+- Velocidad/Duración sigue disponible para el clip señalado y sus medios vinculados. El menú de transición permite elegir el lado del corte.
+- Copiar fotograma ofrece una imagen al portapapeles de Windows. El nombre sugerido al guardar incluye proyecto, montaje y código de tiempo.
+- La prueba de humo MCP comprueba el runtime, el rango de exportación y el MP4 con FFprobe; la espera de inicio tolera arranques lentos y detecta el cierre del editor.
 
 ## 3.24.0 | .NET 10 LTS
 

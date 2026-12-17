@@ -15,9 +15,11 @@ public sealed record ClipLocation(Clip Clip, Track Track, IReadOnlyList<Clip> Si
 public static class ProjectClipLookup
 {
     public static ClipLocation? Find(Project project, string? clipId, double sequenceTime,
+        string? nestedRootId = null) => Find(project.ActiveSequence, clipId, sequenceTime, nestedRootId);
+
+    public static ClipLocation? Find(Sequence? sequence, string? clipId, double sequenceTime,
         string? nestedRootId = null)
     {
-        var sequence = project.ActiveSequence;
         if (sequence == null || clipId == null) return null;
         ClipLocation? Visit(IReadOnlyList<Clip> clips, IReadOnlyList<Track> tracks,
             IReadOnlyList<LinkGroup> links, double time, double rate, double offset, int depth)

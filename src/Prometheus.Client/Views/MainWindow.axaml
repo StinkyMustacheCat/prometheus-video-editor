@@ -11,7 +11,8 @@
         Background="{StaticResource BackgroundPureBlackBrush}"
         Foreground="{StaticResource TextPrimaryBrush}">
 
-    <Grid RowDefinitions="Auto,*,24" Background="{StaticResource BackgroundPureBlackBrush}">
+    <Grid>
+    <Grid Name="EditorSurface" RowDefinitions="Auto,*,24" Background="{StaticResource BackgroundPureBlackBrush}">
         <!-- BARRA SUPERIOR (LOGO IZQUIERDA | NOTCH CÁPSULA CENTRO | DISEÑOS DERECHA) -->
         <Border Grid.Row="0" Background="{StaticResource BackgroundPureBlackBrush}" Padding="16,3,16,2">
             <Grid ColumnDefinitions="Auto,*,Auto">
@@ -35,7 +36,11 @@
                                 <Separator />
                                 <MenuItem Name="MenuSaveProject" Header="Guardar (Ctrl+S)" />
                                 <MenuItem Name="MenuSaveProjectAs" Header="Guardar como... (Ctrl+Shift+S)" />
-                                <MenuItem Name="MenuExportProject" Header="Exportar montaje a MP4…" />
+                                <MenuItem Name="MenuExportProject" Header="Exportar montaje…" />
+                                <MenuItem Name="MenuExportQueue" Header="Cola de exportación…" />
+                                <Separator />
+                                <MenuItem Name="MenuImportFromEditor" Header="Importar de otro editor…" />
+                                <MenuItem Name="MenuExportToEditor" Header="Exportar a otro editor…" />
                                 <Separator />
                                 <MenuItem Name="MenuUndo" Header="Deshacer (Ctrl+Z)" />
                                 <MenuItem Name="MenuRedo" Header="Rehacer (Ctrl+Shift+Z)" />
@@ -49,6 +54,8 @@
                                 <MenuItem Name="MenuKeyboardShortcuts" Header="Atajos de teclado…" />
                                 <MenuItem Name="MenuWebDownloads" Header="Descargas web…" />
                                 <MenuItem Name="MenuPreviewSettings" Header="Previsualización y montaje…" />
+                                <MenuItem Name="MenuPrerenderSettings" Header="Ajustes de prerenderización…" />
+                                <MenuItem Name="MenuStorageCleanup" Header="Almacenamiento y limpieza…" />
                                 <MenuItem Name="MenuProcessingSettings" Header="Procesamiento…" />
                                 <Separator />
                                 <MenuItem Name="MenuAbout" Header="Acerca de Prometheus y licencias…" />
@@ -131,5 +138,22 @@
                 </StackPanel>
             </Grid>
         </Border>
+    </Grid>
+    <Grid Name="PresentationSurface" Background="Black" Focusable="True"
+          IsVisible="False" KeyboardNavigation.TabNavigation="Cycle">
+        <Grid Name="PresentationViewport" />
+        <Border Name="PresentationControls" VerticalAlignment="Bottom" Padding="22,12"
+                Background="#DA161616">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                <Button Name="PresentationPlay" Grid.Column="0" Classes="nle-btn" MinWidth="96" Content="Reproducir" />
+                <Slider Name="PresentationPosition" Grid.Column="1" Minimum="0" Margin="16,0" VerticalAlignment="Center"
+                        AutomationProperties.Name="Posición de reproducción" />
+                <TextBlock Name="PresentationTime" Grid.Column="2" VerticalAlignment="Center"
+                           FontFamily="Consolas, monospace" />
+                <Button Name="PresentationExit" Grid.Column="3" Classes="nle-btn" Margin="16,0,0,0" Content="Salir de pantalla completa"
+                        ToolTip.Tip="Esc" />
+            </Grid>
+        </Border>
+    </Grid>
     </Grid>
 </Window>

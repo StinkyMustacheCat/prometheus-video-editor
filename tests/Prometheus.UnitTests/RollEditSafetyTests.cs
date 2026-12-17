@@ -201,6 +201,100 @@ public class RollEditSafetyTests
         Assert.Null(RollEditOperations.Prepare(project, seq, left.Id, right.Id, double.NaN));
     }
 
+    [Theory]
+    [InlineData(0, 2.5)]
+    [InlineData(6, 3.5)]
+    public void VideoRollMovesAllAlignedLinkedAudioAndHonorsTheTightestTransition(double requested, double expected)
+    {
+        var project = ProjectStore.CreateNew();
+        var sequence = project.ActiveSequence!;
+        sequence.Fps = new Rational(30, 1);
+        var video = sequence.Tracks.Single(track => track.Name == "V1");
+        var left = Add(project, video, 0, 1, 3, 9);
+        var right = Add(project, video, 3, 2, 3, 9);
+        var dissolve = VideoTransitionOperations.Apply(project, left.Id, right.Id, VideoTransitionOperations.Dissolve, 12);
+        var (audioLeft, audioRight) = AddLinkedAudio(project, left, right, "A1", .75, 4.75);
+        var crossfade = AudioTransitionOperations.Apply(project, AudioTransitionOperations.Crossfade, audioLeft.Id, audioRight.Id, .5);
+        var (secondLeft, secondRight) = AddLinkedAudio(project, left, right, "A2", 2, 9);
+        var undo = new UndoRedoManager(project);
+
+        var baseline = ProjectStore.Serialize(project);
+        var preview = RollEditOperations.Prepare(project, sequence, left.Id, right.Id, requested);
+        Assert.NotNull(preview);
+        Assert.True(preview.Limited);
+        Assert.Equal(3, preview.Cuts.Count);
+        Assert.All(preview.Cuts, cut => Assert.Equal(expected, cut.Seconds, 6));
+        Assert.Equal(baseline, ProjectStore.Serialize(project));
+
+        undo.Commit(p => Assert.True(RollEditOperations.Apply(p, p.ActiveSequence!, left.Id, right.Id, requested)), "Rodillo");
+        var edited = undo.CurrentProject.ActiveSequence!;
+        foreach (var (outgoing, incoming) in new[] { (left, right), (audioLeft, audioRight), (secondLeft, secondRight) })
+        {
+            var newLeft = edited.Clips.Single(c => c.Id == outgoing.Id);
+            var newRight = edited.Clips.Single(c => c.Id == incoming.Id);
+            Assert.Equal(Rational.Time(expected), newRight.TimelineStart);
+            Assert.Equal(expected, newLeft.EndSeconds, 6);
+            Assert.Equal(6, newRight.EndSeconds, 6);
+            Assert.Equal(incoming.SourceIn.Seconds + expected - 3, newRight.SourceIn.Seconds, 6);
+        }
+        Assert.Equal(12, edited.VideoTransitions.Single(t => t.Id == dissolve.Id).DurationFrames);
+        Assert.Equal(.5, edited.AudioTransitions.Single(t => t.Id == crossfade.Id).DurationSeconds, 6);
+        Assert.True(undo.Undo());
+        Assert.All(undo.CurrentProject.ActiveSequence!.Clips.Where(c => c.Id == right.Id || c.Id == audioRight.Id || c.Id == secondRight.Id),
+            clip => Assert.Equal(Rational.Time(3), clip.TimelineStart));
+    }
+
+    [Fact]
+    public void VideoRollLeavesAllClipsInPlaceWhenAlignedLinkedAudioIsLocked()
+    {
+        var project = ProjectStore.CreateNew();
+        var sequence = project.ActiveSequence!;
+        var track = sequence.Tracks.Single(t => t.Name == "V1");
+        var left = Add(project, track, 0, 1, 3, 9);
+        var right = Add(project, track, 3, 2, 3, 9);
+        AddLinkedAudio(project, left, right, "A1", 2, 9);
+        sequence.Tracks.Single(t => t.Name == "A1").Locked = true;
+
+        var baseline = ProjectStore.Serialize(project);
+        Assert.Null(RollEditOperations.Prepare(project, sequence, left.Id, right.Id, 3.5));
+        Assert.False(RollEditOperations.Apply(project, sequence, left.Id, right.Id, 3.5));
+        Assert.Equal(baseline, ProjectStore.Serialize(project));
+    }
+
+    [Fact]
+    public void VideoRollKeepsAnOffsetLinkedAudioCutAtItsOwnEditPoint()
+    {
+        var project = ProjectStore.CreateNew();
+        var sequence = project.ActiveSequence!;
+        var track = sequence.Tracks.Single(t => t.Name == "V1");
+        var left = Add(project, track, 0, 1, 3, 9);
+        var right = Add(project, track, 3, 2, 3, 9);
+        var (audioLeft, audioRight) = AddLinkedAudio(project, left, right, "A1", 2, 9);
+        audioLeft.Duration = Rational.Time(2.75);
+        audioRight.TimelineStart = Rational.Time(2.75);
+
+        Assert.True(RollEditOperations.Apply(project, sequence, left.Id, right.Id, 3.5));
+        Assert.Equal(Rational.Time(3.5), right.TimelineStart);
+        Assert.Equal(Rational.Time(2.75), audioRight.TimelineStart);
+        Assert.Equal(2.75, audioLeft.EndSeconds, 6);
+    }
+
+    private static (Clip Left, Clip Right) AddLinkedAudio(Project project,
+        Clip left, Clip right, string trackName, double rightSourceIn, double leftSourceDuration)
+    {
+        var sequence = project.ActiveSequence!;
+        var track = sequence.Tracks.Single(t => t.Name == trackName);
+        var audioLeft = Add(project, track, 0, 1, 3, leftSourceDuration);
+        var audioRight = Add(project, track, 3, rightSourceIn, 3, 9);
+        foreach (var (video, audio) in new[] { (left, audioLeft), (right, audioRight) })
+        {
+            var group = sequence.LinkGroups.FirstOrDefault(g => g.ClipIds.Contains(video.Id));
+            if (group == null) sequence.LinkGroups.Add(new LinkGroup { ClipIds = [video.Id, audio.Id] });
+            else group.ClipIds.Add(audio.Id);
+        }
+        return (audioLeft, audioRight);
+    }
+
     internal static Clip Add(Project project, Track track, double at, double sourceIn, double duration, double sourceDuration, double speed = 1)
     {
         var stream = new StreamInfo { Id = Guid.NewGuid().ToString("N"), Kind = track.Kind, Duration = Rational.Time(sourceDuration) };

@@ -1,7 +1,9 @@
 using System;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Prometheus.Core.Primitives;
+using Prometheus.Core.Timeline;
 
 namespace Prometheus.Core.Model;
 
@@ -70,6 +72,35 @@ public sealed class TextOverlay
 
 public static class GeneratedText
 {
+    public static void UpdateClip(Project project, Clip clip, TextOverlay text)
+    {
+        text.Validate();
+        var asset = project.Assets.FirstOrDefault(item => item.Id == clip.AssetId && item.TextOverlay != null)
+            ?? throw new InvalidOperationException("El clip ya no contiene texto editable.");
+        if (JsonSerializer.Serialize(asset.TextOverlay) == JsonSerializer.Serialize(text)) return;
+        if (NestedMediaOperations.FindAssetOccurrences(project, asset.Id).Count > 1)
+        {
+            asset = JsonSerializer.Deserialize<Asset>(JsonSerializer.Serialize(asset))!;
+            asset.Id = Guid.NewGuid().ToString("N");
+            asset.Source.Uri = "text:" + asset.Id;
+            asset.Streams.ForEach(stream => stream.Id = Guid.NewGuid().ToString("N"));
+            project.Assets.Add(asset);
+            clip.AssetId = asset.Id;
+            clip.StreamId = asset.Streams[0].Id;
+        }
+        asset.TextOverlay = text;
+        asset.Name = clip.Name = DisplayName(text);
+    }
+
+    public static TextOverlay WithContent(TextOverlay current, string content) =>
+        new()
+        {
+            Content = content, Kind = current.Kind, FontFamily = current.FontFamily, FontSize = current.FontSize,
+            Color = current.Color, OutlineColor = current.OutlineColor, OutlinePixels = current.OutlinePixels,
+            ShadowOpacity = current.ShadowOpacity, Alignment = current.Alignment,
+            PositionX = current.PositionX, PositionY = current.PositionY, BoxWidth = current.BoxWidth
+        };
+
     public static Asset CreateAsset(string content, string kind, int width, int height)
     {
         var id = Guid.NewGuid().ToString("N");

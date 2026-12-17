@@ -22,6 +22,7 @@ internal static class MgtProjectScenePage
             (()=>{
               'use strict';
               __SUBTITLE_CONTEXT__
+              __IMPORTED_IMAGES__
               const project=__SOURCE__,state=project.snapshot.state;
               const root=document.getElementById('mgt-root'),title=document.getElementById('mgt-base-title');
               root.style.backgroundColor=state.background;
@@ -75,7 +76,8 @@ internal static class MgtProjectScenePage
                     .map(([key,value])=>[key.slice(prefix.length),value]));
                   const params={...defaults,...(clip.params??{}),...selected};
                   for(const node of clipRoot.querySelectorAll('img[data-mgt-image]')){
-                    const image=images[params[node.getAttribute('data-mgt-image')]];
+                    const id=params[node.getAttribute('data-mgt-image')];
+                    const image=importedImages[id]??images[id];
                     node.style.display=image?'':'none';
                     if(image&&node.src!==image.src)node.src=image.src;
                   }
@@ -84,7 +86,7 @@ internal static class MgtProjectScenePage
                     time:sourceFrame/fps,duration,progress:sourceFrame/Math.max(1,localCount-1),seed,
                     editingStop:null,random(index){let n=((seed>>>0)^Math.imul((index>>>0)+1,0x9e3779b1))>>>0;
                       n=Math.imul(n^(n>>>16),0x21f0aaad);n=Math.imul(n^(n>>>15),0x735a2d97);
-                      return ((n^(n>>>15))>>>0)/4294967296;},image(id){return images[id]??null;}};
+                    return ((n^(n>>>15))>>>0)/4294967296;},image(id){return importedImages[id]??images[id]??null;}};
                   draw(ctx);
                 }
                 for(const animation of document.getAnimations()){animation.pause();animation.currentTime=frame*1000/timelineFps;}
@@ -103,6 +105,7 @@ internal static class MgtProjectScenePage
                .Replace("__SCALE_X__", ((double)width / designWidth).ToString("R", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
                .Replace("__SCALE_Y__", ((double)height / designHeight).ToString("R", System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal)
                .Replace("__SUBTITLE_CONTEXT__", MgtScenePage.SubtitleContext, StringComparison.Ordinal)
+               .Replace("__IMPORTED_IMAGES__", MgtScenePage.ImportedImages, StringComparison.Ordinal)
                .Replace("__SOURCE__", embedded, StringComparison.Ordinal);
     }
 }

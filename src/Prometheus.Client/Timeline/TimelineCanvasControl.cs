@@ -36,8 +36,11 @@ public partial class TimelineCanvasControl : Control
     private static readonly IBrush ShortTailBrush = new SolidColorBrush(Color.Parse("#33DE3934"));
     private static readonly Pen ShortTailPen = new Pen(new SolidColorBrush(Color.Parse("#DE3934")), 1);
 
-    private static readonly IBrush RollPieBrush = new SolidColorBrush(Color.Parse("#C0834E"));
-    private static readonly IBrush RollPieHoverBrush = new SolidColorBrush(Color.Parse("#FF8A00"));
+    private static readonly IBrush RollHandleBrush = new SolidColorBrush(Color.Parse("#935A35"));
+    private static readonly IBrush RollHandleHoverBrush = new SolidColorBrush(Color.Parse("#FF8A00"));
+    private static readonly Pen RollHandleOutline = new(Brushes.Black, 1);
+    private static readonly Pen RollHandleIcon = new(Brushes.White, 1.2);
+    private static readonly Pen RollCutGuide = new(RollHandleHoverBrush, 2);
     private static readonly IBrush RangeCutFillBrush = new SolidColorBrush(Color.Parse("#38DE3934"));
     private static readonly Pen RangeCutStrokePen = new Pen(new SolidColorBrush(Color.Parse("#DE3934")), 1.5, DashStyle.Dash);
     private static readonly Pen LockedBarPen = new Pen(new SolidColorBrush(Color.Parse("#1B1B1B")), 2);
@@ -90,7 +93,7 @@ public partial class TimelineCanvasControl : Control
     private double? _previewTrimStart;
     private double? _previewTrimDuration;
     private double? _previewTrimSourceIn;
-    private double? _previewRollCut;
+    private RollEditOperations.Plan? _previewRoll;
     private SnapResult _currentSnap;
     private Rect _marqueeRect;
 
@@ -123,9 +126,11 @@ public partial class TimelineCanvasControl : Control
     private string? _dragTargetTrackId;
     private string? _autoCreateTrackKind;
     private string? _externalNewTrackKind;
+    private double? _externalSnapGuide;
     private double _newTrackPointerY;
 
     public event Action<double>? PlayheadMoved;
+    public event Action<string>? TextClipEditRequested;
     public event Action<double?>? PointerHoveredXChanged;
     public event Action<Action<Project>, string>? CommitRequested;
     public event Action? SelectionChanged;
@@ -148,6 +153,31 @@ public partial class TimelineCanvasControl : Control
         if (_externalNewTrackKind == kind && Math.Abs(_newTrackPointerY - y) < 0.5) return;
         _externalNewTrackKind = kind;
         _newTrackPointerY = y;
+        InvalidateVisual();
+    }
+
+    public double SnapExternalDrop(double position, string? trackId, double offset, double? duration, bool showGuide)
+    {
+        var result = default(SnapResult);
+        if (_isSnappingEnabled && _sequence != null)
+        {
+            var start = position + offset;
+            var filter = SnapFilter(trackId);
+            result = duration is > 0
+                ? SnappingEngine.SnapClip(start, duration.Value, _sequence, _playheadSeconds,
+                    _zoomPixelsPerSecond, includeClip: filter, includeLockedTracks: true)
+                : SnappingEngine.Snap(start, _sequence, _playheadSeconds, _zoomPixelsPerSecond,
+                    includeClip: filter, includeLockedTracks: true);
+        }
+        var snapped = result.IsSnapped && result.SnappedTime >= offset;
+        if (showGuide) SetExternalSnapGuide(snapped ? result.GuideTime : null);
+        return snapped ? result.SnappedTime - offset : position;
+    }
+
+    public void SetExternalSnapGuide(double? time)
+    {
+        if (_externalSnapGuide == time) return;
+        _externalSnapGuide = time;
         InvalidateVisual();
     }
 
@@ -350,9 +380,9 @@ public partial class TimelineCanvasControl : Control
         }
 
         // 8. Línea de Snapping magnético
-        if (_currentSnap.IsSnapped)
+        if ((_externalSnapGuide ?? (_currentSnap.IsSnapped ? _currentSnap.GuideTime : (double?)null)) is { } guideTime)
         {
-            double snapX = TimeToPixels(_currentSnap.SnappedTime);
+            double snapX = TimeToPixels(guideTime);
             if (snapX >= 0 && snapX <= bounds.Width)
             {
                 context.DrawLine(new Pen(SnapGuideBrush, 1.5, DashStyle.Dash), new Point(snapX, 0), new Point(snapX, bounds.Height));
@@ -501,13 +531,13 @@ public partial class TimelineCanvasControl : Control
                 if (_isTrimmingLeft) previewStart += delta;
                 previewDuration = Math.Max(1.0 / Math.Max(1, _sequence.Fps.Seconds), previewDuration + (_isTrimmingLeft ? -delta : delta));
             }
-            if (_isRolling && _previewRollCut.HasValue)
+            if (_previewRoll?.Cuts.FirstOrDefault(c => c.LeftClipId == clip.Id || c.RightClipId == clip.Id) is { } roll)
             {
-                if (clip.Id == _activeRollLeftId) previewDuration = _previewRollCut.Value - previewStart;
-                else if (clip.Id == _activeRollRightId)
+                if (clip.Id == roll.LeftClipId) previewDuration = roll.Seconds - previewStart;
+                else
                 {
-                    previewDuration += previewStart - _previewRollCut.Value;
-                    previewStart = _previewRollCut.Value;
+                    previewDuration += previewStart - roll.Seconds;
+                    previewStart = roll.Seconds;
                 }
             }
             double clipX = TimeToPixels(previewStart);
@@ -644,13 +674,16 @@ public partial class TimelineCanvasControl : Control
     }
 
     private const double MinimumRollWidth = 20;
+    private const double RollHandleHalfWidth = 9;
     private bool CanShowRoll(Clip left, Clip right) =>
         Math.Min(left.Duration.Seconds, right.Duration.Seconds) * _zoomPixelsPerSecond >= MinimumRollWidth;
 
+    private Rect RollHandleBounds(Track track, double trackY, double cutX) =>
+        new(cutX - RollHandleHalfWidth, trackY + TrackBaseHeight(track) - 15, RollHandleHalfWidth * 2, 14);
+
     private void DrawRollEditHandles(DrawingContext context, List<Track> videoTracks, List<Track> audioTracks)
     {
-        if (_sequence == null) return;
-        double radius = 7.0;
+        if (_sequence == null || (EffectiveTool != TimelineTool.Selection && !_isRolling)) return;
 
         foreach (var track in _sequence.Tracks)
         {
@@ -659,8 +692,8 @@ public partial class TimelineCanvasControl : Control
             if (trackY + TrackHeight(track) <= TrackViewport(track.Kind).Top || trackY >= TrackViewport(track.Kind).Bottom) continue;
             using var viewportScope = context.PushClip(TrackViewport(track.Kind));
 
-            var nearStart = PixelsToTime(-radius);
-            var nearEnd = PixelsToTime(Bounds.Width + radius);
+            var nearStart = PixelsToTime(-RollHandleHalfWidth);
+            var nearEnd = PixelsToTime(Bounds.Width + RollHandleHalfWidth);
             var candidates = _isDraggingClip && !_isAltDuplicating ? _sequence.Clips :
                 GetDrawingData().VisibleClips(track.Id, nearStart, nearEnd);
             var trackClips = candidates
@@ -677,32 +710,30 @@ public partial class TimelineCanvasControl : Control
             {
                 var left = trackClips[i];
                 var right = trackClips[i + 1];
-                if (!CanShowRoll(left.Clip, right.Clip) ||
+                var active = _previewRoll?.Cuts.FirstOrDefault(c => c.LeftClipId == left.Clip.Id && c.RightClipId == right.Clip.Id);
+                if ((active == null && !CanShowRoll(left.Clip, right.Clip)) ||
                     Math.Abs(left.Start + left.Clip.Duration.Seconds - right.Start) > 0.001)
                     continue;
 
-                double cutTime = _isRolling && left.Clip.Id == _activeRollLeftId && right.Clip.Id == _activeRollRightId
-                    ? _previewRollCut ?? left.Start + left.Clip.Duration.Seconds : left.Start + left.Clip.Duration.Seconds;
+                double cutTime = active?.Seconds ?? left.Start + left.Clip.Duration.Seconds;
                 double cutX = TimeToPixels(cutTime);
                 if (cutX < 0 || cutX > Bounds.Width) continue;
 
                 bool isHovered = (string.Equals(_hoverRollLeftId, left.Clip.Id) && string.Equals(_hoverRollRightId, right.Clip.Id)) ||
-                                 (_isRolling && string.Equals(_activeRollLeftId, left.Clip.Id));
+                                 active != null;
 
-                double bottomY = trackY + TrackBaseHeight(track) - 2;
-
-                var geometry = new StreamGeometry();
-                using (var ctx = geometry.Open())
-                {
-                    ctx.BeginFigure(new Point(cutX - radius, bottomY), isFilled: true);
-                    ctx.ArcTo(new Point(cutX + radius, bottomY), new Size(radius, radius), 0, false, SweepDirection.Clockwise);
-                    ctx.EndFigure(isClosed: true);
-                }
-
-                var brush = isHovered ? RollPieHoverBrush : RollPieBrush;
-                var pen = isHovered ? new Pen(Brushes.White, 1.5) : new Pen(new SolidColorBrush(Color.Parse("#442F2824")), 1);
-
-                context.DrawGeometry(brush, pen, geometry);
+                var handle = RollHandleBounds(track, trackY, cutX);
+                if (isHovered)
+                    context.DrawLine(RollCutGuide, new Point(cutX, trackY), new Point(cutX, handle.Bottom));
+                context.DrawRectangle(isHovered ? RollHandleHoverBrush : RollHandleBrush,
+                    RollHandleOutline, handle, 3);
+                var y = handle.Center.Y;
+                context.DrawLine(RollHandleIcon, new Point(cutX, y - 4), new Point(cutX, y + 4));
+                context.DrawLine(RollHandleIcon, new Point(cutX - 7, y), new Point(cutX + 7, y));
+                context.DrawLine(RollHandleIcon, new Point(cutX - 7, y), new Point(cutX - 4, y - 3));
+                context.DrawLine(RollHandleIcon, new Point(cutX - 7, y), new Point(cutX - 4, y + 3));
+                context.DrawLine(RollHandleIcon, new Point(cutX + 7, y), new Point(cutX + 4, y - 3));
+                context.DrawLine(RollHandleIcon, new Point(cutX + 7, y), new Point(cutX + 4, y + 3));
             }
         }
     }

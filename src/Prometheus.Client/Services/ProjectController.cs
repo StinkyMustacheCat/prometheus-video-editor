@@ -33,12 +33,16 @@ public partial class ProjectController
     public UndoRedoManager UndoRedo => _undoRedoManager;
     public PlaybackTransport Transport { get; }
     internal HeavyAnalysisWork AnalysisWork { get; }
+    internal ExportQueueService ExportQueue { get; }
+    internal PrerenderController Prerender { get; }
     public Project CurrentProject => _undoRedoManager.CurrentProject;
     public string? CurrentProjectPath => _currentProjectPath;
     public string? ResourceProjectPath => _resourceProjectPath ?? _currentProjectPath;
     public bool IsDirty => _undoRedoManager.IsDirty;
 
-    private static readonly string ClientVersion = typeof(ProjectController).Assembly.GetName().Version!.ToString(3);
+    internal static readonly string ClientVersion = (Attribute.GetCustomAttribute(typeof(ProjectController).Assembly,
+        typeof(System.Reflection.AssemblyInformationalVersionAttribute)) as System.Reflection.AssemblyInformationalVersionAttribute)
+        ?.InformationalVersion.Split('+')[0] ?? typeof(ProjectController).Assembly.GetName().Version!.ToString(3);
 
     public string WindowTitle =>
         $"{CurrentProject.Name}{(IsDirty ? "*" : "")} - Prometheus {ClientVersion}";
@@ -61,13 +65,16 @@ public partial class ProjectController
     }
 
     public event Action<string>? TitleCreated;
+    public event Action<string>? TitleEditRequested;
 
-    public void CreateTitle(TitleBox box, double atSeconds)
+    public void RequestTitleEdit(string clipId) => TitleEditRequested?.Invoke(clipId);
+
+    public void CreateTitle(TitleBox box, double atSeconds, string content = "Nuevo texto")
     {
         Clip? clip = null;
         try
         {
-            UndoRedo.Commit(project => clip = TitlePlacement.Add(project, atSeconds, box), "Crear texto");
+            UndoRedo.Commit(project => clip = TitlePlacement.Add(project, atSeconds, box, content), "Crear texto");
         }
         catch (Exception error) when (error is InvalidOperationException or ArgumentException)
         {
@@ -77,7 +84,7 @@ public partial class ProjectController
         if (clip == null) return;
         SetSelectedClip(clip.Id);
         TitleCreated?.Invoke(clip.Id);
-        ReportStatus("Texto creado · edita su contenido en Controles de medio");
+        ReportStatus("Texto creado");
     }
     public string? SelectedMaskId { get; private set; }
     public void SelectMask(string? id)
@@ -225,6 +232,8 @@ public partial class ProjectController
         _lastAudioPlan = AudioMixPlan.Create(initialProj, 0);
         Transport = new PlaybackTransport(() => CurrentProject);
         AnalysisWork = new HeavyAnalysisWork(ownerWindow, Transport);
+        ExportQueue = new ExportQueueService(this);
+        Prerender = new PrerenderController(this);
         Transport.AudioError += message =>
         {
             var projectId = CurrentProject.Id;
@@ -450,6 +459,7 @@ public partial class ProjectController
         try
         {
             CopyLutResources(snapshot, ResourceProjectPath, full);
+            MgtImageStore.CopyReferenced(snapshot, ResourceProjectPath, full);
             SamMaskTrackStore.CopyReferenced(snapshot, ResourceProjectPath, full);
             ProjectStore.SaveTransactional(snapshot, full);
         }
@@ -459,6 +469,7 @@ public partial class ProjectController
             throw;
         }
         _projectStateVersion++;
+        MgtImageStore.Open(snapshot, full);
         CurrentProject.Name = snapshot.Name;
         CurrentProject.EffectResources = snapshot.EffectResources;
         CurrentProject.Assets = snapshot.Assets;
@@ -510,6 +521,7 @@ public partial class ProjectController
             var autosavePath = _recoveries.FileFor(recovery.Id, _recoverySessionId);
             ProjectRecoveryStore.ResolveRelativeMedia(recovery, ResourceProjectPath);
             CopyLutResources(recovery, ResourceProjectPath, autosavePath);
+            MgtImageStore.CopyReferenced(recovery, ResourceProjectPath, autosavePath);
             SamMaskTrackStore.CopyReferenced(recovery, ResourceProjectPath, autosavePath);
             _recoveries.Save(recovery, _currentProjectPath, _recoverySessionId);
             if (!_loggedAutosave)
@@ -527,7 +539,7 @@ public partial class ProjectController
         }
     }
 
-    private static void CopyLutResources(Project project, string? sourceProjectPath, string targetProjectPath)
+    internal static void CopyLutResources(Project project, string? sourceProjectPath, string targetProjectPath)
     {
         foreach (var resource in project.EffectResources.Where(r => r.Kind == "lut3d" && !string.IsNullOrWhiteSpace(r.Uri)))
         {

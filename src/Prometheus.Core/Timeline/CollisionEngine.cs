@@ -394,14 +394,19 @@ public static class CollisionEngine
             delta = (left.AvailableSourceDurationSeconds.Value - left.SourceIn.Seconds) / left.Speed.Seconds - left.Duration.Seconds;
         }
 
+        ApplyRollEditDelta(left, right, delta, minDuration, isStill?.Invoke(right) == true);
+        return true;
+    }
+
+    internal static void ApplyRollEditDelta(Clip left, Clip right, double delta, double minDuration, bool rightStill)
+    {
         left.Duration = Rational.Time(Math.Max(minDuration, left.Duration.Seconds + delta));
         right.TimelineStart = Rational.Time(left.EndSeconds);
-        right.SourceIn = Rational.Time(isStill?.Invoke(right) == true && right.CaptionWords == null ? 0 :
+        right.SourceIn = Rational.Time(rightStill && right.CaptionWords == null ? 0 :
             TranscriptOperations.ClampCaptionSourceIn(right, right.SourceIn.Seconds + delta * right.Speed.Seconds));
         KeyframeAnimation.ShiftForLeftTrim(right, delta);
         right.Duration = Rational.Time(Math.Max(minDuration, right.Duration.Seconds - delta));
 
-        return true;
     }
 
     /// <summary>

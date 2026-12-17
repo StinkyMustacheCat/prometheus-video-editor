@@ -51,6 +51,17 @@ public partial class PropertiesPanelView : UserControl
         BasicsTab.Click += (_, _) => SetSection("basics");
         VisualTab.Click += (_, _) => SetSection("visual");
         AudioTab.Click += (_, _) => SetSection("audio");
+        AudioLeftSource.SelectionChanged += (_, _) => ChangeAudioChannels(reset: false);
+        AudioRightSource.SelectionChanged += (_, _) => ChangeAudioChannels(reset: false);
+        AudioChannelReset.Click += (_, _) => ChangeAudioChannels(reset: true);
+        AudioMuteLeft.IsCheckedChanged += (_, _) => ChangeAudioChannels(reset: false);
+        AudioMuteRight.IsCheckedChanged += (_, _) => ChangeAudioChannels(reset: false);
+        AudioExtraSource.SelectionChanged += (_, _) => AudioAddSource.IsEnabled = AudioExtraSource.SelectedItem is ExtraAudioChannel;
+        AudioSplitOutputs.Click += (_, _) => SeparateAudioChannel(null);
+        AudioAddSource.Click += (_, _) =>
+        {
+            if (AudioExtraSource.SelectedItem is ExtraAudioChannel source) SeparateAudioChannel(source.Index);
+        };
         InitializeSectionTabs();
         ResetPositionButton.Click += (_, _) =>
         {
@@ -754,6 +765,7 @@ public partial class PropertiesPanelView : UserControl
             ClipBlendModeBox.SelectedIndex = ClipBlendModes.GpuId(visual.BlendMode);
             GainSlider.Value = audio?.GainDb ?? 0;
             BalanceSlider.Value = audio?.Balance ?? 0;
+            RefreshAudioChannels(audio);
             var effect = clip == null ? null : BasicColorEffect.Find(clip);
             var color = clip == null ? BasicColorSettings.Neutral : BasicColorEffect.ReadStored(clip);
             BasicColorToggle.IsChecked = effect?.Enabled == true;
@@ -791,6 +803,84 @@ public partial class PropertiesPanelView : UserControl
         RefreshTransitionControls();
         RefreshKeyframeValues(clip);
         if (_keyframeDrawerOpen) RefreshKeyframeRows();
+    }
+
+    private void RefreshAudioChannels(Clip? audio)
+    {
+        var stream = _controller?.CurrentProject.Assets.FirstOrDefault(asset => asset.Id == audio?.AssetId)?
+            .Streams.FirstOrDefault(stream => stream.Id == audio?.StreamId && stream.Kind == "audio");
+        AudioChannelControls.IsVisible = stream?.Channels is > 0 && audio?.NestedContent == null;
+        if (!AudioChannelControls.IsVisible || stream?.Channels is not { } count) return;
+
+        var labels = new[] { "Silencio" }.Concat(Enumerable.Range(1, count).Select(channel => count == 2
+            ? channel == 1 ? "Canal 1 (L)" : "Canal 2 (R)"
+            : $"Canal {channel}")).ToArray();
+        AudioLeftSource.ItemsSource = AudioRightSource.ItemsSource = labels;
+        int Index(int? channel) => channel >= 0 && channel < count ? channel.Value + 1 : 0;
+        var selection = audio?.AudioChannelRouting ?? AudioChannelRouting.Original(count);
+        AudioLeftSource.SelectedIndex = Index(selection.Left);
+        AudioRightSource.SelectedIndex = Index(selection.Right);
+        AudioMuteLeft.IsChecked = selection.MuteLeft;
+        AudioMuteRight.IsChecked = selection.MuteRight;
+        AudioMuteLeft.IsEnabled = Index(selection.Left) > 0;
+        AudioMuteRight.IsEnabled = Index(selection.Right) > 0;
+        AudioChannelReset.IsEnabled = audio?.AudioChannelRouting != null;
+        var sequence = _controller?.CurrentProject.ActiveSequence;
+        var track = sequence?.Tracks.FirstOrDefault(track => track.Id == audio?.TrackId);
+        var canUseTracks = _selectedNestedRootId == null && track is { Locked: false };
+        AudioSplitOutputs.IsVisible = canUseTracks;
+        AudioSplitOutputs.IsEnabled = Index(selection.Left) > 0 && Index(selection.Right) > 0 && selection.Left != selection.Right;
+        AudioExtraChannel.IsVisible = canUseTracks && count > 2;
+        AudioExtraSource.ItemsSource = Enumerable.Range(0, count)
+            .Where(index => index != selection.Left && index != selection.Right)
+            .Select(index => new ExtraAudioChannel(index)).ToArray();
+        AudioExtraSource.SelectedIndex = 0;
+    }
+
+    private void ChangeAudioChannels(bool reset)
+    {
+        if (_syncing || _controller == null || _selectedId == null || !AudioChannelControls.IsVisible ||
+            AudioLeftSource.SelectedIndex < 0 || AudioRightSource.SelectedIndex < 0) return;
+        int? Channel(int index) => index == 0 ? null : index - 1;
+        var routing = reset ? null : new AudioChannelRouting(
+            Channel(AudioLeftSource.SelectedIndex), Channel(AudioRightSource.SelectedIndex))
+        {
+            MuteLeft = AudioMuteLeft.IsChecked == true,
+            MuteRight = AudioMuteRight.IsChecked == true
+        };
+        var id = _selectedId;
+        FinishPropertyGesture();
+        var location = Locate(_controller.CurrentProject, id);
+        if (location == null || AudioTarget(location) is not { } selected || selected.AudioChannelRouting == routing) return;
+        try
+        {
+            _controller.UndoRedo.Commit(project =>
+            {
+                if (Locate(project, id) is { } target && AudioTarget(target) is { } audio)
+                    audio.AudioChannelRouting = routing;
+            }, "Asignar canales de audio");
+        }
+        catch (Exception ex) { _controller.ReportStatus("Canales de audio: " + ex.Message); }
+    }
+
+    private sealed record ExtraAudioChannel(int Index)
+    {
+        public override string ToString() => $"Canal {Index + 1}";
+    }
+
+    private void SeparateAudioChannel(int? source)
+    {
+        if (_controller == null || _audioClipId is not { } id) return;
+        FinishPropertyGesture();
+        try
+        {
+            _controller.UndoRedo.Commit(project =>
+            {
+                if (source is { } channel) AudioChannelOperations.AddSourceChannel(project, id, channel);
+                else AudioChannelOperations.SeparateOutputs(project, id);
+            }, source != null ? "Añadir canal de audio a otra pista" : "Separar salidas de audio");
+        }
+        catch (Exception ex) { _controller.ReportStatus("Canales de audio: " + ex.Message); }
     }
 
     private static Clip? AudioTarget(ClipLocation location)

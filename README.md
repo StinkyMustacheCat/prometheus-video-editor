@@ -1,33 +1,31 @@
-# Prometheus 3.24.1
+# Prometheus 3.53.0
 
 Editor de vídeo no lineal para Windows, con cliente Avalonia, composición Direct3D 11, gráficos MGT en vivo y automatización local mediante MCP.
 
-El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. La versión del programa es 3.24.1.
+**Estado:** línea de desarrollo integrada para revisión; no es una declaración de estabilidad ni una publicación binaria. La exportación PRPROJ tiene una limitación crítica conocida cuando un clip pertenece a varios grupos de vínculo. [Alcance y limitaciones](docs/LIMITACIONES.md) · [Estado de publicación](docs/PUBLICACION.md)
+
+El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. La versión del código es 3.53.0.
 
 ## Funciones
 
 - Edición multipista de vídeo, audio, imágenes y textos; vínculos, grupos, velocidad y fotogramas clave.
 - Subtítulos con transcripción Whisper y estilos animados MGT; máscaras de forma y SAM 2.1.
-- Seguimiento SAM y transcripción Whisper con progreso y cancelación en una ventana propia. La edición se pausa hasta que termine el cálculo o la cancelación.
-- Composiciones MGT HTML/CSS/JavaScript en vivo con CEF y texturas compartidas Direct3D 11; doce transiciones GPU incluidas.
+- Seguimiento SAM y transcripción Whisper con progreso y cancelación en una ventana propia.
+- Composiciones MGT HTML/CSS/JavaScript en vivo con CEF y texturas compartidas Direct3D 11.
 - Descarga web con yt-dlp, calidad configurable y cookies de navegador opcionales.
-- Exportación H.264/HEVC en MP4, ProRes 422/4444 en MOV y audio WAV. ProRes y algunas tareas de decodificación usan CPU; no se promete un flujo enteramente en GPU.
-- MCP local con consulta del montaje, edición evaluada antes de aplicarse, análisis y exportación.
-- Guardado, recuperación de sesión, historial del proyecto y avisos de tareas que requieren atención.
+- Exportación H.264/HEVC en MP4, ProRes 422/4444 en MOV y audio WAV; el uso de GPU depende del códec y el hardware.
+- MCP local para consultar y editar el montaje, analizar medios e intercambiar XML/PRPROJ con Premiere.
+- Ajustes de almacenamiento para revisar uso de disco, limpiar cachés reconocidas y pausar el prerender automático.
 
 ## Uso
 
-El instalador disponible sigue siendo `Prometheus-3.24.0-Setup.exe`; esta actualización de código 3.24.1 no incluye un binario nuevo. El instalador incluye el editor con .NET 10.0.15 y descarga de GitHub SAM, Whisper y yt-dlp. El código de la versión queda comprimido dentro de la instalación. [Instalación](docs/INSTALACION.md) · [MCP](docs/MCP.md) · [Alcance](docs/LIMITACIONES.md)
+No hay un binario 3.53.0 publicado en GitHub. No descargues el instalador 3.24.0 esperando que contenga esta versión. Consulta [instalación](docs/INSTALACION.md) para compilar desde el código y [MCP](docs/MCP.md) para la automatización local.
 
-Esta entrega reúne la base NVIDIA 3.19.10 y la adaptación AMD APU 3.21.2. En **Ajustes → Procesamiento** se muestra el hardware y se elige el motor de cada función. Automático conserva CUDA en NVIDIA, selecciona DirectML para SAM en Radeon y utiliza Whisper CPU INT8 en equipos sin CUDA. En Radeon, el seguimiento combina el codificador de imagen en GPU y la propagación temporal de SAM en CPU; no es un seguimiento completamente acelerado. H.264 y HEVC utilizan el adaptador del compositor, mediante Media Foundation/NVENC en NVIDIA o AMF en AMD, con respaldo CPU en modo automático. Una elección manual que falla se informa al usuario.
+La auditoría local del portable 3.53.0 verificó extracción y hashes, 661 pruebas .NET, 3 pruebas Python y seis flujos funcionales, incluido un proyecto sintético en Premiere Pro 2024. No completó el ensayo MCP heredado ni pruebas en Windows limpio, Ryzen 7320U/5300U o equipos híbridos. Estos resultados no certifican estabilidad general. [Detalle y límites](docs/LIMITACIONES.md)
 
-La edición 3.24.0 se validó en Ryzen 9 3900 / RTX 3060. La versión 3.24.1 actualiza las pruebas de humo MCP; no cambia esa validación física. Los Ryzen 7320U y 5300U y los equipos híbridos requieren una prueba física. [Procesamiento y comprobaciones](docs/PROCESAMIENTO_3_22.md)
+## Compilación y pruebas
 
-Para guardar un informe del adaptador Direct3D 11, ejecuta `Prometheus.Client.exe --graphics-diagnostics diagnostico.json`. En **Ajustes → Procesamiento → Probar rendimiento**, puedes medir el compositor y aplicar una recomendación de calidad y refresco. La calidad y el refresco se guardan como preferencias del monitor, independientes de la resolución de exportación.
-
-## Compilación
-
-Con el SDK de .NET 10.0.404 y PowerShell, ejecuta `./Build.ps1`. El SDK se fija en `global.json` y los paquetes NuGet mediante `packages.lock.json`. Para incluir multimedia e IA se indican sus carpetas a `-ToolsDirectory` y `-RuntimeDirectory`; las fuentes correspondientes se publican junto con los binarios, según [publicación](docs/PUBLICACION.md). `./Test.ps1` ejecuta las pruebas sin abrir ni cerrar la ventana del editor.
+Con el SDK .NET 10.0.404 requerido y PowerShell, ejecuta `./Build.ps1`. El SDK se fija en `global.json` y los paquetes NuGet mediante `packages.lock.json`. Para incluir multimedia e IA se indican sus carpetas a `-ToolsDirectory` y `-RuntimeDirectory`; consulta [publicación](docs/PUBLICACION.md) antes de redistribuir. `./Test.ps1` ejecuta las pruebas unitarias sin abrir ni cerrar la ventana del editor.
 
 La prueba de ProRes por Vulkan figura en [Pendientes](docs/PENDIENTES.md).
 

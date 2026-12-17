@@ -32,6 +32,7 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
     public IntPtr SharedHandle { get; }
     public SubtitleSceneRequest? SubtitleScene { get; set; }
     private string? _sentSubtitleSignature;
+    private Dictionary<string, string>? _sentImages;
     private bool _resetScene;
 
     private MgtLiveGpuSurface(Process worker, int width, int height, int frameCount, IntPtr handle, long generation)
@@ -150,10 +151,11 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
     }
 
     public async Task<bool> PresentAsync(double seconds, IReadOnlyDictionary<string, JsonElement> overrides,
+        Project project, string? projectPath,
         bool exact = true, CancellationToken cancellation = default, bool updateVisual = true)
     {
         if (_disposed || updateVisual && (_imported == null || _drawingSurface == null)) return false;
-        await RequestFrameAsync(seconds, overrides, updateVisual, exact, cancellation);
+        await RequestFrameAsync(seconds, overrides, project, projectPath, updateVisual, exact, cancellation);
         return true;
     }
 
@@ -166,14 +168,14 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
 
     /// <summary>Requests an exact live frame for the GPU export compositor without Avalonia.</summary>
     public async Task RenderOffscreenAsync(double seconds, IReadOnlyDictionary<string, JsonElement> overrides,
-        CancellationToken cancellation = default)
+        Project project, string? projectPath, CancellationToken cancellation = default)
     {
         if (_disposed) throw new ObjectDisposedException(nameof(MgtLiveGpuSurface));
-        await RequestFrameAsync(seconds, overrides, false, true, cancellation);
+        await RequestFrameAsync(seconds, overrides, project, projectPath, false, true, cancellation);
     }
 
     private async Task RequestFrameAsync(double seconds, IReadOnlyDictionary<string, JsonElement> overrides,
-        bool present, bool exact, CancellationToken cancellation)
+        Project project, string? projectPath, bool present, bool exact, CancellationToken cancellation)
     {
         using var requestLifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellation, _closing.Token);
         cancellation = requestLifetime.Token;
@@ -186,12 +188,28 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
             var frame = Math.Clamp((int)Math.Round(Math.Max(0, seconds) * 60,
                 MidpointRounding.AwayFromZero), 0, _frameCount - 1);
             var scene = SubtitleScene;
+            var bindings = MgtImageStore.Bindings(project, overrides, projectPath);
+            var previous = _resetScene ? null : _sentImages;
+            Dictionary<string, string>? imageUpdate = null;
+            if (bindings?.Count != previous?.Count || bindings != null && previous != null &&
+                bindings.Any(pair => !previous.TryGetValue(pair.Key, out var path) || path != pair.Value))
+            {
+                MgtImageStore.CheckBudget(bindings);
+                imageUpdate = bindings?.ToDictionary(pair => pair.Key,
+                    pair => MgtImageStore.DataUrl(pair.Key, pair.Value), StringComparer.Ordinal) ?? new();
+            }
+            if (bindings != null)
+                overrides = overrides.ToDictionary(pair => pair.Key, pair =>
+                    MgtImageStore.TryGetImage(pair.Value, out var id, out _)
+                        ? JsonSerializer.SerializeToElement(id) : pair.Value, StringComparer.Ordinal);
             var command = JsonSerializer.Serialize(new { frame, overrides, exact, reset = _resetScene,
+                images = imageUpdate,
                 subtitleData = scene?.Signature != _sentSubtitleSignature ? scene?.Data : null,
                 clock = scene == null ? null : new { time = seconds, fps = scene.Fps, duration = scene.Duration } });
             await _worker.StandardInput.WriteLineAsync(command.AsMemory(), cancellation);
             await _worker.StandardInput.FlushAsync(cancellation);
-            var response = await _worker.StandardOutput.ReadLineAsync(cancellation).AsTask().WaitAsync(TimeSpan.FromSeconds(_resetScene ? 15 : 5), cancellation);
+            var response = await _worker.StandardOutput.ReadLineAsync(cancellation).AsTask()
+                .WaitAsync(TimeSpan.FromSeconds(imageUpdate != null ? 25 : _resetScene ? 15 : 5), cancellation);
             if (response?.StartsWith($"FRAME {frame} ", StringComparison.Ordinal) != true ||
                 !long.TryParse(response.AsSpan($"FRAME {frame} ".Length), out var generation))
                 throw new InvalidOperationException("MGT: " + (response ?? "sin respuesta"));
@@ -199,6 +217,7 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
             _generation = generation;
             _sourceSeconds = scene == null ? frame / 60.0 : seconds;
             _sentSubtitleSignature = scene?.Signature;
+            _sentImages = bindings;
             if (present) await PresentCurrentFrameAsync();
         }
         catch (Exception error) when (error is OperationCanceledException or TimeoutException)
@@ -207,6 +226,11 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
             // being mistaken for a later request with the same frame number.
             try { if (!_worker.HasExited) _worker.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
+            throw;
+        }
+        catch
+        {
+            _resetScene = true;
             throw;
         }
         finally { _requests.Release(); }

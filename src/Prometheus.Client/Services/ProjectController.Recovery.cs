@@ -69,7 +69,7 @@ public partial class ProjectController
     }
 
     private async Task<bool> AdoptWithDialogAsync(Project project, string? originalPath, string resourcePath,
-        string? recoveryFile, bool recoveredVersion, OpenGuard? expected = null)
+        string? recoveryFile, bool recoveredVersion, OpenGuard? expected = null, bool imported = false)
     {
         var guard = expected ?? BeginOpen();
         ProjectRecoveryStore.ResolveRelativeMedia(project, originalPath ?? resourcePath);
@@ -90,10 +90,12 @@ public partial class ProjectController
             }
         }
         VerifyOpen(guard);
-        AdoptProject(project, originalPath, resourcePath, recoveryFile, recoveredVersion || relinked > 0);
-        RecordAction(recoveredVersion ? "Recuperar proyecto" : "Abrir proyecto",
+        AdoptProject(project, originalPath, resourcePath, recoveryFile, imported || recoveredVersion || relinked > 0);
+        RecordAction(imported ? "Importar de otro editor" : recoveredVersion ? "Recuperar proyecto" : "Abrir proyecto",
             relinked > 0 ? $"{relinked} medios reconectados" : null);
-        ReportStatus(recoveredVersion ? "Sesión recuperada · guarda para conservar los cambios" :
+        var importStatus = project.Sequences.Count == 1 ? "Montaje importado" : $"{project.Sequences.Count} montajes importados";
+        ReportStatus(imported ? importStatus + " · guarda el nuevo proyecto Prometheus" :
+            recoveredVersion ? "Sesión recuperada · guarda para conservar los cambios" :
             relinked > 0 ? "Proyecto abierto · guarda las rutas reconectadas" : "Proyecto cargado: " + project.Name);
         return true;
     }
@@ -101,6 +103,7 @@ public partial class ProjectController
     private void AdoptProject(Project project, string? originalPath, string resourcePath,
         string? recoveryFile, bool dirty)
     {
+        MgtImageStore.Open(project, resourcePath, recovered: recoveryFile != null);
         ForgetRecovery(recoveryFile);
         // Recovering this process' own autosave must not let its next autosave
         // overwrite the original recovery that remains available until save.

@@ -26,8 +26,7 @@ async def main() -> None:
             initialized = await session.initialize()
             tools = await session.list_tools()
             names = {tool.name for tool in tools.tools}
-            assert len(names) == 11, names
-            assert {"get_state", "evaluate_changelist", "export_sequence"} <= names
+            assert {"get_state", "evaluate_changelist", "export_sequence", "premiere_interchange"} <= names
             state = await session.call_tool("get_state", {"scope": "summary"})
             assert not state.is_error, state
             payload = json.loads(state.content[0].text)
@@ -35,7 +34,7 @@ async def main() -> None:
             print(json.dumps({"protocol": initialized.protocol_version, "tools": len(names), "state": "ok"}))
     async with Client(parameters) as client:
         tools = await client.list_tools()
-        assert len(tools.tools) == 11
+        assert "premiere_interchange" in {tool.name for tool in tools.tools}
         result = await client.call_tool("get_state", {"scope": "summary"})
         assert not result.is_error
         print(json.dumps({"auto_negotiation": "ok", "tools": len(tools.tools)}))

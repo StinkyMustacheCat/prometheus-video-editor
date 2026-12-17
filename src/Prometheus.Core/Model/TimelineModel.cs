@@ -124,6 +124,10 @@ public class Clip
     [JsonPropertyName("stream_id")]
     public string StreamId { get; set; } = string.Empty;
 
+    [JsonPropertyName("audio_channel_routing")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AudioChannelRouting? AudioChannelRouting { get; set; }
+
     [JsonPropertyName("timeline_start")]
     public Rational TimelineStart { get; set; } = Rational.Zero;
 
@@ -232,6 +236,12 @@ public class ClipVisualState
 
 public class NestedContent
 {
+    [JsonPropertyName("markers")]
+    public List<SequenceMarker> Markers { get; set; } = new();
+
+    [JsonPropertyName("video_transitions")]
+    public List<VideoTransition> VideoTransitions { get; set; } = new();
+
     [JsonPropertyName("audio_transitions")]
     public List<AudioTransition> AudioTransitions { get; set; } = new();
 

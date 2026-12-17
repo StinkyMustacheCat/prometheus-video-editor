@@ -165,6 +165,8 @@ internal static class Program
                     var exact = root.TryGetProperty("exact", out var exactValue) && exactValue.ValueKind == JsonValueKind.True;
                     if (root.TryGetProperty("reset", out var reset) && reset.ValueKind == JsonValueKind.True)
                         LoadScene();
+                    if (root.TryGetProperty("images", out var images) && images.ValueKind == JsonValueKind.Object)
+                        LoadImages(images);
                     var token = ++requestSequence;
                     var update = root.TryGetProperty("subtitleData", out var subtitles) && subtitles.ValueKind == JsonValueKind.Object
                         ? $"window.mgtSetSubtitles({subtitles.GetRawText()});" : "";
@@ -201,6 +203,23 @@ internal static class Program
                 Console.Out.Flush();
             }
             return 0;
+
+            void LoadImages(JsonElement images)
+            {
+                var result = browser.EvaluateScriptAsync($"window.mgtSetImages({images.GetRawText()});")
+                    .GetAwaiter().GetResult();
+                if (!result.Success) throw new InvalidOperationException(result.Message);
+                var deadline = DateTime.UtcNow.AddSeconds(8);
+                while (DateTime.UtcNow < deadline)
+                {
+                    var ready = browser.EvaluateScriptAsync("window.mgtImagesReady").GetAwaiter().GetResult();
+                    if (ready.Success && ready.Result is true) return;
+                    if (ready.Success && ready.Result is false)
+                        throw new InvalidDataException("CEF no pudo decodificar una de las imágenes MGT.");
+                    Thread.Sleep(5);
+                }
+                throw new TimeoutException("CEF no confirmó la carga de las imágenes MGT.");
+            }
 
             void LoadScene()
             {

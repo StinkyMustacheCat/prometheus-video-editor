@@ -21,6 +21,7 @@ public partial class TimelinePanelView
         new("tool.hand", "Herramienta mano", Key.H), new("tool.zoom", "Herramienta zoom", Key.Z),
         new("tool.sam", "Máscara", Key.G),
         new("tool.text", "Herramienta texto", Key.T),
+        new("timeline.prerender", "Prerenderizar rango (tramos rojos primero)", Key.Enter),
         new("timeline.snap", "Encaje magnético", Key.S), new("edit.divide", "Dividir en el lector", Key.K, KeyModifiers.Control),
         new("edit.copy", "Copiar", Key.C, KeyModifiers.Control), new("edit.cut", "Cortar", Key.X, KeyModifiers.Control),
         new("edit.paste", "Pegar", Key.V, KeyModifiers.Control), new("edit.delete", "Eliminar", Key.Delete),
@@ -84,7 +85,7 @@ public partial class TimelinePanelView
             "polygon" => "Pluma", _ => "Recorte inteligente SAM"
         };
         ToolTip.SetTip(ToolSamBtn, $"Máscara: {maskName} ({ShortcutLabel(_shortcutBindings["tool.sam"])}) · la flecha cambia de herramienta");
-        ToolTip.SetTip(ToolTextBtn, $"Texto ({ShortcutLabel(_shortcutBindings["tool.text"])}) · clic o arrastre en Previsualización");
+        ToolTip.SetTip(ToolTextBtn, $"Texto ({ShortcutLabel(_shortcutBindings["tool.text"])}) · editar un título en Previsualización");
         ToolTip.SetTip(SnapToggle, $"Encaje magnético ({ShortcutLabel(_shortcutBindings["timeline.snap"])})");
     }
 
@@ -112,6 +113,24 @@ public partial class TimelinePanelView
         return string.Join("+", parts);
     }
 
+    internal bool TryHandleTextModeShortcut(KeyEventArgs e)
+    {
+        if (Services.SpaceShortcutPolicy.IsTextInput(e.Source) || e.Source is ComboBox or MenuItem) return false;
+        var key = (e.Key, e.KeyModifiers);
+        if (_shortcutBindings.TryGetValue("tool.text", out var text) && key == text)
+        {
+            SetTool(TimelineTool.Text);
+            return true;
+        }
+        if (TimelineCanvas.ActiveTool == TimelineTool.Text &&
+            _shortcutBindings.TryGetValue("tool.select", out var select) && key == select)
+        {
+            SetTool(TimelineTool.Selection);
+            return true;
+        }
+        return false;
+    }
+
     private bool TryHandleTimelineShortcut(KeyEventArgs e)
     {
         var match = ShortcutSpecs.FirstOrDefault(s => _shortcutBindings[s.Id] == (e.Key, e.KeyModifiers));
@@ -128,6 +147,7 @@ public partial class TimelinePanelView
             case "tool.text": SetTool(TimelineTool.Text); break;
             case "tool.sam": SetTool(TimelineCanvas.ActiveTool == Prometheus.Core.Timeline.TimelineTool.Sam
                 ? Prometheus.Core.Timeline.TimelineTool.Selection : Prometheus.Core.Timeline.TimelineTool.Sam); break;
+            case "timeline.prerender": StartPrerender(heavyOnly: false); break;
             case "timeline.snap": SnapToggle.IsChecked = !SnapToggle.IsChecked; break;
             case "edit.divide": DivideAtPlayhead(); break;
             case "edit.copy": CopySelection(); break;

@@ -26,10 +26,11 @@ internal sealed class ExportMediaPlan
     private readonly List<ExportMediaWarning> _warnings = new();
     private readonly CancellationToken _cancellation;
     public IReadOnlyList<ExportMediaWarning> Warnings => _warnings;
-    public AudioMixPlan Audio { get; }
+    private readonly AudioMixPlan? _audio;
+    public AudioMixPlan Audio => _audio ?? throw new InvalidOperationException("Este plan solo contiene vídeo.");
 
     public ExportMediaPlan(Project project, string? projectPath, double start, double end, bool audioOnly,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, bool planAudio = true)
     {
         _cancellation = cancellation;
         cancellation.ThrowIfCancellationRequested();
@@ -42,7 +43,7 @@ internal sealed class ExportMediaPlan
                 .OfType<VideoTransitionWindow>().ToArray();
             InspectVideo(sequence.Tracks, sequence.Clips, 0, 1, start, end, 0, transitionWindows);
         }
-        Audio = AudioMixPlan.Create(project, start, end, ResolveAudio);
+        if (planAudio) _audio = AudioMixPlan.Create(project, start, end, ResolveAudio);
     }
 
     internal string SourceSignature()
@@ -63,11 +64,17 @@ internal sealed class ExportMediaPlan
         }
     }
 
+    internal object VideoSourceIdentity(Asset asset)
+    {
+        var source = Locate(asset);
+        return new { File = PrerenderPlan.Stamp(source.Path), source.Representation?.Role };
+    }
+
     public bool UsesProxy(Asset? asset) => asset?.Source.Kind != "mgt" && Locate(asset).Representation?.Role is "proxy" or "preview";
 
     public string? VideoPath(Asset? asset, int? outputWidth = null, int? outputHeight = null)
     {
-        if (asset?.TextOverlay != null) return TextMediaService.Resolve(_project, asset, outputWidth, outputHeight);
+        if (TextMediaService.IsGeneratedVisual(asset)) return TextMediaService.Resolve(_project, asset, outputWidth, outputHeight);
         return Locate(asset).Path;
     }
 
@@ -115,7 +122,7 @@ internal sealed class ExportMediaPlan
             }
 
             var asset = _project.Assets.FirstOrDefault(item => item.Id == clip.AssetId);
-            if (asset?.TextOverlay != null) continue;
+            if (TextMediaService.IsGeneratedVisual(asset)) continue;
             var source = Locate(asset);
             AddWarning(clip, asset, "video", source, from, to);
         }

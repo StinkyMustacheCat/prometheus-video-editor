@@ -36,8 +36,9 @@ def main():
     dependencies=json.loads((root/'Prometheus.Client.deps.json').read_text(encoding='utf-8'))
     expected_version=next(key.split('/',1)[1] for key in dependencies['libraries'] if key.startswith('Prometheus.Client/'))
     assert replies[0]['result']['serverInfo']['version']==expected_version,replies
-    assert len(replies[1]['result']['tools'])==11,replies
-    print('PASS self-contained MCP initialization; 11 tools')
+    names = {tool['name'] for tool in replies[1]['result']['tools']}
+    assert {'get_state', 'export_sequence', 'mgt_guide', 'premiere_interchange'} <= names, replies
+    print(f'PASS self-contained MCP initialization; {len(names)} tools')
     for tool in ('ffmpeg','ffprobe'):
         result=subprocess.run([str(root/('Runtime/ffmpeg/'+tool+'.exe')),'-version'],capture_output=True,text=True,timeout=20,env=env,cwd=root)
         assert result.returncode==0,result.stderr

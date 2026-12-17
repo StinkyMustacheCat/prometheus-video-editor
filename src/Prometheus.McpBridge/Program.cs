@@ -1,14 +1,20 @@
 using System.IO.Pipes;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 
 internal static class Program
 {
+private static readonly string Version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+    ?.InformationalVersion.Split('+')[0] ?? typeof(Program).Assembly.GetName().Version!.ToString(3);
 // stdout belongs exclusively to the MCP JSON-RPC transport.
 public static async Task Main()
 {
     var session = Guid.NewGuid().ToString("N");
     string? clientName = null;
+    using var stopped = new CancellationTokenSource();
+    Task? monitor = null;
+    var logLevel = 4;
     while (await Console.In.ReadLineAsync() is { } line)
     {
         try
@@ -17,8 +23,11 @@ public static async Task Main()
             var root = document.RootElement;
             var method = root.TryGetProperty("method", out var m) ? m.GetString() : "";
             if (method == "initialize") clientName = ReadClientName(root);
-            if (method == "notifications/initialized" && clientName != null)
+            if (method == "notifications/initialized" && clientName != null && monitor == null)
+            {
                 _ = NotifyConnectedAsync(session, clientName);
+                monitor = ReportExportFailuresAsync(() => Volatile.Read(ref logLevel) <= 4, stopped.Token);
+            }
             if (!root.TryGetProperty("id", out var id)) continue;
             object response = method switch
             {
@@ -28,23 +37,87 @@ public static async Task Main()
                         init.TryGetProperty("protocolVersion", out var requested) &&
                         requested.GetString() is "2024-11-05" or "2025-03-26" or "2025-06-18" or "2025-11-25"
                             ? requested.GetString()! : "2025-11-25",
-                    capabilities = new { tools = new { listChanged = false } },
-                    serverInfo = new { name = "prometheus-v3-2",
-                        version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "3.24.1" }
+                    capabilities = new { tools = new { listChanged = false }, logging = new { } },
+                    instructions = "Para crear o adaptar una animación MGT, llama una vez a mgt_guide con los temas del encargo y su destino. El destino predeterminado es el motor en vivo de Prometheus. Para abrir o entregar XML y PRPROJ usa premiere_interchange.",
+                    serverInfo = new { name = "prometheus-v3-2", version = Version }
                 }),
                 "ping" => Result(id, new { }),
+                "logging/setLevel" => SetLogLevel(id, root, ref logLevel),
                 "tools/list" => Result(id, new { tools = Tools.Select(t => new
                     { name = t.name, description = t.description, inputSchema = t.inputSchema }).ToArray() }),
                 "tools/call" => await CallAsync(id, root, session, clientName),
                 _ => Error(id, -32601, "Método no disponible: " + method)
             };
-            await Console.Out.WriteLineAsync(JsonSerializer.Serialize(response));
+            await WriteMessageAsync(response);
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("MCP: " + ex.Message);
-            await Console.Out.WriteLineAsync(JsonSerializer.Serialize(Error(null, -32700, "JSON-RPC inválido")));
+            await WriteMessageAsync(Error(null, -32700, "JSON-RPC inválido"));
         }
+    }
+    stopped.Cancel();
+    if (monitor != null) await monitor;
+}
+
+private static readonly SemaphoreSlim Output = new(1);
+
+static async Task WriteMessageAsync(object message, CancellationToken cancellation = default)
+{
+    await Output.WaitAsync(cancellation);
+    try
+    {
+        await Console.Out.WriteLineAsync(JsonSerializer.Serialize(message).AsMemory(), cancellation);
+        await Console.Out.FlushAsync(cancellation);
+    }
+    finally { Output.Release(); }
+}
+
+static object SetLogLevel(JsonElement id, JsonElement root, ref int current)
+{
+    string[] levels = ["debug", "info", "notice", "warning", "error", "critical", "alert", "emergency"];
+    if (!root.TryGetProperty("params", out var parameters) || parameters.ValueKind != JsonValueKind.Object ||
+        !parameters.TryGetProperty("level", out var value) || value.ValueKind != JsonValueKind.String ||
+        Array.IndexOf(levels, value.GetString()) < 0)
+        return Error(id, -32602, "Nivel de registro no válido");
+    Volatile.Write(ref current, Array.IndexOf(levels, value.GetString()));
+    return Result(id, new { });
+}
+
+static async Task ReportExportFailuresAsync(Func<bool> enabled, CancellationToken cancellation)
+{
+    var sent = new HashSet<string>(StringComparer.Ordinal);
+    while (!cancellation.IsCancellationRequested)
+    {
+        try
+        {
+            if (enabled())
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                timeout.CancelAfter(TimeSpan.FromSeconds(1.5));
+                using var pipe = new NamedPipeClientStream(".", PipeName() + "-ExportFailures", PipeDirection.In,
+                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                await pipe.ConnectAsync(timeout.Token);
+                using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
+                if (await reader.ReadLineAsync(timeout.Token) is { } line)
+                {
+                    using var notices = JsonDocument.Parse(line);
+                    foreach (var notice in notices.RootElement.EnumerateArray())
+                    {
+                        if (notice.GetProperty("event_id").GetString() is not { } key || sent.Contains(key)) continue;
+                        var logger = notice.TryGetProperty("kind", out var kind) && kind.GetString() == "premiere"
+                            ? "prometheus.premiere" : "prometheus.export_queue";
+                        await WriteMessageAsync(new { jsonrpc = "2.0", method = "notifications/message",
+                            @params = new { level = "error", logger, data = notice } }, cancellation);
+                        sent.Add(key);
+                        break;
+                    }
+                }
+            }
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException or JsonException) { }
+        try { await Task.Delay(TimeSpan.FromSeconds(2), cancellation); }
+        catch (OperationCanceledException) { break; }
     }
 }
 
@@ -91,6 +164,13 @@ static async Task<object> CallAsync(JsonElement id, JsonElement root, string ses
         return Error(id, -32602, "Falta el nombre de la herramienta");
     var name = nameElement.GetString() ?? "";
     if (!Tools.Any(t => t.name == name)) return Error(id, -32602, "Herramienta desconocida: " + name);
+    var arguments = parameters.TryGetProperty("arguments", out var a) ? a : JsonSerializer.SerializeToElement(new { });
+    if (name == MgtAuthoringGuide.ToolName)
+    {
+        try { return GuideResult(MgtAuthoringGuide.Read(arguments), false); }
+        catch (ArgumentException error) { return GuideResult(error.Message, true); }
+        catch (InvalidOperationException error) { return GuideResult(error.Message, true); }
+    }
     try
     {
         using var pipe = ConnectPipe();
@@ -98,7 +178,6 @@ static async Task<object> CallAsync(JsonElement id, JsonElement root, string ses
         await pipe.ConnectAsync(2000, timeout.Token);
         using var writer = new StreamWriter(pipe, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
         using var reader = new StreamReader(pipe, Encoding.UTF8, leaveOpen: true);
-        var arguments = parameters.TryGetProperty("arguments", out var a) ? a : JsonSerializer.SerializeToElement(new { });
         await writer.WriteLineAsync(JsonSerializer.Serialize(new { tool = name, arguments, session, clientName }));
         var reply = await reader.ReadLineAsync(timeout.Token)
             ?? throw new IOException("El editor cerró la conexión MCP");
@@ -119,6 +198,8 @@ static async Task<object> CallAsync(JsonElement id, JsonElement root, string ses
                     ? "Se agotó el tiempo de conexión o respuesta. Abre el editor y vuelve a configurar MCP desde su carpeta actual."
                     : ex.Message) } }, isError = true });
     }
+
+    object GuideResult(string text, bool isError) => Result(id, new { content = new[] { new { type = "text", text } }, isError });
 }
 
 static object Result(JsonElement? id, object result) => new { jsonrpc = "2.0", id, result };
@@ -136,6 +217,11 @@ static readonly (string name, string description, object inputSchema)[] Tools =
         Schema(new { clip_id = new { type = "string" }, compact = new { type = "boolean" } })),
     ("get_catalog", "Consulta las acciones disponibles en esta versión del editor.",
         Schema(new { kind = new { type = "string" }, filter = new { type = "string" } })),
+    (MgtAuthoringGuide.ToolName, "Guía de creación de animaciones MGT. Antes de generar un título animado, una imagen en movimiento, subtítulos o una transición, pide en una sola llamada los temas relevantes. Incluye un contrato compatible con el destino y funciona con el editor cerrado.",
+        Schema(new { topics = new { type = "array", minItems = 1, maxItems = MgtAuthoringGuide.TopicNames.Length,
+                description = "Temas del encargo. Combina text e images para animar una foto con un título.",
+                items = new { type = "string", @enum = MgtAuthoringGuide.TopicNames } },
+            target = new { type = "string", @enum = MgtAuthoringGuide.Targets, @default = "prometheus_live" } }, ["topics"])),
     ("evaluate_changelist", "Valida un lote sin modificar el proyecto y devuelve un plan.",
         Schema(new { actions = new { type = "array", items = new { type = "object" } }, expected_revision = new { type = "integer" } }, ["actions"])),
     ("apply_changelist", "Confirma un plan evaluado en un único paso de Undo.",
@@ -164,9 +250,28 @@ static readonly (string name, string description, object inputSchema)[] Tools =
             points = new { type = "array", items = Schema(new { x = new { type = "number", minimum = 0, maximum = 1 },
                 y = new { type = "number", minimum = 0, maximum = 1 }, positive = new { type = "boolean" } }, ["x", "y"]) }
         }, ["operation"])),
-    ("export_sequence", "Prepara, inicia, consulta o cancela una exportación MP4, MOV o WAV del montaje activo.",
-        Schema(new { operation = new { type = "string", @enum = new[] { "preflight", "start", "resume", "status", "cancel" } },
+    ("premiere_interchange", "Inspecciona o importa XML y PRPROJ de Premiere. Exporta montajes del proyecto activo en segundo plano y devuelve un job_id para status o cancel. Los fallos se notifican automáticamente.",
+        Schema(new { operation = new { type = "string", @enum = new[] { "inspect", "import", "export", "status", "cancel" } },
+            file_path = new { type = "string", description = "Ruta absoluta a XML o PRPROJ para inspect o import." },
+            sequence_indexes = new { type = "array", minItems = 1, items = new { type = "integer", minimum = 0 },
+                description = "Índices de inspect. Al omitirlos, se seleccionan las secuencias principales recomendadas." },
+            discard_unsaved = new { type = "boolean", description = "Permite que import reemplace el proyecto activo con cambios sin guardar." },
+            output_path = new { type = "string", description = "Ruta absoluta a .xml o .prproj para export." },
+            sequence_ids = new { type = "array", minItems = 1, items = new { type = "string" },
+                description = "IDs devueltos por get_state (scope project). Predeterminado: montaje activo." },
+            expected_project_id = new { type = "string" }, expected_revision = new { type = "integer" },
+            transitions = new { type = "string", @enum = new[] { "keep_and_render", "keep", "cuts", "render" }, @default = "keep_and_render" },
+            nested = new { type = "string", @enum = new[] { "editable", "render" }, @default = "editable" },
+            render_mgt = new { type = "boolean", @default = true },
+            subtitles = new { type = "boolean", description = "Guarda un SRT por montaje en la entrega XML." },
+            collect_media = new { type = "boolean" }, overwrite = new { type = "boolean" },
+            job_id = new { type = "string" } }, ["operation"])),
+    ("export_sequence", "Prepara trabajos sin ejecutarlos, inicia la cola persistente y consulta fallos de exportación MP4, MOV o WAV.",
+        Schema(new { operation = new { type = "string", @enum = new[] { "preflight", "prepare", "run_queue", "list",
+                "start", "resume", "status", "retry", "cancel", "remove", "failures", "ack_failure" } },
             output_path = new { type = "string" }, job_id = new { type = "string" },
+            event_id = new { type = "string" }, offset = new { type = "integer", minimum = 0 },
+            limit = new { type = "integer", minimum = 1, maximum = 100 },
             expected_revision = new { type = "integer" }, overwrite = new { type = "boolean" },
             format = new { type = "string", @enum = new[] { "mp4", "hevc", "prores422", "prores4444", "wav" } },
             encoder = new { type = "string", @enum = new[] { "auto", "gpu", "cpu" } },

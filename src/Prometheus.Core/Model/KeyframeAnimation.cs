@@ -197,29 +197,34 @@ public static class KeyframeAnimation
     {
         var points = Find(clip, target)?.Points;
         if (points == null || points.Count == 0) return fallback;
-        var local = absoluteSeconds - clip.TimelineStart.Seconds;
-        var sorted = points.OrderBy(point => point.TimeSeconds).ToArray();
+        return EvaluateLocal(points.OrderBy(point => point.TimeSeconds).ToArray(), absoluteSeconds - clip.TimelineStart.Seconds);
+    }
+
+    internal static double EvaluateLocal(IReadOnlyList<KeyframePoint> sorted, double local)
+    {
         if (local <= sorted[0].TimeSeconds) return sorted[0].Value;
         if (local >= sorted[^1].TimeSeconds) return sorted[^1].Value;
-        for (var i = 0; i < sorted.Length - 1; i++)
+        var low = 1;
+        var high = sorted.Count - 1;
+        while (low < high)
         {
-            var left = sorted[i]; var right = sorted[i + 1];
-            if (local > right.TimeSeconds) continue;
-            var t = Math.Clamp((local - left.TimeSeconds) /
-                Math.Max(1e-9, right.TimeSeconds - left.TimeSeconds), 0, 1);
-            t = left.Interpolation switch
-            {
-                "hold" => 0,
-                "ease" or "smooth" => t * t * (3 - 2 * t),
-                "ease-in" => CubicBezier(t, 0.42, 0, 1, 1),
-                "ease-out" => CubicBezier(t, 0, 0, 0.58, 1),
-                "bezier" => CubicBezier(t, left.BezierX1, left.BezierY1,
-                    left.BezierX2, left.BezierY2),
-                _ => t
-            };
-            return left.Value + (right.Value - left.Value) * t;
+            var middle = low + (high - low) / 2;
+            if (sorted[middle].TimeSeconds < local) low = middle + 1;
+            else high = middle;
         }
-        return sorted[^1].Value;
+        var left = sorted[low - 1];
+        var right = sorted[low];
+        var t = Math.Clamp((local - left.TimeSeconds) / Math.Max(1e-9, right.TimeSeconds - left.TimeSeconds), 0, 1);
+        t = left.Interpolation switch
+        {
+            "hold" => 0,
+            "ease" or "smooth" => t * t * (3 - 2 * t),
+            "ease-in" => CubicBezier(t, 0.42, 0, 1, 1),
+            "ease-out" => CubicBezier(t, 0, 0, 0.58, 1),
+            "bezier" => CubicBezier(t, left.BezierX1, left.BezierY1, left.BezierX2, left.BezierY2),
+            _ => t
+        };
+        return left.Value + (right.Value - left.Value) * t;
     }
 
     private static double CubicBezier(double progress, double x1, double y1, double x2, double y2)

@@ -117,7 +117,8 @@ public sealed class GpuExportFrameRenderer : IDisposable
                         _mgtSources[layer.Clip.Id] = mgt;
                     }
                     mgt.Surface.SubtitleScene = SubtitleRenderPlan.Request(_project, layer.Clip);
-                    await mgt.Surface.RenderOffscreenAsync(layer.SourceSeconds, layer.Clip.MgtOverrides, cancellation);
+                    await mgt.Surface.RenderOffscreenAsync(layer.SourceSeconds, layer.Clip.MgtOverrides,
+                        _project, _projectPath, cancellation);
                     continue;
                 }
                 if (!layer.Clip.MaskLayersInitialized && layer.Clip.ShapeMask == null &&

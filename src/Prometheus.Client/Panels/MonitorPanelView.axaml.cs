@@ -11,6 +11,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Rendering.Composition;
+using Avalonia.VisualTree;
 using Prometheus.Client.Services;
 using Prometheus.Core.Model;
 using Prometheus.Core.Timeline;
@@ -54,6 +55,10 @@ public partial class MonitorPanelView : UserControl
     {
         InitializeComponent();
         SetupMonitorContextMenu();
+        PresentationButton.Click += (_, _) =>
+        {
+            if (TopLevel.GetTopLevel(this) is Views.MainWindow window) window.StartPresentation(this);
+        };
         var controller = ProjectController.Instance;
         _transport = controller?.Transport;
         if (controller != null)
@@ -166,11 +171,26 @@ public partial class MonitorPanelView : UserControl
             else ReleaseNestedLayers();
             StopSamSelection();
             CancelTextPlacement();
+            FinishTitleEntry(apply: false);
         };
     }
 
     private void OnAnchorKeyDown(object? sender, KeyEventArgs e)
     {
+        if (e.Handled) return;
+        if (_titleEntry != null && e.Key == Key.Escape)
+        {
+            FinishTitleEntry(apply: false);
+            ViewportHost.Focus();
+            e.Handled = true;
+            return;
+        }
+        if (e.Source is Visual source && this.IsVisualAncestorOf(source) &&
+            PanelRegistry.GetExistingPanelContent("timeline") is TimelinePanelView timeline && timeline.TryHandleTextModeShortcut(e))
+        {
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape && _gizmoPointer != null)
         {
             CancelGizmoGesture();
@@ -267,7 +287,8 @@ public partial class MonitorPanelView : UserControl
         if (sequence == null) return;
         var viewportWidth = ViewportHost.Bounds.Width;
         var viewportHeight = ViewportHost.Bounds.Height;
-        var rect = _fitView
+        var fit = _fitView || _presenting;
+        var rect = fit
             ? PreviewGeometry.FitCanvas(sequence.Width, sequence.Height, viewportWidth, viewportHeight)
             : PreviewGeometry.ZoomCanvas(sequence.Width, sequence.Height, viewportWidth, viewportHeight,
                 _viewScale, _viewPan.X, _viewPan.Y);
@@ -276,8 +297,9 @@ public partial class MonitorPanelView : UserControl
         if (double.IsNaN(SequenceFrame.Height) || Math.Abs(SequenceFrame.Height - rect.Height) > 0.01) SequenceFrame.Height = rect.Height;
         var margin = new Thickness(rect.X, rect.Y, 0, 0);
         if (SequenceFrame.Margin != margin) SequenceFrame.Margin = margin;
-        var percentage = _fitView ? rect.Width / sequence.Width * 100 : _viewScale * 100;
-        MonitorZoomValue.Text = _fitView ? $"Fit ({percentage:0}%)" : $"{percentage:0}%";
+        if (_presenting) return;
+        var percentage = fit ? rect.Width / sequence.Width * 100 : _viewScale * 100;
+        MonitorZoomValue.Text = fit ? $"Fit ({percentage:0}%)" : $"{percentage:0}%";
         _updatingZoomControl = true;
         MonitorZoomSlider.Value = Math.Clamp(percentage, MonitorZoomSlider.Minimum, MonitorZoomSlider.Maximum);
         _updatingZoomControl = false;

@@ -101,6 +101,38 @@ public class WebClipDurationTests
     }
 
     [Fact]
+    public void TrimmedWebReservationKeepsTimingThroughMetadataAndCompanionAudio()
+    {
+        var project = ProjectStore.CreateNew();
+        var sequence = project.ActiveSequence!;
+        var video = sequence.Tracks.Single(t => t.Name == "V2");
+        var asset = new Asset { Id = "web-broll", Name = "B-roll" };
+        asset.Streams.Add(new StreamInfo { Id = "picture", Kind = "video", Duration = Rational.Time(5) });
+        project.Assets.Add(asset);
+        var clip = new Clip { AssetId = asset.Id, StreamId = "picture", TrackId = video.Id,
+            TimelineStart = Rational.Time(4), Duration = Rational.Time(5), WebAutoDurationSeconds = 5 };
+        sequence.Clips.Add(clip);
+
+        ClipTrimOperations.ApplyEdge(project, clip.Id, left: true, 5);
+        ClipTrimOperations.ApplyEdge(project, clip.Id, left: false, 7);
+        WebClipDuration.Apply(project, asset.Id, 20, completed: false);
+        Assert.Equal(5, clip.WebAutoDurationSeconds);
+        asset.Streams[0].Duration = Rational.Time(12);
+        asset.Streams.Add(new StreamInfo { Id = "sound", Kind = "audio", Duration = Rational.Time(12) });
+        WebClipDuration.Apply(project, asset.Id, 12, completed: true);
+        var companion = Assert.IsType<Clip>(ImportPlacement.PlaceCompanionAudio(sequence, asset, clip.Id));
+
+        Assert.Equal(5, clip.TimelineStart.Seconds);
+        Assert.Equal(1, clip.SourceIn.Seconds);
+        Assert.Equal(2, clip.Duration.Seconds);
+        Assert.Null(clip.WebAutoDurationSeconds);
+        Assert.Equal(clip.TimelineStart, companion.TimelineStart);
+        Assert.Equal(clip.Duration, companion.Duration);
+        Assert.Equal(clip.SourceIn, companion.SourceIn);
+        Assert.Contains(sequence.LinkGroups, group => group.ClipIds.Contains(clip.Id) && group.ClipIds.Contains(companion.Id));
+    }
+
+    [Fact]
     public void RequestedWebSourceRangeKeepsItsEndWhenMetadataChanges()
     {
         var project = ProjectStore.CreateNew();

@@ -23,4 +23,8 @@ public sealed class VideoTransition
 
     [JsonPropertyName("duration_frames")]
     public int DurationFrames { get; set; }
+
+    [JsonPropertyName("repeat_edge_frames")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RepeatEdgeFrames { get; set; }
 }

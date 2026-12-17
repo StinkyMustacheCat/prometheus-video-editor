@@ -75,9 +75,9 @@ public static class WaveformPeakCache
     private const int CacheMagic = 0x33465750; // PWF3: signed float peaks at 1 ms.
     private const long MemoryLimit = 128L * 1024 * 1024;
     private const long DiskLimit = 2L * 1024 * 1024 * 1024;
-    private static readonly string Folder = Environment.GetEnvironmentVariable("PROMETHEUS_WAVEFORM_CACHE") ??
+    internal static readonly string Folder = Environment.GetEnvironmentVariable("PROMETHEUS_WAVEFORM_CACHE") ??
         Path.Combine(Path.GetPathRoot(AppContext.BaseDirectory)!, "Prometheus", "WaveformCacheV3");
-    private static readonly string LegacyFolder = Path.Combine(
+    internal static readonly string LegacyFolder = Environment.GetEnvironmentVariable("PROMETHEUS_LEGACY_WAVEFORM_CACHE") ?? Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "WaveformCacheV3");
     private static readonly SemaphoreSlim DecoderSlot = new(1);
     private static readonly object Gate = new();

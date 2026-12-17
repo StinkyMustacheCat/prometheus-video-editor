@@ -99,7 +99,7 @@ public partial class PropertiesPanelView
         var selectedKind = _transitionChoices[TransitionKind.SelectedIndex];
         var mgt = transition.Kind == selectedKind ? transition.Mgt : MgtTransitionCatalog.Find(project, selectedKind);
         var max = VideoTransitionOperations.MaximumFrames(project, sequence, transition.LeftClipId,
-            transition.RightClipId, selectedKind, mgt);
+            transition.RightClipId, selectedKind, mgt, transition.RepeatEdgeFrames);
         var min = VideoTransitionOperations.MinimumFrames(selectedKind, sequence.Fps.Seconds, mgt);
         var window = VideoTransitionOperations.Window(sequence, transition);
         var locked = sequence.Tracks.Any(t => t.Id == window?.Left.TrackId && t.Locked);
@@ -108,7 +108,9 @@ public partial class PropertiesPanelView
         TransitionDuration.Minimum = min;
         TransitionDuration.Maximum = Math.Max(min, max);
         TransitionHint.Text = locked ? "Pista bloqueada." : max >= min
-            ? $"Máximo disponible: {max} fotogramas ({max / Math.Max(1, sequence.Fps.Seconds):0.00} s)."
+            ? $"Máximo disponible: {max} fotogramas ({max / Math.Max(1, sequence.Fps.Seconds):0.00} s)." +
+                (selectedKind == VideoTransitionOperations.Dissolve && transition.RepeatEdgeFrames
+                    ? " Se repiten los fotogramas de borde cuando falta margen." : "")
             : "Este corte no tiene suficientes fotogramas para ese tipo de transición.";
     }
 

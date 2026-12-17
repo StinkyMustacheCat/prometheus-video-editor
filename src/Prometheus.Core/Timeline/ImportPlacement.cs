@@ -17,11 +17,21 @@ public static class ImportPlacement
                 sequence.Clips.Any(c => c.Id == id && sequence.Tracks.Any(t => t.Id == c.TrackId && t.Kind == "audio"))))) return null;
         var track = LowestFreeTrack(sequence, "audio", video.TimelineStart.Seconds, video.Duration.Seconds);
         var audio = new Clip { Name = asset.Name, AssetId = asset.Id, StreamId = stream.Id, TrackId = track.Id,
-            TimelineStart = video.TimelineStart, SourceIn = video.SourceIn, Duration = video.Duration,
+            TimelineStart = video.TimelineStart, SourceIn = video.SourceIn, Duration = video.Duration, Speed = video.Speed,
             AvailableSourceDurationSeconds = stream.Duration.Seconds > 0 ? stream.Duration.Seconds : null };
         sequence.Clips.Add(audio);
         sequence.LinkGroups.Add(new LinkGroup { ClipIds = new System.Collections.Generic.List<string> { video.Id, audio.Id } });
         return audio;
+    }
+
+    public static (double Offset, double Duration) PlacementSpan(Asset asset, StreamInfo stream,
+        double sourceIn = 0, double? selectedDuration = null)
+    {
+        var offset = Math.Max(0, stream.PtsOrigin.Seconds - asset.PresentationOrigin.Seconds);
+        var recommended = asset.RecommendedDuration?.Seconds ?? 5;
+        var duration = stream.Kind == "image" ? recommended :
+            (stream.Duration.Seconds > 0 ? stream.Duration.Seconds : recommended) - sourceIn;
+        return (offset, selectedDuration ?? duration);
     }
 
     public static (string PrimaryClipId, string PrimaryTrackId) PlaceAsset(Project project, string assetId,
@@ -38,10 +48,8 @@ public static class ImportPlacement
         var created = new System.Collections.Generic.List<string>();
         Clip Place(StreamInfo stream, string kind, Track? selectedTrack)
         {
-            var offset = Math.Max(0, stream.PtsOrigin.Seconds - asset.PresentationOrigin.Seconds);
+            var (offset, duration) = PlacementSpan(asset, stream, sourceIn, selectedDuration);
             var begin = start + offset;
-            var sourceDuration = stream.Duration.Seconds > 0 ? stream.Duration.Seconds : asset.RecommendedDuration?.Seconds ?? 5;
-            var duration = selectedDuration ?? (stream.Kind == "image" ? asset.RecommendedDuration?.Seconds ?? 5 : sourceDuration - sourceIn);
             if (duration < 1.0 / Math.Max(1, sequence.Fps.Seconds))
                 throw new InvalidOperationException("El medio es demasiado corto para insertarlo");
             var track = selectedTrack == null ? LowestFreeTrack(sequence, kind, begin, duration) :

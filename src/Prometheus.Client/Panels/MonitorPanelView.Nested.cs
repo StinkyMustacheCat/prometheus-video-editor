@@ -530,8 +530,10 @@ public partial class MonitorPanelView
     private async Task<bool> PresentLayerAsync(NestedLayer entry, NestedRenderLayer layer, bool updateVisual,
         CancellationToken cancellation = default, bool initial = false)
     {
-        if (entry.Mgt != null) return await entry.Mgt.PresentAsync(layer.SourceSeconds,
-            layer.Clip.MgtOverrides, exact: initial || _transport?.IsPlaying != true, cancellation: cancellation, updateVisual: updateVisual);
+        if (entry.Mgt != null && ProjectController.Instance is { } controller)
+            return await entry.Mgt.PresentAsync(layer.SourceSeconds, layer.Clip.MgtOverrides,
+                controller.CurrentProject, controller.ResourceProjectPath, exact: initial || _transport?.IsPlaying != true,
+                cancellation: cancellation, updateVisual: updateVisual);
         return entry.Gpu != null && await entry.Gpu.PresentAsync(layer.SourceSeconds,
             (!initial || entry.Gpu.HasReusableMovAlpha) && _transport?.IsPlaying == true,
             0.5 / Math.Max(1, ProjectController.Instance?.CurrentProject.ActiveSequence?.Fps.Seconds ?? 60),
