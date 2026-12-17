@@ -63,15 +63,12 @@ public static class WebMediaNaming
         return string.IsNullOrWhiteSpace(suffix) ? source : source + " · " + suffix;
     }
 
-    internal static string PublishDownload(string stagedPath, string title, string role, string downloadId)
+    internal static string PublishDownload(string stagedPath, string title, string role)
     {
         var folder = Path.GetDirectoryName(stagedPath)!;
-        var quality = role == "preview" ? "ligera" : "completa";
-        var suffix = $" [{quality}] - {downloadId[..12]}{Path.GetExtension(stagedPath)}";
-        // Preserve headroom for tools that do not support extended Windows paths.
-        var limit = Math.Min(80, 240 - folder.Length - 1 - suffix.Length);
+        var extension = Path.GetExtension(stagedPath);
+        var quality = role == "preview" ? " (ligera)" : "";
         const string fallback = "Medio web";
-        if (limit < fallback.Length) return stagedPath;
 
         var sanitized = Regex.Replace(title, """[\p{Cc}\p{Cf}<>:"/\\|?*]+""", " ");
         var stem = string.Join(' ', sanitized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim('.');
@@ -80,23 +77,30 @@ public static class WebMediaNaming
         if (Regex.IsMatch(stem.Split('.')[0].TrimEnd(), "^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
             stem = "Medio " + stem;
-        if (stem.Length > limit)
+        var graphemes = StringInfo.ParseCombiningCharacters(stem);
+        for (var copy = 1; ; copy++)
         {
-            var cut = StringInfo.ParseCombiningCharacters(stem).Last(index => index <= limit);
-            stem = stem[..cut].TrimEnd(' ', '.');
-            if (stem.Length == 0) stem = fallback;
-        }
-
-        var destination = Path.Combine(folder, stem + suffix);
-        try
-        {
-            File.Move(stagedPath, destination);
-            return destination;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            // A filename conflict must not make a valid download unusable.
-            return stagedPath;
+            var suffix = quality + (copy == 1 ? "" : $" ({copy.ToString(CultureInfo.InvariantCulture)})") + extension;
+            // Leave space for tools that use ordinary Win32 paths.
+            var limit = Math.Min(80, 240 - folder.Length - 1 - suffix.Length);
+            if (limit < fallback.Length) return stagedPath;
+            var shortened = stem.Length <= limit ? stem : stem[..graphemes.Last(index => index <= limit)].TrimEnd(' ', '.');
+            if (shortened.Length == 0) shortened = fallback;
+            var destination = Path.Combine(folder, shortened + suffix);
+            if (string.Equals(stagedPath, destination, StringComparison.OrdinalIgnoreCase)) return stagedPath;
+            try
+            {
+                File.Move(stagedPath, destination);
+                return destination;
+            }
+            catch (IOException) when (File.Exists(destination) || Directory.Exists(destination))
+            {
+                // Another download may have taken this name just before the atomic move.
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return stagedPath;
+            }
         }
     }
 

@@ -232,7 +232,7 @@ public static class WebMediaService
                 throw new InvalidOperationException("El inicio del tramo está fuera de la duración del medio. Ajusta el inicio o vuelve a importar el enlace.");
             var incompatibleClips = 0;
             var downloadedName = controller.CurrentProject.Assets.First(a => a.Id == assetId).Name;
-            var publishedPath = WebMediaNaming.PublishDownload(path, downloadedName, role, fileId);
+            var publishedPath = WebMediaNaming.PublishDownload(path, downloadedName, role);
             if (publishedPath != path) namedDownload = publishedPath;
             path = publishedPath;
             controller.UndoRedo.Commit(p => {
