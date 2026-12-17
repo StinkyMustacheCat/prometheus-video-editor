@@ -56,6 +56,38 @@ public class WebMediaNamingTests
     }
 
     [Fact]
+    public void CompletedDownloadsUseTheProjectTitleAndKeepDistinctRepresentations()
+    {
+        var folder = Directory.CreateTempSubdirectory("prom-web-name-");
+        try
+        {
+            const string id = "c4a81b29f702aa353333333333333333";
+            var staged = Path.Combine(folder.FullName, id + ".mp4");
+            File.WriteAllText(staged, "original sintético");
+            var final = WebMediaNaming.PublishDownload(staged, "Playa: cámara 2 / toma 1", "final", id);
+            Assert.Equal("Playa cámara 2 toma 1 [completa] - c4a81b29f702.mp4", Path.GetFileName(final));
+            Assert.False(File.Exists(staged));
+
+            File.WriteAllText(staged, "vista sintética");
+            var preview = WebMediaNaming.PublishDownload(staged, "Playa: cámara 2 / toma 1", "preview", id);
+            Assert.Equal("Playa cámara 2 toma 1 [ligera] - c4a81b29f702.mp4", Path.GetFileName(preview));
+            Assert.Equal("vista sintética", File.ReadAllText(preview));
+
+            File.WriteAllText(staged, "segunda descarga");
+            Assert.Equal(staged, WebMediaNaming.PublishDownload(staged, "Playa: cámara 2 / toma 1", "final", id));
+            Assert.Equal("original sintético", File.ReadAllText(final));
+            Assert.Equal("segunda descarga", File.ReadAllText(staged));
+
+            var restricted = WebMediaNaming.PublishDownload(staged, "NUL." + new string('á', 200), "final", id);
+            Assert.StartsWith("Medio NUL.", Path.GetFileName(restricted));
+            Assert.True(restricted.Length <= 240);
+            Assert.Equal("segunda descarga", File.ReadAllText(restricted));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+
+    [Fact]
     public void MetadataUpdate_ResizesProvisionalClipAndPreservesLaterManualNames()
     {
         var uri = new Uri("https://www.instagram.com/reel/abc/");

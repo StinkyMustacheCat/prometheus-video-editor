@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Prometheus.Core.Model;
 
 namespace Prometheus.Client.Services;
@@ -60,6 +61,43 @@ public static class WebMediaNaming
         var source = !string.IsNullOrWhiteSpace(account) ? account : metadata.Platform ?? "Medio web";
         var suffix = metadata.PublishedAt ?? id;
         return string.IsNullOrWhiteSpace(suffix) ? source : source + " · " + suffix;
+    }
+
+    internal static string PublishDownload(string stagedPath, string title, string role, string downloadId)
+    {
+        var folder = Path.GetDirectoryName(stagedPath)!;
+        var quality = role == "preview" ? "ligera" : "completa";
+        var suffix = $" [{quality}] - {downloadId[..12]}{Path.GetExtension(stagedPath)}";
+        // Preserve headroom for tools that do not support extended Windows paths.
+        var limit = Math.Min(80, 240 - folder.Length - 1 - suffix.Length);
+        const string fallback = "Medio web";
+        if (limit < fallback.Length) return stagedPath;
+
+        var sanitized = Regex.Replace(title, """[\p{Cc}\p{Cf}<>:"/\\|?*]+""", " ");
+        var stem = string.Join(' ', sanitized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim('.');
+        stem = stem.Trim();
+        if (stem.Length == 0) stem = fallback;
+        if (Regex.IsMatch(stem.Split('.')[0].TrimEnd(), "^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            stem = "Medio " + stem;
+        if (stem.Length > limit)
+        {
+            var cut = StringInfo.ParseCombiningCharacters(stem).Last(index => index <= limit);
+            stem = stem[..cut].TrimEnd(' ', '.');
+            if (stem.Length == 0) stem = fallback;
+        }
+
+        var destination = Path.Combine(folder, stem + suffix);
+        try
+        {
+            File.Move(stagedPath, destination);
+            return destination;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A filename conflict must not make a valid download unusable.
+            return stagedPath;
+        }
     }
 
     private static string Platform(Uri uri)

@@ -200,6 +200,7 @@ public static class WebMediaService
         SetState(assetId, "preparing", "Preparando " + WebDownloadSettings.QualityLabel(requestedQuality) + "…");
         controller.ReportStatus("Preparando enlace: " + uri.Host + " · " + WebDownloadSettings.QualityLabel(requestedQuality));
         string? folder = null;
+        string? namedDownload = null;
         var fileId = Guid.NewGuid().ToString("N");
         try
         {
@@ -231,6 +232,9 @@ public static class WebMediaService
                 throw new InvalidOperationException("El inicio del tramo está fuera de la duración del medio. Ajusta el inicio o vuelve a importar el enlace.");
             var incompatibleClips = 0;
             var downloadedName = controller.CurrentProject.Assets.First(a => a.Id == assetId).Name;
+            var publishedPath = WebMediaNaming.PublishDownload(path, downloadedName, role, fileId);
+            if (publishedPath != path) namedDownload = publishedPath;
+            path = publishedPath;
             controller.UndoRedo.Commit(p => {
                 var target = p.Assets.First(a => a.Id == assetId);
                 target.Representations.RemoveAll(r => r.Role == role);
@@ -304,6 +308,7 @@ public static class WebMediaService
                 (role == "preview" ? " · vista ligera" : " · vista completa"));
             CleanDownloadFiles(folder, fileId, path);
             folder = null;
+            namedDownload = null;
             controller.ReportStatus("Medio web resuelto: " + controller.CurrentProject.Assets.First(a => a.Id == assetId).Name);
             if (incompatibleClips > 0) controller.ReportStatus($"{incompatibleClips} clip(s) retirados: el medio no corresponde a la pista elegida");
             SetState(assetId, "ready", role == "final" && requestedQuality == WebDownloadQuality.Light
@@ -350,6 +355,9 @@ public static class WebMediaService
             Running.TryRemove(assetId, out _);
             token.Dispose();
             if (folder != null) CleanDownloadFiles(folder, fileId, null);
+            if (namedDownload != null && !controller.CurrentProject.Assets.SelectMany(item => item.Representations)
+                    .Any(rep => string.Equals(rep.Locator.Path, namedDownload, StringComparison.OrdinalIgnoreCase)))
+                DeleteDownloadFile(namedDownload);
         }
     }
 
@@ -359,10 +367,14 @@ public static class WebMediaService
         {
             var keepPath = keep == null ? null : Path.GetFullPath(keep);
             foreach (var path in Directory.EnumerateFiles(Path.GetFullPath(folder), id + "*"))
-                if (!path.Equals(keepPath, StringComparison.OrdinalIgnoreCase))
-                    try { File.Delete(path); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                if (!path.Equals(keepPath, StringComparison.OrdinalIgnoreCase)) DeleteDownloadFile(path);
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void DeleteDownloadFile(string path)
+    {
+        try { File.Delete(path); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
