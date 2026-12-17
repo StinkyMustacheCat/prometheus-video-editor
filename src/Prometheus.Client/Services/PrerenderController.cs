@@ -295,7 +295,9 @@ internal sealed class PrerenderController
                     await SequenceExportService.PrerenderAsync(project, path, output, media!, available, heavyKeys,
                         options, settings.DiskMiB * 1024L * 1024, progress.Report, source.Token);
                 }
-                return (Done: available.Length, Missing: requested.Length - available.Length);
+                return (Done: available.Length, Missing: requested.Length - available.Length,
+                    HasPicture: spans.Any(span => span.HasPicture && (scope.Length == 0 ||
+                        scope.Any(range => span.Start < range.End && span.End > range.Start))));
             }, source.Token);
 
             source.Token.ThrowIfCancellationRequested();
@@ -303,6 +305,7 @@ internal sealed class PrerenderController
             _controller.ReportStatus(count.Done > 0
                 ? $"{prefix} terminado · {count.Done} tramo(s)" +
                     (count.Missing > 0 ? $" · {count.Missing} pendiente(s) por medios" : "")
+                : !count.HasPicture ? "El rango no tiene imagen para prerenderizar."
                 : heavyOnly ? "El rango no tiene tramos rojos pendientes." : "El rango ya está prerenderizado.");
         }
         catch (OperationCanceledException)

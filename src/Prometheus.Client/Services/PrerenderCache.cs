@@ -133,7 +133,7 @@ internal static class PrerenderCache
             var spans = PrerenderPlan.Build(project, projectPath, media, output, options,
                 inspection.StartSeconds, inspection.EndSeconds);
             var candidates = new Dictionary<string, Segment>();
-            foreach (var item in spans.Select(span => Find(span, format)).OfType<Segment>())
+            foreach (var item in spans.DistinctBy(span => span.Key).Select(span => Find(span, format)).OfType<Segment>())
                 if (string.Equals(await ChecksumAsync(Video(item.Key, format), cancellation), item.Checksum, StringComparison.Ordinal))
                     candidates[item.Key] = item;
             var reference = candidates.Values.GroupBy(item => (item.Backend, item.StreamSignature))

@@ -23,7 +23,13 @@ internal static class PrerenderPlan
 
     internal static IOrderedEnumerable<PrerenderSpan> Prioritize(IEnumerable<PrerenderSpan> spans) =>
         spans.OrderByDescending(span => span.Heavy).ThenBy(span => span.FirstFrame);
-    private sealed record Input(Clip Clip, bool Heavy, string Signature);
+    private sealed record Capsule(string Signature, long LocalFrameOffset);
+    private sealed record Input(Clip Clip, bool Heavy, string Signature, Capsule? Reusable, FrameRange[] Picture);
+    private readonly record struct FrameRange(int First, int End)
+    {
+        internal bool Intersects(int first, int end) => First < end && End > first;
+    }
+    private sealed record Region(int First, int End, Input[] Visible, Window[] Cuts, Capsule? Reusable);
     private sealed record Window(VideoTransitionWindow Cut, string Signature);
 
     internal static IReadOnlyList<PrerenderSpan> Build(Project project, string? projectPath,
@@ -35,47 +41,67 @@ internal static class PrerenderPlan
         var frames = FrameAt(end);
         if (frames == 0) return [];
 
-        var tracks = design.Tracks.Where(t => t.Enabled && t.Kind == "video").ToDictionary(t => t.Id);
+        var subtitleScene = SubtitleRenderPlan.Enabled(project);
+        var transcript = subtitleScene ? SubtitleAnimation.BuildTranscript(project) : null;
+        var tracks = design.Tracks.Where(t => t.Enabled && t.Kind == "video" && (!subtitleScene || t.Role != "subtitle"))
+            .ToDictionary(t => t.Id);
         var roots = design.Clips.Where(c => c.Enabled && c.Speed.Seconds > 0 && tracks.ContainsKey(c.TrackId)).ToArray();
         var cutWindows = design.VideoTransitions.Select(t => VideoTransitionOperations.Window(design, t))
             .OfType<VideoTransitionWindow>().ToArray();
         var cutIds = cutWindows.SelectMany(c => new[] { c.Left.Id, c.Right.Id }).ToHashSet();
         var assetIdentity = new Dictionary<string, string>();
         var assets = project.Assets.ToDictionary(a => a.Id);
-        var inputs = roots.Where(c => c.TimelineStart.Seconds < end && c.EndSeconds > start || cutIds.Contains(c.Id))
-            .Select(c =>
-            {
-                var all = Descendants(c).ToArray();
-                var track = tracks[c.TrackId];
-                var resources = all.SelectMany(item => item.Effects.Concat(
-                        item.NestedContent?.Tracks.SelectMany(lane => lane.Effects) ?? []))
-                    .Concat(track.Effects).SelectMany(effect => effect.Parameters.Values)
-                    .Select(value => value.ResourceId).Where(id => id != null).ToHashSet();
-                var resourceFiles = project.EffectResources.Where(r => resources.Contains(r.Id)).Select(r => new
-                {
-                    r.Id, File = Stamp(r.Relative && projectPath != null
-                        ? Path.Combine(ProjectStorage.GetDataDirectory(projectPath), r.Uri) : r.Uri, includePath: false)
-                });
-                var masks = projectPath == null ? null : all.SelectMany(item => item.SamMaskTracks.Concat(
-                        item.MaskLayers.SelectMany(layer => layer.SamMaskTracks)))
-                    .Select(t => new { t.Id, File = Stamp(SamMaskTrackStore.PathFor(projectPath, t.Id), includePath: false) });
-                var heavy = c.NestedContent != null || NestedRenderTree.HasTrackEffects(track) ||
-                    c.Effects.Any(e => e.Enabled && AudioEffects.Find(e.EffectId) == null) ||
-                    c.KeyframeTracks.Count > 0 || c.ShapeMask != null || c.SamMasks.Count > 0 ||
-                    c.SamMaskTracks.Count > 0 || c.MaskLayers.Any(m => m.Enabled) ||
-                    assets.TryGetValue(c.AssetId, out var asset) && (asset.TextOverlay != null || asset.Source.Kind == "mgt");
-                return new Input(c, heavy, Fingerprint(new
-                {
-                    Clip = c, track.Order, track.Role, TrackEffects = track.Effects,
-                    Assets = all.Select(item => item.AssetId).Distinct().Select(AssetKey),
-                    Resources = resourceFiles, Masks = masks
-                }));
-            }).ToArray();
-        var transitions = cutWindows.Select(c => new Window(c, Fingerprint(c.Transition))).ToArray();
-        var subtitles = SubtitleRenderPlan.Enabled(project) ? Fingerprint(new
+        var inputs = new List<Input>();
+        foreach (var c in roots)
         {
-            design.SubtitleAnimation, design.DurationSeconds, Effects = SubtitleTrack.Find(design)?.Effects,
-            Transcript = SubtitleAnimation.BuildTranscript(project)
+            if ((c.TimelineStart.Seconds >= end || c.EndSeconds <= start) && !cutIds.Contains(c.Id)) continue;
+            var picture = MergePicture(PictureWindows(c, 0, 1, start, end, 0)
+                .Select(window => new FrameRange(FrameAt(window.Start), FrameAt(window.End))));
+            if (picture.Length == 0 && !cutIds.Contains(c.Id)) continue;
+            var all = Descendants(c).ToArray();
+            var track = tracks[c.TrackId];
+            var resources = all.SelectMany(item => item.Effects.Concat(
+                    item.NestedContent?.Tracks.SelectMany(lane => lane.Effects) ?? []))
+                .Concat(track.Effects).SelectMany(effect => effect.Parameters.Values)
+                .Select(value => value.ResourceId).Where(id => id != null).ToHashSet();
+            var resourceFiles = project.EffectResources.Where(r => resources.Contains(r.Id)).Select(r => new
+            {
+                r.Id, File = Stamp(r.Relative && projectPath != null
+                    ? Path.Combine(ProjectStorage.GetDataDirectory(projectPath), r.Uri) : r.Uri, includePath: false)
+            });
+            var masks = projectPath == null ? null : all.SelectMany(item => item.SamMaskTracks.Concat(
+                    item.MaskLayers.SelectMany(layer => layer.SamMaskTracks)))
+                .Select(t => new { t.Id, File = Stamp(SamMaskTrackStore.PathFor(projectPath, t.Id), includePath: false) });
+            var heavy = c.NestedContent != null || NestedRenderTree.HasTrackEffects(track) ||
+                c.Effects.Any(e => e.Enabled && AudioEffects.Find(e.EffectId) == null) ||
+                c.KeyframeTracks.Count > 0 || c.ShapeMask != null || c.SamMasks.Count > 0 ||
+                c.SamMaskTracks.Count > 0 || c.MaskLayers.Any(m => m.Enabled) ||
+                assets.TryGetValue(c.AssetId, out var asset) && (asset.TextOverlay != null || asset.Source.Kind == "mgt");
+            var dependencies = new
+            {
+                Assets = all.Select(item => item.AssetId).Distinct().Select(AssetKey).ToArray(),
+                Resources = resourceFiles.ToArray(), Masks = masks?.ToArray()
+            };
+            var reusable = c.NestedContent is { } content && c.NestedRole == "video" &&
+                track.Role != "subtitle" && !NestedRenderTree.HasTrackEffects(track) &&
+                StaticContainer(c) && AtFrame(start, out var startFrame) &&
+                AtFrame(c.TimelineStart.Seconds, out var position) && AtFrame(c.SourceIn.Seconds, out var local) &&
+                !all.Any(item => assets.GetValueOrDefault(item.AssetId)?.Source.Kind == "mgt" ||
+                    item.NestedContent?.VideoTransitions.Any(transition => transition.Mgt != null) == true)
+                ? new Capsule(Fingerprint(new { c.AssetId, c.Visual, Content = content, dependencies }),
+                    startFrame - position + local)
+                : null;
+            var signature = Fingerprint(new
+            {
+                Clip = c, track.Order, track.Role, TrackEffects = track.Effects,
+                dependencies.Assets, dependencies.Resources, dependencies.Masks
+            });
+            inputs.Add(new Input(c, heavy, signature, reusable, picture));
+        }
+        var transitions = cutWindows.Select(c => new Window(c, Fingerprint(c.Transition))).ToArray();
+        var subtitles = transcript is { cues.Count: > 0 } ? Fingerprint(new
+        {
+            design.SubtitleAnimation, design.DurationSeconds, Effects = SubtitleTrack.Find(design)?.Effects, Transcript = transcript
         }) : null;
         var alpha = options.Format == ExportFormat.ProRes4444;
         var profile = Fingerprint(new
@@ -93,43 +119,118 @@ internal static class PrerenderPlan
         if (alpha) profile = Fingerprint(new { profile, options.Format });
 
         var boundaries = new SortedSet<int> { 0, frames };
-        foreach (var input in inputs)
+        foreach (var window in inputs.SelectMany(input => input.Picture))
         {
-            boundaries.Add(FrameAt(input.Clip.TimelineStart.Seconds));
-            boundaries.Add(FrameAt(input.Clip.EndSeconds));
+            boundaries.Add(window.First);
+            boundaries.Add(window.End);
         }
         foreach (var window in transitions)
         {
             boundaries.Add(FrameAt(window.Cut.Start));
             boundaries.Add(FrameAt(window.Cut.End));
         }
-        if (design.MarkInSeconds is { } markIn) boundaries.Add(FrameAt(markIn));
-        if (design.MarkOutSeconds is { } markOut) boundaries.Add(FrameAt(markOut));
-        for (var boundary = Math.Floor(start / ChunkSeconds + 1) * ChunkSeconds; boundary < end; boundary += ChunkSeconds)
-            boundaries.Add(FrameAt(boundary));
+        var marks = new HashSet<int>();
+        if (design.MarkInSeconds is { } markIn) marks.Add(FrameAt(markIn));
+        if (design.MarkOutSeconds is { } markOut) marks.Add(FrameAt(markOut));
+        boundaries.UnionWith(marks);
 
-        var spans = new List<PrerenderSpan>(boundaries.Count - 1);
+        var regions = new List<Region>();
         var current = 0;
         foreach (var next in boundaries.Skip(1))
         {
-            var from = start + current / fps;
-            var to = Math.Min(end, start + next / fps);
             var cuts = transitions.Where(window => FrameAt(window.Cut.Start) < next &&
                 FrameAt(window.Cut.End) > current).ToArray();
-            var visible = inputs.Where(input => FrameAt(input.Clip.TimelineStart.Seconds) < next &&
-                FrameAt(input.Clip.EndSeconds) > current || cuts.Any(w =>
-                    w.Cut.Left.Id == input.Clip.Id || w.Cut.Right.Id == input.Clip.Id)).ToArray();
-            var picture = visible.Length > 0 || subtitles != null;
-            var heavy = cuts.Length > 0 || visible.Length > 1 || visible.Any(input => input.Heavy) || subtitles != null;
-            var key = picture ? Fingerprint(new
-            {
-                profile, Frame = Math.Round(start * fps + current, 8), Count = next - current,
-                Clips = visible.Select(input => input.Signature), Cuts = cuts.Select(window => window.Signature), subtitles
-            }) : "";
-            spans.Add(new(current, next - current, from, to, picture, heavy, key));
+            var visible = inputs.Where(input => input.Picture.Any(window => window.Intersects(current, next)) ||
+                cuts.Any(w => w.Cut.Left.Id == input.Clip.Id || w.Cut.Right.Id == input.Clip.Id)).ToArray();
+            var reusable = visible.Length == 1 && cuts.Length == 0 && subtitles == null ? visible[0].Reusable : null;
+            // A plain razor cut leaves consecutive windows with the same source-to-output mapping.
+            if (reusable != null && regions.Count > 0 && regions[^1].Reusable == reusable && !marks.Contains(current))
+                regions[^1] = regions[^1] with { End = next };
+            else
+                regions.Add(new(current, next, visible, cuts, reusable));
             current = next;
         }
+
+        var spans = new List<PrerenderSpan>(regions.Count);
+        var timelineChunks = new SortedSet<int>();
+        for (var boundary = Math.Floor(start / ChunkSeconds + 1) * ChunkSeconds; boundary < end; boundary += ChunkSeconds)
+            timelineChunks.Add(FrameAt(boundary));
+        foreach (var region in regions)
+        {
+            var first = region.First;
+            if (region.Reusable is { } capsule)
+            {
+                var chunkFrames = Math.Max(1, (int)Math.Round(fps * ChunkSeconds));
+                var local = capsule.LocalFrameOffset + first;
+                for (var seam = (long)Math.Floor((double)local / chunkFrames) * chunkFrames + chunkFrames;
+                    seam < capsule.LocalFrameOffset + region.End; seam += chunkFrames)
+                    Emit((int)(seam - capsule.LocalFrameOffset));
+            }
+            else
+            {
+                foreach (var seam in timelineChunks.GetViewBetween(region.First + 1, region.End))
+                    if (seam < region.End) Emit(seam);
+            }
+            Emit(region.End);
+
+            void Emit(int next)
+            {
+                var picture = region.Visible.Length > 0 || subtitles != null;
+                var heavy = region.Cuts.Length > 0 || region.Visible.Length > 1 ||
+                    region.Visible.Any(input => input.Heavy) || subtitles != null;
+                var key = region.Reusable is { } reusable
+                    ? Fingerprint(new { profile, Capsule = reusable.Signature, LocalFrame = reusable.LocalFrameOffset + first, Count = next - first })
+                    : !picture ? "" : Fingerprint(new
+                    {
+                        profile, Frame = Math.Round(start * fps + first, 8), Count = next - first,
+                        Clips = region.Visible.Select(input => input.Signature),
+                        Cuts = region.Cuts.Select(window => window.Signature), subtitles
+                    });
+                spans.Add(new(first, next - first, start + first / fps, Math.Min(end, start + next / fps), picture, heavy, key));
+                first = next;
+            }
+        }
         return spans;
+
+        bool AtFrame(double time, out long frame)
+        {
+            var exact = time * fps;
+            frame = (long)Math.Round(exact);
+            return Math.Abs(exact - frame) < 0.000001;
+        }
+
+        IEnumerable<(double Start, double End)> PictureWindows(Clip clip, double bias, double rate,
+            double lower, double upper, int depth)
+        {
+            lower = Math.Max(lower, (clip.TimelineStart.Seconds - bias) / rate);
+            upper = Math.Min(upper, (clip.EndSeconds - bias) / rate);
+            if (upper <= lower) yield break;
+            if (clip.NestedContent == null || depth >= 16)
+            {
+                yield return (lower, upper);
+                yield break;
+            }
+            if (clip.NestedRole != "video") yield break;
+
+            var content = clip.NestedContent;
+            var childBias = clip.SourceIn.Seconds + (bias - clip.TimelineStart.Seconds) * clip.Speed.Seconds;
+            var childRate = rate * clip.Speed.Seconds;
+            if (content.VideoTransitions.Count > 0)
+            {
+                var scope = VideoTransitionOperations.NestedSequence(content, design.Fps);
+                foreach (var window in content.VideoTransitions.Select(t => VideoTransitionOperations.Window(scope, t))
+                    .OfType<VideoTransitionWindow>())
+                {
+                    var from = Math.Max(lower, (window.Start - childBias) / childRate);
+                    var to = Math.Min(upper, (window.End - childBias) / childRate);
+                    if (to > from) yield return (from, to);
+                }
+            }
+            var trackIds = content.Tracks.Where(track => track.Enabled && track.Kind == "video").Select(track => track.Id).ToHashSet();
+            foreach (var child in content.Clips.Where(child => child.Enabled && child.Speed.Seconds > 0 && trackIds.Contains(child.TrackId)))
+                foreach (var window in PictureWindows(child, childBias, childRate, lower, upper, depth + 1))
+                    yield return window;
+        }
 
         int FrameAt(double time) => Math.Max(0, (int)Math.Ceiling((Math.Clamp(time, start, end) - start) * fps - 0.000001));
 
@@ -144,6 +245,23 @@ internal static class PrerenderPlan
                 Location = TextMediaService.IsGeneratedVisual(asset) ? null : media.VideoSourceIdentity(asset)
             });
         }
+    }
+
+    private static bool StaticContainer(Clip clip) =>
+        clip.Speed.Seconds == 1 && ClipBlendModes.GpuId(clip.Visual.BlendMode) == 0 &&
+        clip.KeyframeTracks.Count == 0 && clip.Effects.All(effect => !effect.Enabled) &&
+        clip.ShapeMask == null && clip.SamMasks.Count == 0 && clip.SamMaskTracks.Count == 0 &&
+        clip.MaskLayers.All(mask => !mask.Enabled);
+
+    private static FrameRange[] MergePicture(IEnumerable<FrameRange> windows)
+    {
+        var result = new List<FrameRange>();
+        foreach (var window in windows.Where(window => window.First < window.End).OrderBy(window => window.First))
+        {
+            if (result.Count == 0 || result[^1].End < window.First) result.Add(window);
+            else if (result[^1].End < window.End) result[^1] = result[^1] with { End = window.End };
+        }
+        return result.ToArray();
     }
 
     private static IEnumerable<Clip> Descendants(Clip clip)
