@@ -568,12 +568,7 @@ internal sealed partial class McpChangeService
     private static void Link(Sequence s, JsonElement a, Dictionary<string, string> refs)
     {
         var ids = Ids(a, "clip_ids", refs).Distinct().ToArray();
-        if (ids.Length < 2 || ids.Any(id => !s.Clips.Any(c => c.Id == id)))
-            throw new ArgumentException("Se requieren dos o más medios existentes");
-        if (ids.Any(id => s.LinkGroups.Any(g => g.ClipIds.Contains(id))))
-            throw new InvalidOperationException("Desvincula los medios antes de crear otro vínculo");
-        foreach (var id in ids) Unlocked(s, s.Clips.Single(c => c.Id == id));
-        s.LinkGroups.Add(new LinkGroup { ClipIds = ids.ToList() });
+        ClipLinkOperations.Link(s, ids);
     }
 
     private static void Unlink(Sequence s, JsonElement a, Dictionary<string, string> refs)

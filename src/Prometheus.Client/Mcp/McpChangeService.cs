@@ -40,7 +40,7 @@ internal sealed partial class McpChangeService
         new("clip.move", ["clip_id", "at_seconds", "track_id"], ["sequence_id", "placement"]),
         new("clip.duplicate", ["clip_id", "at_seconds", "track_id"], ["sequence_id", "placement", "result"]),
         new("clip.set_enabled", ["clip_id", "enabled"], ["sequence_id"]),
-        new("gap.close", ["track_id", "at_seconds"], ["sequence_id"]),
+        new("gap.close", ["track_id", "at_seconds"], ["sequence_id", "all_tracks"]),
         new("marker.create", ["at_seconds"], ["sequence_id", "name", "result"]),
         new("marker.move", ["marker_id", "at_seconds"], ["sequence_id"]),
         new("marker.rename", ["marker_id", "name"], ["sequence_id"]),
@@ -390,7 +390,8 @@ internal sealed partial class McpChangeService
                 var time = Time(a, "at_seconds");
                 var gap = CollisionEngine.DetectGaps(s, lane.Id)
                     .FirstOrDefault(g => g.StartSeconds <= time && time < g.EndSeconds);
-                if (gap == null || !CollisionEngine.RippleDeleteGap(s, lane.Id, gap.StartSeconds, gap.EndSeconds))
+                if (gap == null || !CollisionEngine.RippleDeleteGap(s, lane.Id, gap.StartSeconds, gap.EndSeconds,
+                    allTracks: McpJson.Bool(a, "all_tracks", true)))
                     throw new ArgumentException("No hay hueco cerrable en ese punto"); break;
             case "marker.create":
                 var marker = new SequenceMarker { Time = Rational.Time(Time(a, "at_seconds")),

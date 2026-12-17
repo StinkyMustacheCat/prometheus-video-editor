@@ -57,7 +57,11 @@ public static class CollisionEngine
     /// <summary>
     /// Divide un clip exactamente en el tiempo indicado (Razor Cut / Rocker Gesture).
     /// </summary>
-    public static (Clip? Left, Clip? Right) SplitClip(Sequence sequence, string clipId, double cutTimeSeconds)
+    public static (Clip? Left, Clip? Right) SplitClip(Sequence sequence, string clipId, double cutTimeSeconds) =>
+        SplitClip(sequence, clipId, cutTimeSeconds, keepMembership: true);
+
+    private static (Clip? Left, Clip? Right) SplitClip(Sequence sequence, string clipId, double cutTimeSeconds,
+        bool keepMembership)
     {
         var clip = sequence.Clips.Find(c => string.Equals(c.Id, clipId, StringComparison.OrdinalIgnoreCase));
         if (clip == null)
@@ -88,13 +92,9 @@ public static class CollisionEngine
         sequence.Clips.Add(rightClip);
 
         // Actualizar link_groups si el clip pertenecía a alguno
-        foreach (var lg in sequence.LinkGroups)
-        {
-            if (lg.ClipIds.Contains(clip.Id))
-            {
-                lg.ClipIds.Add(rightClip.Id);
-            }
-        }
+        if (keepMembership)
+            foreach (var group in sequence.LinkGroups.Where(group => group.ClipIds.Contains(clip.Id)))
+                group.ClipIds.Add(rightClip.Id);
 
         return (clip, rightClip);
     }
@@ -106,16 +106,21 @@ public static class CollisionEngine
         if (anchor == null || cutTimeSeconds < anchor.TimelineStart.Seconds + minimum - 0.000001 ||
             cutTimeSeconds > anchor.EndSeconds - minimum + 0.000001)
             return Array.Empty<Clip>();
-        var group = sequence.LinkGroups.FirstOrDefault(g => g.ClipIds.Contains(anchorId));
-        var ids = group?.ClipIds.ToArray() ?? new[] { anchorId };
-        var crossing = sequence.Clips.Where(c => ids.Contains(c.Id) && cutTimeSeconds >= c.TimelineStart.Seconds + minimum - 0.000001 &&
-            cutTimeSeconds <= c.EndSeconds - minimum + 0.000001).ToArray();
-        if (crossing.Any(c => sequence.Tracks.Any(t => t.Id == c.TrackId && t.Locked))) return Array.Empty<Clip>();
+        var group = sequence.LinkGroups.Any(link => link.ClipIds.Contains(anchorId))
+            ? ClipLinkOperations.Normalize(sequence, out _).Find(link => link.ClipIds.Contains(anchorId))
+            : null;
+        var ids = (group?.ClipIds ?? [anchorId]).ToHashSet(StringComparer.Ordinal);
+        const double tolerance = 0.000001;
+        var crossing = sequence.Clips.Where(c => ids.Contains(c.Id) &&
+            c.TimelineStart.Seconds < cutTimeSeconds - tolerance && c.EndSeconds > cutTimeSeconds + tolerance).ToArray();
+        if (crossing.Any(c => sequence.Tracks.Any(t => t.Id == c.TrackId && t.Locked) ||
+            cutTimeSeconds < c.TimelineStart.Seconds + minimum - tolerance ||
+            cutTimeSeconds > c.EndSeconds - minimum + tolerance)) return Array.Empty<Clip>();
         var rightMap = new Dictionary<string, string>();
         var rights = new List<Clip>();
         foreach (var clip in crossing)
         {
-            var (_, right) = SplitClip(sequence, clip.Id, cutTimeSeconds);
+            var (_, right) = SplitClip(sequence, clip.Id, cutTimeSeconds, keepMembership: false);
             if (right == null) continue;
             rightMap[clip.Id] = right.Id;
             rights.Add(right);
@@ -123,12 +128,14 @@ public static class CollisionEngine
         }
         if (group != null && rights.Count > 0)
         {
-            sequence.LinkGroups.Remove(group);
-            var leftIds = ids.Where(id => sequence.Clips.Any(c => c.Id == id && c.TimelineStart.Seconds < cutTimeSeconds)).ToList();
-            var rightIds = ids.Select(id => rightMap.TryGetValue(id, out var rightId) ? rightId :
-                sequence.Clips.FirstOrDefault(c => c.Id == id && c.TimelineStart.Seconds >= cutTimeSeconds)?.Id)
-                .Where(id => id != null).Select(id => id!).ToList();
-            if (leftIds.Count > 1) sequence.LinkGroups.Add(new LinkGroup { ClipIds = leftIds });
+            sequence.LinkGroups.RemoveAll(link => link.ClipIds.Any(ids.Contains));
+            var members = sequence.Clips.Where(clip => ids.Contains(clip.Id)).ToArray();
+            var leftIds = members.Where(clip => clip.TimelineStart.Seconds < cutTimeSeconds - tolerance)
+                .Select(clip => clip.Id).ToList();
+            var rightIds = members.Where(clip => rightMap.ContainsKey(clip.Id) ||
+                    clip.TimelineStart.Seconds >= cutTimeSeconds - tolerance)
+                .Select(clip => rightMap.GetValueOrDefault(clip.Id, clip.Id)).ToList();
+            if (leftIds.Count > 1) sequence.LinkGroups.Add(new LinkGroup { Id = group.Id, ClipIds = leftIds });
             if (rightIds.Count > 1) sequence.LinkGroups.Add(new LinkGroup { ClipIds = rightIds });
         }
         return rights;
@@ -260,6 +267,16 @@ public static class CollisionEngine
         (a, b) = EditTiming.RemovalInterval(sequence, a, b, clipsToInspect);
         if (b - a + 1e-7 < 1 / Math.Max(1, sequence.Fps.Seconds)) return false;
 
+        var links = ClipLinkOperations.Normalize(sequence, out _);
+        if (targetIds == null)
+        {
+            var edited = clipsToInspect.Select(clip => clip.Id).ToHashSet();
+            var affected = links.Where(link => link.ClipIds.Any(edited.Contains)).SelectMany(link => link.ClipIds).ToHashSet();
+            if (sequence.Clips.Any(clip => affected.Contains(clip.Id) && lockedTrackIds.Contains(clip.TrackId) &&
+                    clip.TimelineStart.Seconds < b && clip.EndSeconds > a))
+                throw new InvalidOperationException("Desbloquea las pistas de los medios vinculados antes de cortar el intervalo.");
+        }
+
         var clipsToRemove = new List<Clip>();
         var clipsToAdd = new List<Clip>();
         var rightMap = new Dictionary<string, string>();
@@ -321,23 +338,29 @@ public static class CollisionEngine
 
         sequence.Clips.AddRange(clipsToAdd);
 
-        // Actualizar grupos vinculados
-        foreach (var lg in sequence.LinkGroups.ToList())
+        foreach (var link in links.Where(link => link.ClipIds.Any(rightMap.ContainsKey)))
         {
-            var rights = new List<string>();
-            foreach (var id in lg.ClipIds)
+            var original = link.ClipIds.ToHashSet();
+            var members = sequence.Clips.Where(clip => original.Contains(clip.Id)).ToArray();
+            sequence.LinkGroups.RemoveAll(existing => existing.ClipIds.Any(original.Contains));
+            if (members.Any(clip => clip.TimelineStart.Seconds < b - GapTolerance && clip.EndSeconds > a + GapTolerance))
             {
-                if (rightMap.TryGetValue(id, out var rid))
-                    rights.Add(rid);
+                // A targeted edit can leave part of the linked group spanning the cut.
+                link.ClipIds = members.Select(clip => clip.Id).Concat(rightMap.Where(pair => original.Contains(pair.Key))
+                    .Select(pair => pair.Value)).ToList();
+                sequence.LinkGroups.Add(link);
+                continue;
             }
-            lg.ClipIds.RemoveAll(id => clipsToRemove.Any(c => c.Id == id));
-            if (rights.Count > 1)
-            {
-                sequence.LinkGroups.Add(new LinkGroup { Id = Guid.NewGuid().ToString("N"), ClipIds = rights });
-            }
-            if (lg.ClipIds.Count < 2)
-                sequence.LinkGroups.Remove(lg);
+
+            var left = members.Where(clip => clip.EndSeconds <= a + GapTolerance).Select(clip => clip.Id).ToList();
+            var right = members.Where(clip => clip.TimelineStart.Seconds >= b - GapTolerance).Select(clip => clip.Id)
+                .Concat(rightMap.Where(pair => original.Contains(pair.Key)).Select(pair => pair.Value)).ToList();
+            if (left.Count > 1) sequence.LinkGroups.Add(new LinkGroup { Id = link.Id, ClipIds = left });
+            if (right.Count > 1) sequence.LinkGroups.Add(new LinkGroup { ClipIds = right });
         }
+        foreach (var group in sequence.LinkGroups)
+            group.ClipIds.RemoveAll(id => clipsToRemove.Any(clip => clip.Id == id));
+        sequence.LinkGroups.RemoveAll(group => group.ClipIds.Count < 2);
 
         foreach (var group in sequence.EditGroups.ToList())
         {
@@ -686,41 +709,51 @@ public static class CollisionEngine
             if (clips.Count == 0)
                 continue;
 
-            // Gap al inicio si el primer clip no arranca en 0
-            if (clips[0].TimelineStart.Seconds > 0.01)
-            {
-                gaps.Add(new TimelineGapInfo
-                {
-                    TrackId = track.Id,
-                    StartSeconds = 0,
-                    EndSeconds = clips[0].TimelineStart.Seconds
-                });
-            }
-
-            // Gaps entre clips contiguos
-            for (int i = 0; i < clips.Count - 1; i++)
-            {
-                double cEnd = clips[i].EndSeconds;
-                double nextStart = clips[i + 1].TimelineStart.Seconds;
-                if (nextStart - cEnd > 0.01)
-                {
-                    gaps.Add(new TimelineGapInfo
-                    {
-                        TrackId = track.Id,
-                        StartSeconds = cEnd,
-                        EndSeconds = nextStart
-                    });
-                }
-            }
+            foreach (var (start, end) in EmptyIntervals(clips))
+                gaps.Add(new TimelineGapInfo { TrackId = track.Id, StartSeconds = start, EndSeconds = end });
         }
 
         return gaps;
     }
 
+    private const double GapTolerance = 0.000001;
+
+    private static IEnumerable<(double Start, double End)> EmptyIntervals(IEnumerable<Clip> clips)
+    {
+        var end = 0.0;
+        foreach (var clip in clips.Where(clip => clip.Duration.Seconds > GapTolerance).OrderBy(clip => clip.TimelineStart))
+        {
+            var start = clip.TimelineStart.Seconds;
+            if (start > end + GapTolerance) yield return (end, start);
+            end = Math.Max(end, clip.EndSeconds);
+        }
+    }
+
+    public static (int Closed, int Blocked) CloseAllGaps(Sequence sequence)
+    {
+        var gaps = EmptyIntervals(sequence.Clips).Reverse().ToArray();
+        var tracks = sequence.Tracks.Select(track => track.Id).ToHashSet();
+        var closed = 0;
+        var blocked = 0;
+        foreach (var (start, end) in gaps)
+        {
+            try
+            {
+                if (CloseInterval(sequence, tracks, end, end - start, allTracks: true)) closed++;
+            }
+            catch (InvalidOperationException)
+            {
+                blocked++;
+            }
+        }
+        return (closed, blocked);
+    }
+
     /// <summary>
     /// Elimina el espacio vacío especificado desplazando a la izquierda los clips posteriores (Ripple Delete).
     /// </summary>
-    public static bool RippleDeleteGap(Sequence sequence, string trackId, double gapStart, double gapEnd)
+    public static bool RippleDeleteGap(Sequence sequence, string trackId, double gapStart, double gapEnd,
+        bool? allTracks = null)
     {
         const double tolerance = 0.001;
         // La selección puede haber quedado obsoleta tras editar la secuencia.
@@ -729,16 +762,16 @@ public static class CollisionEngine
             Math.Abs(g.EndSeconds - gapEnd) < tolerance);
         if (gap == null || gap.DurationSeconds <= tolerance) return false;
 
-        return CloseInterval(sequence, new HashSet<string> { trackId }, gap.EndSeconds, gap.DurationSeconds);
+        return CloseInterval(sequence, new HashSet<string> { trackId }, gap.EndSeconds, gap.DurationSeconds, allTracks: allTracks);
     }
 
     internal static bool CloseInterval(Sequence sequence, IReadOnlySet<string> trackIds, double end,
-        double duration, bool followCaptionsAfterEdit = false, IReadOnlySet<string>? ignoredIds = null)
+        double duration, bool followCaptionsAfterEdit = false, IReadOnlySet<string>? ignoredIds = null, bool? allTracks = null)
     {
         const double tolerance = 0.0001;
         ignoredIds ??= new HashSet<string>();
         var moving = sequence.Clips.Where(c => !ignoredIds.Contains(c.Id) &&
-            (sequence.CloseGapAllTracks || trackIds.Contains(c.TrackId)) &&
+            ((allTracks ?? sequence.CloseGapAllTracks) || trackIds.Contains(c.TrackId)) &&
             c.TimelineStart.Seconds >= end - tolerance)
             .Select(c => c.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var followed = new HashSet<string>();
@@ -781,9 +814,10 @@ public static class CollisionEngine
         var locked = sequence.Tracks.Where(t => t.Locked).Select(t => t.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var movingClips = sequence.Clips.Where(c => moving.Contains(c.Id)).ToArray();
-        if (movingClips.Any(c => locked.Contains(c.TrackId) ||
-            c.TimelineStart.Seconds < end - tolerance))
-            throw new InvalidOperationException("Un medio vinculado o agrupado impide cerrar este hueco sin alterar contenido anterior");
+        if (movingClips.FirstOrDefault(c => locked.Contains(c.TrackId)) is { } lockedClip)
+            throw new InvalidOperationException($"La pista «{sequence.Tracks.First(track => track.Id == lockedClip.TrackId).Name}» está bloqueada.");
+        if (movingClips.FirstOrDefault(c => c.TimelineStart.Seconds < end - tolerance) is { } earlierClip)
+            throw new InvalidOperationException($"El vínculo o grupo de «{earlierClip.Name}» se extiende antes del cierre.");
 
         var newStarts = movingClips.ToDictionary(c => c.Id,
             c => c.TimelineStart.Seconds - duration,
@@ -792,14 +826,17 @@ public static class CollisionEngine
         {
             var ordered = sequence.Clips.Where(c => c.TrackId == lane.Id && !followed.Contains(c.Id) && !ignoredIds.Contains(c.Id))
                 .OrderBy(c => newStarts.GetValueOrDefault(c.Id, c.TimelineStart.Seconds)).ToArray();
-            for (var i = 1; i < ordered.Length; i++)
+            var fixedEnd = double.NegativeInfinity;
+            var movingEnd = double.NegativeInfinity;
+            foreach (var clip in ordered)
             {
-                var left = ordered[i - 1];
-                var right = ordered[i];
-                if (!moving.Contains(left.Id) && !moving.Contains(right.Id)) continue;
-                if (newStarts.GetValueOrDefault(left.Id, left.TimelineStart.Seconds) + left.Duration.Seconds >
-                    newStarts.GetValueOrDefault(right.Id, right.TimelineStart.Seconds) + tolerance)
-                    throw new InvalidOperationException("Cerrar este hueco superpondría medios vinculados o agrupados en otra pista");
+                var start = newStarts.GetValueOrDefault(clip.Id, clip.TimelineStart.Seconds);
+                var moves = moving.Contains(clip.Id);
+                if ((moves ? fixedEnd : movingEnd) > start + tolerance)
+                    throw new InvalidOperationException($"Cerrar este espacio superpondría medios en «{lane.Name}».");
+                var clipEnd = start + clip.Duration.Seconds;
+                if (moves) movingEnd = Math.Max(movingEnd, clipEnd);
+                else fixedEnd = Math.Max(fixedEnd, clipEnd);
             }
         }
 
@@ -816,19 +853,48 @@ public static class CollisionEngine
             : t.Kind != AudioTransitionOperations.FadeIn && t.ClipId == clipId);
     }
 
-    public static void RippleDeleteClip(Sequence sequence, string clipId)
+    public static void RippleDeleteClip(Sequence sequence, string clipId) => RippleDeleteClips(sequence, [clipId]);
+
+    public static void RippleDeleteClips(Sequence sequence, IEnumerable<string> clipIds)
     {
-        var clip = sequence.Clips.FirstOrDefault(c => c.Id == clipId);
-        if (clip == null) return;
-        var linked = sequence.LinkGroups.FirstOrDefault(g => g.ClipIds.Contains(clipId));
-        var deleteIds = (linked?.ClipIds ?? new List<string> { clipId }).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var start = clip.TimelineStart.Seconds;
-        var end = clip.EndSeconds;
-        if (sequence.Clips.Any(c => deleteIds.Contains(c.Id) &&
-            sequence.Tracks.Any(track => track.Id == c.TrackId && track.Locked)))
-            throw new InvalidOperationException("Desbloquea las pistas vinculadas antes de eliminar el clip.");
-        CloseInterval(sequence, sequence.Tracks.Select(track => track.Id).ToHashSet(),
-            end, end - start, followCaptionsAfterEdit: true, ignoredIds: deleteIds);
+        var deleteIds = clipIds.ToHashSet(StringComparer.Ordinal);
+        foreach (var group in ClipLinkOperations.Normalize(sequence, out _).Where(group => group.ClipIds.Any(deleteIds.Contains)))
+            deleteIds.UnionWith(group.ClipIds);
+        foreach (var group in sequence.EditGroups)
+        {
+            if (group.ClipIds.Any(deleteIds.Contains) && !group.ClipIds.All(deleteIds.Contains))
+                throw new InvalidOperationException("Selecciona todos los medios del grupo antes de eliminar con rizo.");
+        }
+
+        var selected = sequence.Clips.Where(clip => deleteIds.Contains(clip.Id)).OrderBy(clip => clip.TimelineStart).ToArray();
+        if (selected.Length == 0) return;
+        if (selected.Any(clip => sequence.Tracks.Any(track => track.Id == clip.TrackId && track.Locked)))
+            throw new InvalidOperationException("Desbloquea las pistas de los medios seleccionados antes de eliminar con rizo.");
+
+        // Merge overlapping selections so shared time is removed only once.
+        var intervals = new List<(double Start, double End)>();
+        foreach (var clip in selected)
+        {
+            var start = clip.TimelineStart.Seconds;
+            if (intervals.Count == 0 || start > intervals[^1].End + GapTolerance)
+                intervals.Add((start, clip.EndSeconds));
+            else if (clip.EndSeconds > intervals[^1].End)
+                intervals[^1] = (intervals[^1].Start, clip.EndSeconds);
+        }
+
+        var trackIds = sequence.Tracks.Select(track => track.Id).ToHashSet();
+        var before = sequence.Clips.Select(clip => (Clip: clip, Start: clip.TimelineStart)).ToArray();
+        try
+        {
+            foreach (var (start, end) in intervals.AsEnumerable().Reverse())
+                CloseInterval(sequence, trackIds, end, end - start, followCaptionsAfterEdit: true,
+                    ignoredIds: deleteIds, allTracks: true);
+        }
+        catch
+        {
+            foreach (var (clip, start) in before) clip.TimelineStart = start;
+            throw;
+        }
         sequence.Clips.RemoveAll(c => deleteIds.Contains(c.Id));
         foreach (var id in deleteIds)
         {

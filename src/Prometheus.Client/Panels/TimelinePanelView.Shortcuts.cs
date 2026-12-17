@@ -26,6 +26,7 @@ public partial class TimelinePanelView
         new("edit.copy", "Copiar", Key.C, KeyModifiers.Control), new("edit.cut", "Cortar", Key.X, KeyModifiers.Control),
         new("edit.paste", "Pegar", Key.V, KeyModifiers.Control), new("edit.delete", "Eliminar", Key.Delete),
         new("edit.delete.back", "Eliminar (alternativo)", Key.Back),
+        new("edit.delete.ripple", "Eliminar con rizo", Key.Delete, KeyModifiers.Shift),
         new("edit.undo", "Deshacer", Key.Z, KeyModifiers.Control), new("edit.redo", "Rehacer", Key.Z, KeyModifiers.Control | KeyModifiers.Shift),
         new("marker.add", "Añadir marcador", Key.M), new("range.in", "Marcar entrada", Key.I), new("range.out", "Marcar salida", Key.O),
         new("marker.previous", "Marcador anterior", Key.PageUp), new("marker.next", "Marcador siguiente", Key.PageDown),
@@ -154,8 +155,12 @@ public partial class TimelinePanelView
             case "edit.cut": CopySelection(); DeleteSelection(); break;
             case "edit.paste": PasteContextual(); break;
             case "edit.delete": case "edit.delete.back":
-                if (TimelineCanvas.Selection.HasGapSelection) TimelineCanvas.RippleDeleteSelectedGap();
+                if (TimelineCanvas.Selection.CurrentGap is { } gap) CloseSelectedGap(gap, allTracks: true);
                 else if (TimelineCanvas.Selection.SelectedClipIds.Count > 0) TimelineCanvas.DeleteSelectedClips();
+                break;
+            case "edit.delete.ripple":
+                if (TimelineCanvas.Selection.CurrentGap is { } rippleGap) CloseSelectedGap(rippleGap, allTracks: true);
+                else RippleDeleteSelection();
                 break;
             case "edit.undo": _controller?.Undo(); break;
             case "edit.redo": _controller?.Redo(); break;

@@ -763,9 +763,9 @@ public partial class TimelinePanelView
                 items.Add(Menu("Restablecer atributos", ResetAttributes));
                 items.Add(Menu("Cortar", () => { CopySelection(); DeleteSelection(); }));
                 var destructive = new List<MenuItem> { Menu("Eliminar", DeleteSelection) };
+                destructive.Add(Menu("Eliminar con rizo", RippleDeleteSelection));
                 if (SelectedIds().Length == 1)
                 {
-                    destructive.Add(Menu("Eliminar y cerrar espacio", () => RippleDeleteClip(id)));
                     var playhead = TimelineCanvas.PlayheadSeconds;
                     if (playhead > clip.TimelineStart.Seconds + 1.0 / 60 && playhead < clip.EndSeconds - 1.0 / 60)
                     {
@@ -814,11 +814,11 @@ public partial class TimelinePanelView
         {
             if (_copiedClips.Count > 0 && _copiedProjectId == _controller.CurrentProject.Id)
                 items.Add(Menu("Pegar en el lector", PasteSelection));
-            if (!track.Locked) items.Add(Menu("Eliminar hueco", () =>
+            if (!track.Locked)
             {
-                if (CommitTimelineEdit(p => CollisionEngine.RippleDeleteGap(p.ActiveSequence!, gap.TrackId,
-                    gap.StartSeconds, gap.EndSeconds), "Eliminar hueco")) TimelineCanvas.Selection.Clear();
-            }));
+                items.Add(Menu("Cerrar hueco", () => CloseSelectedGap(gap, allTracks: true)));
+                items.Add(Menu("Cerrar hueco solo en esta pista", () => CloseSelectedGap(gap, allTracks: false)));
+            }
             items.Add(Menu("Convertir en espacio reservado", () => CreatePlaceholderInGap(gap.TrackId, gap.StartSeconds, gap.EndSeconds)));
             items.Add(Menu("Insertar medio aquí…", async () => await InsertAssetAtAsync(track.Id, gap.StartSeconds)));
             items.Add(Menu("Importar enlace en este hueco…", async () => await ImportWebAtAsync(track.Id, gap.StartSeconds)));
@@ -831,6 +831,7 @@ public partial class TimelinePanelView
             items.Add(Menu("Importar enlace aquí…", async () => await ImportWebAtAsync(track.Id, at)));
             items.Add(Menu("Crear espacio reservado", () => CreatePlaceholder(track.Id, at, 5)));
         }
+        if (clip == null) items.Add(Menu("Cerrar todos los huecos del montaje", CloseAllTimelineGaps));
         ShowMenu(TimelineCanvas, items);
     }
 
@@ -996,12 +997,31 @@ public partial class TimelinePanelView
             _controller?.ReportStatus("Subtítulo desvinculado del audio");
     }
 
-    private void RippleDeleteClip(string id)
+    private void RippleDeleteSelection()
     {
-        if (_controller == null) return;
-        try { _controller.UndoRedo.Commit(p => CollisionEngine.RippleDeleteClip(p.ActiveSequence!, id), "Eliminar y cerrar espacio"); }
-        catch (InvalidOperationException ex) { _controller.ReportStatus(ex.Message); return; }
+        var ids = SelectedIds();
+        if (ids.Length > 0 && CommitTimelineEdit(p => CollisionEngine.RippleDeleteClips(p.ActiveSequence!, ids), "Eliminar con rizo"))
+            TimelineCanvas.Selection.Clear();
+    }
+
+    private void CloseSelectedGap(SelectedGap gap, bool allTracks)
+    {
+        if (CommitTimelineEdit(p =>
+        {
+            if (!CollisionEngine.RippleDeleteGap(p.ActiveSequence!, gap.TrackId, gap.StartSeconds, gap.EndSeconds, allTracks))
+                throw new InvalidOperationException("El hueco seleccionado ya no está disponible.");
+        }, "Cerrar hueco"))
+            TimelineCanvas.Selection.Clear();
+    }
+
+    private void CloseAllTimelineGaps()
+    {
+        (int Closed, int Blocked) result = default;
+        if (!CommitTimelineEdit(p => result = CollisionEngine.CloseAllGaps(p.ActiveSequence!), "Cerrar todos los huecos")) return;
         TimelineCanvas.Selection.Clear();
+        _controller?.ReportStatus(result.Blocked > 0
+            ? $"Huecos cerrados: {result.Closed}. Bloqueados por pistas, vínculos o solapamientos: {result.Blocked}."
+            : result.Closed == 0 ? "El montaje no tiene huecos comunes." : $"Huecos cerrados: {result.Closed}.");
     }
 
     private void RippleTrimToPlayhead(string id, bool fromStart)
@@ -1208,7 +1228,7 @@ public partial class TimelinePanelView
         if (!CanEditSelectedClips()) return;
         var ids = SelectedIds();
         if (ids.Length < 2) return;
-        _controller?.UndoRedo.Commit(p => p.ActiveSequence!.LinkGroups.Add(new LinkGroup { ClipIds = ids.ToList() }), "Vincular clips");
+        CommitTimelineEdit(p => ClipLinkOperations.Link(p.ActiveSequence!, ids), "Vincular clips");
     }
 
     private void UnlinkSelection(string contextClipId)

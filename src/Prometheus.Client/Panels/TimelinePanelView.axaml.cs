@@ -297,7 +297,7 @@ public partial class TimelinePanelView : UserControl
                 TimelineCanvas.ZoomPixelsPerSecond = TimelineCanvas.ZoomPixelsPerSecond;
             };
             panel.Children.Add(unlimitedZoom);
-            panel.Children.Add(new TextBlock { Text = "Eliminar hueco", FontSize = 11, Foreground = Brushes.White });
+            panel.Children.Add(new TextBlock { Text = "Cierre tras recortes", FontSize = 11, Foreground = Brushes.White });
             _gapModePicker = new ComboBox { ItemsSource = new[] { "Por pista", "Clásico · todas las pistas" } };
             _gapModePicker.SelectionChanged += (_, _) =>
             {
