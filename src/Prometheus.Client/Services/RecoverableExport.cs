@@ -21,7 +21,7 @@ internal static class RecoverableExport
 
     internal sealed record Checkpoint(string ProjectId, string SequenceId, string ProjectName, int Revision,
         double StartSeconds, double EndSeconds, int CompletedFrames, int TotalFrames, string Directory, Space Space,
-        GpuExportOptions Options);
+        GpuExportOptions Options, string? SourceProjectPath = null);
     internal sealed record Space(long RequiredBytes, long? FreeBytes)
     {
         public bool Fits => FreeBytes == null || FreeBytes >= RequiredBytes;
@@ -50,7 +50,20 @@ internal static class RecoverableExport
         return new(job.ProjectId, job.SequenceId, job.ProjectName, job.Revision, job.StartSeconds,
             job.EndSeconds, job.CompletedFrames, job.TotalFrames, folder,
             Estimate(path, job.EndSeconds - job.StartSeconds, job.Options.VideoBitrateMbps,
-                job.Options.AudioBitrateKbps, job.CompletedFrames / (double)job.TotalFrames), job.Options);
+                job.Options.AudioBitrateKbps, job.CompletedFrames / (double)job.TotalFrames), job.Options, job.ProjectPath);
+    }
+
+    internal static ExportPreviewSource ReadPreview(Checkpoint checkpoint)
+    {
+        var job = Read(checkpoint.Directory);
+        var project = ProjectStore.Deserialize(File.ReadAllText(Snapshot(checkpoint.Directory)));
+        if (job.ProjectId != checkpoint.ProjectId || job.Revision != checkpoint.Revision ||
+            job.StartSeconds != checkpoint.StartSeconds || job.EndSeconds != checkpoint.EndSeconds ||
+            project.Id != checkpoint.ProjectId || project.Revision != checkpoint.Revision ||
+            project.ActiveSequenceId != checkpoint.SequenceId)
+            throw new InvalidOperationException("Los tramos guardados cambiaron. Vuelve a revisar el destino.");
+        ProjectRecoveryStore.ResolveRelativeMedia(project, job.ProjectPath);
+        return new(project, job.ProjectPath);
     }
 
     internal static Space Estimate(string destination, double seconds, int videoMbps, int audioKbps,

@@ -155,6 +155,21 @@ public partial class ProjectController
     private WebDownloadStorage? _webDownloads;
     internal WebDownloadStorage WebDownloads => _webDownloads ??= new(this);
 
+    internal event Action<string, string?, string>? ExportCleanupRequested;
+
+    internal bool IsExportProjectActive(string projectId, string? projectPath) =>
+        CurrentProject.Id == projectId && string.Equals(CurrentProjectPath, projectPath, StringComparison.OrdinalIgnoreCase);
+
+    internal ExportFollowUpResult CompleteExport(string path, string projectId, string? projectPath, ExportFollowUp followUp)
+    {
+        var result = ExportFollowUpActions.Run(path, followUp, IsExportProjectActive(projectId, projectPath));
+        if (followUp.ShowReview && result.Cleanup == "ready")
+            ExportCleanupRequested?.Invoke(projectId, projectPath, path);
+        if (result.RevealError != null || result.PlayError != null)
+            ReportNotice("export-followup:" + path, "Archivo exportado", result.RevealError ?? result.PlayError!);
+        return result;
+    }
+
     internal void MediaAvailabilityChanged()
     {
         _projectStateVersion++;

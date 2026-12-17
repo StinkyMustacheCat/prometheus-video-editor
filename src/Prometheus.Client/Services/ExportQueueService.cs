@@ -20,7 +20,9 @@ internal sealed class ExportQueueService : IDisposable
     private CancellationTokenSource? _inlineCancellation;
     private readonly List<InlineJob> _inlineJobs = new();
     internal sealed record InlineJob(string JobId, string ProjectId, string? SequenceId, string Kind, string OutputPath,
-        string State, double? Progress = null, string? Message = null, object? Result = null);
+        string State, double? Progress = null, string? Message = null, object? Result = null,
+        string? ProjectPath = null, ExportFollowUp? FollowUp = null, ExportFollowUpResult? FollowUpResult = null,
+        GpuExportOptions? Options = null, ExportTimeRange? Range = null);
     internal IReadOnlyList<InlineJob> InlineJobs => _inlineJobs;
     private bool _storageMaintenance;
     private string? _activeId;
@@ -76,7 +78,7 @@ internal sealed class ExportQueueService : IDisposable
 
     internal async Task<ExportQueueJob> PrepareAsync(Project snapshot, string? resourcePath,
         string? projectPath, string outputPath, GpuExportOptions options, bool start,
-        CancellationToken cancellation = default)
+        CancellationToken cancellation = default, ExportFollowUp? followUp = null)
     {
         EnsureAvailable();
         if (start && IsRendering) throw new InvalidOperationException("Ya hay una exportación en curso.");
@@ -110,11 +112,12 @@ internal sealed class ExportQueueService : IDisposable
             var job = new ExportQueueJob(id, outputPath, checkpoint?.ProjectId ?? snapshot.Id,
                 checkpoint?.ProjectName ?? snapshot.Name, checkpoint?.SequenceId ?? sequence.Id,
                 checkpoint == null || checkpoint.SequenceId == sequence.Id ? sequence.Name : "Montaje guardado",
-                checkpoint == null || checkpoint.ProjectId == snapshot.Id ? projectPath : null,
+                checkpoint == null || checkpoint.ProjectId == snapshot.Id &&
+                    string.Equals(checkpoint.SourceProjectPath, resourcePath, StringComparison.OrdinalIgnoreCase) ? projectPath : null,
                 checkpoint?.Revision ?? snapshot.Revision, options, inspection,
                 options.Format == ExportFormat.Wav ? null : options.Width ?? sequence.Width,
                 options.Format == ExportFormat.Wav ? null : options.Height ?? sequence.Height, DateTime.UtcNow,
-                start ? "queued" : "prepared");
+                start ? "queued" : "prepared", FollowUp: followUp);
 
             snapshotWritten = true;
             await Task.Run(() => _store!.SaveSnapshot(id, snapshot, resourcePath), cancellation);
@@ -161,7 +164,7 @@ internal sealed class ExportQueueService : IDisposable
         if (checkpoint != null && (checkpoint.ProjectId != job.ProjectId || checkpoint.SequenceId != job.SequenceId ||
                                   checkpoint.Revision != job.Revision))
             throw new InvalidOperationException("El destino contiene tramos recuperables de otra revisión.");
-        Update(job with { State = "queued", Error = null, FinishedUtc = null,
+        Update(job with { State = "queued", Error = null, FinishedUtc = null, FollowUpResult = null,
             Options = job.Options with { Resume = checkpoint != null } });
         _armed = true;
         Pump();
@@ -230,7 +233,9 @@ internal sealed class ExportQueueService : IDisposable
         Changed?.Invoke();
     }
 
-    internal void BeginInline(string destination, CancellationTokenSource? cancellation = null, string kind = "video")
+    internal string? BeginInline(string destination, CancellationTokenSource? cancellation = null, string kind = "video",
+        ExportFollowUp? followUp = null, string? projectId = null, string? projectPath = null,
+        string? sequenceId = null, GpuExportOptions? options = null, ExportTimeRange? range = null)
     {
         if (_suspended) throw new InvalidOperationException("El editor se está cerrando.");
         if (IsRendering) throw new InvalidOperationException("Ya hay una exportación en curso.");
@@ -240,11 +245,20 @@ internal sealed class ExportQueueService : IDisposable
         _inlineCancellation = cancellation;
         if (cancellation != null)
         {
-            _inlineJobs.Insert(0, new(Guid.NewGuid().ToString("N"), _controller.CurrentProject.Id,
-                _controller.CurrentProject.ActiveSequenceId, kind, destination, "running"));
+            _inlineJobs.Insert(0, new(Guid.NewGuid().ToString("N"), projectId ?? _controller.CurrentProject.Id,
+                sequenceId ?? _controller.CurrentProject.ActiveSequenceId, kind, destination, "running",
+                ProjectPath: projectId == null ? _controller.CurrentProjectPath : projectPath, FollowUp: followUp,
+                Options: options, Range: range));
             if (_inlineJobs.Count > 40) _inlineJobs.RemoveAt(40);
         }
         Changed?.Invoke();
+        return cancellation == null ? null : _inlineJobs[0].JobId;
+    }
+
+    internal void RecordInlineFollowUp(string id, ExportFollowUpResult result)
+    {
+        var at = _inlineJobs.FindIndex(job => job.JobId == id);
+        if (at >= 0) _inlineJobs[at] = _inlineJobs[at] with { FollowUpResult = result };
     }
 
     internal InlineJob? FindInline(string id) => _inlineJobs.FirstOrDefault(job => job.JobId == id);
@@ -368,7 +382,15 @@ internal sealed class ExportQueueService : IDisposable
         try
         {
             Update(finished with { FinishedUtc = DateTime.UtcNow }, failure);
-            if (finished.State == "completed") _store!.ReleaseDownloadPins(job.Id);
+            if (finished.State == "completed")
+            {
+                _store!.ReleaseDownloadPins(job.Id);
+                if (job.FollowUp is { } requested)
+                {
+                    var result = _controller.CompleteExport(job.OutputPath, job.ProjectId, job.ProjectPath, requested);
+                    Update(Find(job.Id) with { FollowUpResult = result });
+                }
+            }
             _controller.RecordAction(history, historyAction, failure == null ? name : name + " · " + failure.Error);
             if (failure == null)
                 _controller.ReportStatus(finished.State == "completed" ? "Exportación terminada: " + name :

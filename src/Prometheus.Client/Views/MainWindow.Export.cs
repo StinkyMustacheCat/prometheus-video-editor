@@ -1,19 +1,35 @@
 using System;
 using System.IO;
-using System.Diagnostics;
+
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Prometheus.Client.Panels;
+
 using Prometheus.Client.Services;
 using Prometheus.Core.Storage;
-using SkiaSharp;
+
 
 namespace Prometheus.Client.Views;
 
 public partial class MainWindow
 {
+    private StorageCleanupDialog? _exportCleanupWindow;
+
+    private void ShowExportCleanup(string projectId, string? projectPath, string outputPath)
+    {
+        Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (_closed || !_projectController.IsExportProjectActive(projectId, projectPath) ||
+                !ExportFollowUpActions.OutputAvailable(outputPath)) return;
+            if (_exportCleanupWindow is { IsVisible: true } existing) { existing.Activate(); return; }
+            var dialog = new StorageCleanupDialog(_projectController, showWebDownloads: true);
+            _exportCleanupWindow = dialog;
+            dialog.Closed += (_, _) => _exportCleanupWindow = null;
+            dialog.Show(this);
+        });
+    }
+
     private async Task ExportActiveSequenceAsync(string? outputPath = null, ExportFormat? format = null)
     {
         if (!ExportTopButton.IsEnabled) return;
@@ -25,6 +41,7 @@ public partial class MainWindow
             return;
         }
         var stateVersion = _projectController.StateVersion;
+        _projectController.Transport.Pause();
         var setup = await new ExportSetupDialog(current, _projectController.ResourceProjectPath, outputPath, format).ShowDialog<ExportSetupResult?>(this);
         if (setup == null) return;
         if (_projectController.StateVersion != stateVersion || _projectController.CurrentProject.ActiveSequenceId != sequence.Id)
@@ -35,16 +52,22 @@ public partial class MainWindow
         var sourceProjectPath = _projectController.ResourceProjectPath;
         var queue = _projectController.ExportQueue;
         using var cancellation = new CancellationTokenSource();
+        var exportedProject = setup.ResumeProjectId ?? snapshot.Id;
+        var exportedProjectPath = setup.ResumeProjectId == null ? history.ProjectPath : setup.ResumeProjectPath;
+        string? inlineId;
         try
         {
             if (setup.AddToQueue)
             {
-                await queue.PrepareAsync(snapshot, sourceProjectPath, history.ProjectPath, path, setup.Options, start: false);
+                await queue.PrepareAsync(snapshot, sourceProjectPath, history.ProjectPath, path, setup.Options, start: false,
+                    followUp: setup.FollowUp);
                 _projectController.ReportStatus("Añadido a la cola: " + Path.GetFileName(path));
                 ShowExportQueue();
                 return;
             }
-            queue.BeginInline(path, cancellation);
+            inlineId = queue.BeginInline(path, cancellation, followUp: setup.FollowUp,
+                projectId: exportedProject, projectPath: exportedProjectPath, sequenceId: setup.ResumeSequenceId,
+                options: setup.Options, range: setup.EffectiveRange);
             try { await _projectController.Prerender.PauseForExportAsync(); }
             catch (Exception error)
             {
@@ -126,6 +149,10 @@ public partial class MainWindow
             }
         };
         await dialog.ShowDialog(this);
+        var after = export != null && setup.FollowUp is { } followUp
+            ? _projectController.CompleteExport(path, exportedProject, exportedProjectPath, followUp) : null;
+        if (after != null && inlineId != null) queue.RecordInlineFollowUp(inlineId, after);
+        if (after?.Cleanup == "ready" && setup.FollowUp?.ShowReview == true) return;
         if (export != null || failure != null)
         {
             var result = new Window { Title = failure == null ? "Exportación terminada" : "Error de exportación", Width = 470, Height = 190,
@@ -139,10 +166,12 @@ public partial class MainWindow
                 TextWrapping = Avalonia.Media.TextWrapping.Wrap });
             var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
                 HorizontalAlignment = HorizontalAlignment.Right };
-            var openFolder = new Button { Content = "Abrir carpeta", Classes = { "nle-accent" } };
+            var openFolder = new Button { Content = "Mostrar archivo", Classes = { "nle-accent" } };
             openFolder.Click += (_, _) =>
             {
-                Process.Start(new ProcessStartInfo(Path.GetDirectoryName(path)!) { UseShellExecute = true });
+                var opened = ExportFollowUpActions.Run(path, new(Reveal: true), correctProject: false);
+                if (opened.RevealError is { } message)
+                    _projectController.ReportStatus("No se pudo mostrar el archivo: " + message);
                 result.Close();
             };
             var close = new Button { Content = "Cerrar", Classes = { "nle-btn" } };

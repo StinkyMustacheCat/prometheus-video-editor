@@ -37,11 +37,11 @@ internal sealed class McpLiveHost : IDisposable
     {
         _controller = controller;
         _changes = new McpChangeService(controller);
-        _export = new McpExportService(controller);
+        _runtime = new McpRuntimeService(controller);
+        _export = new McpExportService(controller, _runtime);
         _mediaWork = new McpMediaWorkService(controller);
         _premiere = new McpPremiereService(controller);
         _management = new McpMediaManagement(controller);
-        _runtime = new McpRuntimeService(controller);
     }
 
     public void Start()
@@ -243,7 +243,7 @@ internal sealed class McpLiveHost : IDisposable
         if (baseRead || tool == "media_analysis" && operation is ("list" or "status" or "cancel") ||
             tool == "editor_runtime" && operation is ("storage_inventory" or "prerender_stop" or "web_storage_review" or "web_storage_cancel") ||
             tool == "web_media" && operation == "cancel" ||
-            tool == "export_sequence" && operation is ("status" or "cancel" or "list" or "failures" or "ack_failure") ||
+            tool == "export_sequence" && operation is ("status" or "cancel" or "list" or "failures" or "ack_failure" or "review_cleanup") ||
             tool == "premiere_interchange" && operation is ("inspect" or "status" or "cancel")) return;
         _controller.AnalysisWork.EnsureIdle();
     }

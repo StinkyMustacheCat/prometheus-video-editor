@@ -52,8 +52,7 @@ internal sealed class McpRuntimeService(ProjectController controller)
             case "storage_inventory": return await InventoryAsync(args, token);
             case "storage_clean": return await CleanAsync(args, token);
             case "web_storage_review":
-                _downloadReview = await controller.WebDownloads.ReviewAsync(token);
-                return DescribeDownloadReview(_downloadReview, args);
+                return await ReviewDownloadsAsync(args, token);
             case "web_storage_release":
             case "web_storage_verify":
             case "web_storage_restore":
@@ -132,6 +131,12 @@ internal sealed class McpRuntimeService(ProjectController controller)
                 return new { output_path = McpJson.String(args, "output_path"), diagnostics = data };
             default: throw new ArgumentException("Operación de procesamiento desconocida: " + op);
         }
+    }
+
+    internal async Task<object> ReviewDownloadsAsync(JsonElement args, CancellationToken token)
+    {
+        _downloadReview = await controller.WebDownloads.ReviewAsync(token);
+        return DescribeDownloadReview(_downloadReview, args);
     }
 
     private static object DescribeDownloadReview(WebDownloadStorage.Review review, JsonElement args)

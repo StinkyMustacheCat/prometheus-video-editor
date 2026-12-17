@@ -70,7 +70,9 @@ public partial class MainWindow : Window
         SetupLayoutsMenu();
         SetupMcpButton();
         SetupNotificationsButton();
+        Avalonia.Automation.AutomationProperties.SetAutomationId(ExportTopButton, "ExportTopButton");
         ExportTopButton.Click += async (_, _) => await ExportActiveSequenceAsync();
+        _projectController.ExportCleanupRequested += ShowExportCleanup;
         TimelinePanelView.ShelfShortcutChanged += UpdateShelfHotkey;
 
         Loaded += async (_, _) =>

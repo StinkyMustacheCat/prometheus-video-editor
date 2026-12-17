@@ -64,6 +64,15 @@ Para cargar o reemplazar un parámetro `image`, usa `mgt.set_image` con `clip_id
 
 Las guías integradas se basan en los prompts que utiliza MGT 1.9.0 y en los contratos de MgtLive, subtítulos y transiciones GPU del editor. Para comprobar una animación en Prometheus, importa el `.mgt.json` con el flujo de evaluación y aplicación, y captura fotogramas interiores con `capture_frame`.
 
+## Ventana compacta de exportación
+
+El lector de la ventana usa el compositor de exportación a resolución reducida. Su barra muestra el intervalo, y los tiradores o «Entrada aquí» y «Salida aquí» ajustan solo el trabajo actual. El menú de rango conserva «Montaje completo» y «Marcas del montaje». Al seleccionar un destino con tramos recuperables, el lector utiliza la revisión guardada y sus marcas de exportación. La reproducción del lector termina en la salida del rango.
+
+- En `export_sequence`, `preflight`, `prepare` y `start` mantienen `range: "all"` y `range: "marked"`. Con `range: "custom"` indica `start_seconds` y `end_seconds`. Los tramos recuperables mantienen sus propios ajustes al reanudar. `allow_offline` conserva la duración del montaje y las advertencias del rango.
+- `preview` guarda un fotograma PNG bajo demanda en `frame_path` absoluta. Usa `at_seconds` dentro del rango. Si apuntas `output_path` al MP4 que se puede reanudar, el lector usa su instantánea guardada. El resultado devuelve el tiempo del fotograma, el rango y la revisión.
+- `prepare`, `start` y `resume` aceptan `open_folder`, `play_when_done` y `review_cleanup`. Las casillas y los argumentos están desactivados de forma predeterminada. `open_folder` selecciona el archivo en el Explorador. `play_when_done` lo abre con el reproductor asociado en Windows. `status` y `list` informan los resultados en `after_export`.
+- `reveal_output` y `play_output` ejecutan esas acciones por `job_id` tras una exportación de vídeo o audio terminada. `review_cleanup` con `job_id` devuelve el mismo plan que la revisión de descargas de 3.58 y requiere tener abierto el proyecto de esa salida. La casilla de la interfaz abre la pestaña Descargas web. La liberación sigue siendo una confirmación separada mediante la revisión de Almacenamiento o `editor_runtime/web_storage_release`.
+
 ## Cola de exportación
 
 - Llama a `export_sequence` con `operation: "prepare"`, `output_path` absoluto y, cuando se haya consultado el montaje, `expected_revision`. Puedes fijar el formato y el rango. El resultado `prepared` significa que el trabajo quedó guardado.
