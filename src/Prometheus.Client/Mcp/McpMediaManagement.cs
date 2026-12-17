@@ -16,18 +16,22 @@ internal sealed class McpMediaManagement(ProjectController controller)
     private readonly Dictionary<string, RelinkPlan> _plans = new();
     private sealed record RelinkPlan(long Version, string? Path, FolderMediaRelink.Item[] Items, DateTime Expires);
 
-    internal static object WebState(Asset asset)
+    internal static object WebState(Asset asset, string projectId)
     {
         var state = WebMediaService.GetState(asset.Id);
+        var released = ManagedWebDownload.IsReleased(projectId, asset, asset.EffectiveLocator?.Path);
+        var stage = released && state?.Stage is (null or "ready") ? "released" : state?.Stage;
         return new { asset_id = asset.Id, name = asset.Name, url = asset.Source.Uri,
             preferred_quality = asset.WebPreferredQuality, pending = WebMediaService.IsPending(asset),
             downloading = WebMediaService.IsDownloading(asset.Id),
-            active_path = asset.EffectiveLocator?.Path, stage = state?.Stage, message = state?.Message,
+            active_path = asset.EffectiveLocator?.Path, released, stage,
+            message = stage == "released" ? "Descarga liberada; disponible para recuperar." : state?.Message,
             percent = state?.Percent,
             representations = asset.Representations.Select(rep => new
             {
                 role = rep.Role, path = rep.Locator.Path, exists = File.Exists(rep.Locator.Path),
-                format = Path.GetExtension(rep.Locator.Path), size_bytes = rep.SizeBytes
+                format = Path.GetExtension(rep.Locator.Path), size_bytes = rep.SizeBytes,
+                released = ManagedWebDownload.IsReleased(projectId, asset, rep.Locator.Path)
             }).ToArray() };
     }
 
@@ -36,7 +40,7 @@ internal sealed class McpMediaManagement(ProjectController controller)
         var op = McpJson.String(args, "operation") ?? "status";
         var id = McpJson.String(args, "asset_id");
         var assets = controller.CurrentProject.Assets.Where(asset => asset.Source.Kind == "web").ToArray();
-        if (op == "status" && id == null) return new { assets = assets.Select(WebState).ToArray() };
+        if (op == "status" && id == null) return new { assets = assets.Select(asset => WebState(asset, controller.CurrentProject.Id)).ToArray() };
         var target = assets.SingleOrDefault(asset => asset.Id == id) ??
             throw new ArgumentException("Referencia web no encontrada. Indica asset_id.");
         switch (op)
@@ -59,7 +63,7 @@ internal sealed class McpMediaManagement(ProjectController controller)
                 break;
             default: throw new ArgumentException("Operación web desconocida: " + op);
         }
-        return WebState(controller.CurrentProject.Assets.Single(asset => asset.Id == target.Id));
+        return WebState(controller.CurrentProject.Assets.Single(asset => asset.Id == target.Id), controller.CurrentProject.Id);
     }
 
     internal async Task<object> RelinkAsync(JsonElement args, CancellationToken token)

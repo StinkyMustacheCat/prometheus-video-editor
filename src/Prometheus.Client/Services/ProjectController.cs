@@ -152,6 +152,17 @@ public partial class ProjectController
         SetSelectedClip(rootClipId);
         ClipLocateRequested?.Invoke(rootClipId, atSeconds);
     }
+    private WebDownloadStorage? _webDownloads;
+    internal WebDownloadStorage WebDownloads => _webDownloads ??= new(this);
+
+    internal void MediaAvailabilityChanged()
+    {
+        _projectStateVersion++;
+        SubtitleRenderPlan.Invalidate(CurrentProject);
+        Transport.RefreshAudio();
+        StateChanged?.Invoke();
+    }
+
     public event Action<string>? StatusMessageRequested;
     public Func<(double Playhead, double Offset, double Zoom)>? CaptureSequenceView { get; set; }
     public void ReportStatus(string message) => StatusMessageRequested?.Invoke(message);
@@ -471,6 +482,7 @@ public partial class ProjectController
             CopyLutResources(snapshot, ResourceProjectPath, full);
             MgtImageStore.CopyReferenced(snapshot, ResourceProjectPath, full);
             SamMaskTrackStore.CopyReferenced(snapshot, ResourceProjectPath, full);
+            ManagedWebDownload.ProtectExternalReferences(snapshot, full);
             ProjectStore.SaveTransactional(snapshot, full);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

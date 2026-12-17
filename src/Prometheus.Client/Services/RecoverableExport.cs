@@ -98,9 +98,13 @@ internal static class RecoverableExport
                 throw new IOException("La carpeta de recuperación ya contiene otros archivos. Elige otro nombre de salida.");
             var fps = project.ActiveSequence!.Fps.Seconds;
             var total = Math.Max(1, checked((int)Math.Ceiling(seconds * fps - 0.000001)));
+            var references = ProjectStore.Clone(project);
+            ProjectRecoveryStore.ResolveRelativeMedia(references, projectPath);
             WriteAtomic(Snapshot(folder), ProjectStore.Serialize(project));
+            ManagedWebDownload.ProtectCheckpoint(references, Snapshot(folder));
             Write(folder, new(destination, projectPath, project.Id, project.ActiveSequenceId, project.Name, project.Revision,
                 inspection.StartSeconds, inspection.EndSeconds, options with { Resume = false }, total, Math.Max(1, checked((int)Math.Round(fps * SegmentSeconds))), media!.SourceSignature()));
+
         }
 
         return await StartWorkerAsync(folder, options.Overwrite, progress, cancellation);

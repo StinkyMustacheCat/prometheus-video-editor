@@ -87,6 +87,7 @@ public static class WebMediaNaming
             var shortened = stem.Length <= limit ? stem : stem[..graphemes.Last(index => index <= limit)].TrimEnd(' ', '.');
             if (shortened.Length == 0) shortened = fallback;
             var destination = Path.Combine(folder, shortened + suffix);
+            if (File.Exists(ManagedWebDownload.ReceiptPath(destination))) continue;
             if (string.Equals(stagedPath, destination, StringComparison.OrdinalIgnoreCase)) return stagedPath;
             try
             {

@@ -231,7 +231,7 @@ internal sealed class McpLiveHost : IDisposable
         var baseRead = tool is "client_connected" or "get_state" or "inspect_clip" or "get_catalog" ||
             tool == "project_file" && McpProjectFileService.IsReadOnly(operation) ||
             tool == "editor_history" && operation is ("list" or "notifications") ||
-            tool == "editor_runtime" && operation is ("processing_status" or "prerender_status") ||
+            tool == "editor_runtime" && operation is ("processing_status" or "prerender_status" or "web_storage_status") ||
             tool == "web_media" && operation == "status" ||
             tool == "media_relink" && operation == "missing" ||
             tool == "editor_action" && McpJson.String(args, "id") is ("preview.status" or "state.current_time" or "state.selected_clip" or "state.active_sequence");
@@ -241,7 +241,7 @@ internal sealed class McpLiveHost : IDisposable
             throw new InvalidOperationException("Hay una apertura pendiente. Consulta project_file/recovery_status u offline_status.");
         if (_controller.AnalysisWork.Active == null) return;
         if (baseRead || tool == "media_analysis" && operation is ("list" or "status" or "cancel") ||
-            tool == "editor_runtime" && operation is ("storage_inventory" or "prerender_stop") ||
+            tool == "editor_runtime" && operation is ("storage_inventory" or "prerender_stop" or "web_storage_review" or "web_storage_cancel") ||
             tool == "web_media" && operation == "cancel" ||
             tool == "export_sequence" && operation is ("status" or "cancel" or "list" or "failures" or "ack_failure") ||
             tool == "premiere_interchange" && operation is ("inspect" or "status" or "cancel")) return;

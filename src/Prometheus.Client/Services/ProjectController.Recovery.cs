@@ -19,6 +19,7 @@ public partial class ProjectController
     private string _recoverySessionId = Guid.NewGuid().ToString("N");
     private string? _resourceProjectPath;
     private string? _activeRecoveryFile;
+    internal string OwnRecoveryPath => _recoveries.FileFor(CurrentProject.Id, _recoverySessionId);
     private long _projectStateVersion;
     internal long StateVersion => _projectStateVersion;
     private long _openRequest;
@@ -99,10 +100,13 @@ public partial class ProjectController
         var report = PreflightAuditor.Audit(project, Path.GetDirectoryName(resourcePath), autoPurgeOrphans: false);
         VerifyOpen(guard);
         var relinked = recovered.Count;
-        if (report.HasMissingAssets)
+        var unexpected = report.MissingAssets.Where(item =>
+            !ManagedWebDownload.IsReleased(project.Id, project.Assets.Single(asset => asset.Id == item.AssetId),
+                item.ExpectedPath)).ToArray();
+        if (unexpected.Length > 0)
         {
             var dialog = new OfflineMediaDialog();
-            dialog.Initialize(report.MissingAssets, project);
+            dialog.Initialize(unexpected, project);
             _offlineDialog = dialog;
             OfflineRequestId = Guid.NewGuid().ToString("N");
             try { await dialog.ShowDialog(_ownerWindow); }

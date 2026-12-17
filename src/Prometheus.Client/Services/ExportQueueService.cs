@@ -39,6 +39,10 @@ internal sealed class ExportQueueService : IDisposable
     internal string[] SnapshotFiles(string projectId) => _store == null ? [] :
         Jobs.Where(job => job.ProjectId == projectId).Select(job => _store.SnapshotPath(job.Id)).ToArray();
 
+    internal string[] DownloadProtectionSnapshots() => _store == null ? [] :
+        Jobs.Where(job => job.State != "completed" || job.Options.Recoverable && Directory.Exists(RecoverableExport.Folder(job.OutputPath)))
+            .Select(job => _store.SnapshotPath(job.Id)).ToArray();
+
     internal ExportQueueService(ProjectController controller)
     {
         _controller = controller;
@@ -364,6 +368,7 @@ internal sealed class ExportQueueService : IDisposable
         try
         {
             Update(finished with { FinishedUtc = DateTime.UtcNow }, failure);
+            if (finished.State == "completed") _store!.ReleaseDownloadPins(job.Id);
             _controller.RecordAction(history, historyAction, failure == null ? name : name + " · " + failure.Error);
             if (failure == null)
                 _controller.ReportStatus(finished.State == "completed" ? "Exportación terminada: " + name :

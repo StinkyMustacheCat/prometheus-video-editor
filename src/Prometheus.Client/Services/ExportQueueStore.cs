@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using Prometheus.Core.Model;
 using Prometheus.Core.Storage;
@@ -66,6 +67,11 @@ internal sealed class ExportQueueStore : IDisposable
         MgtImageStore.CopyReferenced(project, resourcePath, path);
         SamMaskTrackStore.CopyReferenced(project, resourcePath, path);
         ProjectStore.SaveTransactional(project, path);
+        if (ManagedWebDownload.References(project).Any(file => File.Exists(ManagedWebDownload.ReceiptPath(file))))
+        {
+            File.WriteAllText(DownloadPin(path), "");
+            ManagedWebDownload.ProtectCheckpoint(project, DownloadPin(path));
+        }
     }
 
     internal void RemoveSnapshot(string id)
@@ -73,11 +79,16 @@ internal sealed class ExportQueueStore : IDisposable
         var path = SnapshotPath(id);
         File.Delete(path);
         File.Delete(path + ".bak");
+        File.Delete(DownloadPin(path));
         var resources = Path.GetFullPath(ProjectStorage.GetDataDirectory(path));
         if (string.Equals(Path.GetDirectoryName(resources), _root, StringComparison.OrdinalIgnoreCase) &&
             Directory.Exists(resources) && !File.GetAttributes(resources).HasFlag(FileAttributes.ReparsePoint))
             Directory.Delete(resources, recursive: true);
     }
+
+    internal void ReleaseDownloadPins(string id) => File.Delete(DownloadPin(SnapshotPath(id)));
+
+    private static string DownloadPin(string snapshot) => snapshot + ".download-use";
 
     public void Dispose() => _lock.Dispose();
 }

@@ -362,6 +362,8 @@ public partial class MediaPoolPanelView
     {
         var streams = string.Join("; ", asset.Streams.Select(s => s.Kind + (s.Width is > 0 ? $" {s.Width}×{s.Height}" : "")));
         var state = asset.Source.Kind == "generated" ? "Generado" : asset.Source.Kind == "web" ? WebMediaService.IsPending(asset) ? WebMediaService.GetState(asset.Id)?.Message ?? "Pendiente" : "Resuelto" : File.Exists(asset.EffectiveLocator?.Path) ? "Conectado" : "Sin conexión";
+        if (_controller is { } controller && ManagedWebDownload.IsReleased(controller.CurrentProject.Id, asset, asset.EffectiveLocator?.Path))
+            state = "Liberado · disponible para volver a descargar";
         var web = asset.WebMetadata;
         var details = web == null ? "" : $"\nTítulo original: {web.OriginalTitle ?? "—"}\nCuenta: {web.AccountName ?? "—"} ({web.AccountHandle ?? "sin usuario"})\nCreador: {web.CreatorName ?? "—"}\nPublicado: {web.PublishedAt ?? "sin fecha"}";
         var info = $"Nombre: {asset.Name}\nTipo: {streams}\nDuración: {asset.RecommendedDuration?.Seconds:0.00} s\nOrigen: {asset.Source.Uri}\nEstado: {state}{details}";
@@ -683,7 +685,13 @@ public partial class MediaPoolPanelView
         if (web)
         {
             var webOptions = new List<MenuItem>();
-            if (pending) webOptions.Add(Menu("Descargar / reintentar", async () => await WebMediaService.ResolveAsync(_controller!, asset.Id)));
+            if (pending)
+            {
+                var released = ManagedWebDownload.IsReleased(_controller!.CurrentProject.Id, asset, asset.EffectiveLocator?.Path);
+                webOptions.Add(Menu(released ? "Volver a descargar medio liberado" : "Descargar / reintentar",
+                    async () => await WebMediaService.ResolveAsync(_controller!, asset.Id)));
+                webOptions.Add(Menu("Reconectar con un archivo…", async () => await RelinkAsync(asset)));
+            }
             webOptions.Add(Menu("Descargar vista ligera", async () =>
                 await WebMediaService.ResolveAsync(_controller!, asset.Id, redownload: true, quality: WebDownloadQuality.Light)));
             webOptions.Add(Menu("Descargar vista completa", async () =>

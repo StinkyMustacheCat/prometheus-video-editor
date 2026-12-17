@@ -68,7 +68,8 @@ internal sealed class StorageCleanupDialog : Window
         var tabs = new TabControl { Items =
         {
             new TabItem { Header = "Resumen", Content = new ScrollViewer { Content = Panel(_space, _overview) } },
-            new TabItem { Header = "Limpiar caché", Content = new ScrollViewer { Content = Panel(_checks, _pause, details) } }
+            new TabItem { Header = "Limpiar caché", Content = new ScrollViewer { Content = Panel(_checks, _pause, details) } },
+            new TabItem { Header = "Descargas web", Content = new WebDownloadStoragePanel(controller) }
         } };
         var close = ButtonFor("Cerrar");
         close.Click += (_, _) => Close();

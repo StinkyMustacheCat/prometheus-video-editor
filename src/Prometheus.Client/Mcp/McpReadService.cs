@@ -112,6 +112,7 @@ internal static class McpReadService
                     .Select(m => new { m.Id, m.Name, time_seconds = m.Time.Seconds }).ToArray() ?? [],
                 web = project.Assets.Where(a => a.Source.Kind == "web").Select(a => new
                 { a.Id, a.Name, a.Source.Uri, preferred_quality = a.WebPreferredQuality, pending = WebMediaService.IsPending(a),
+                    released = ManagedWebDownload.IsReleased(project.Id, a, a.EffectiveLocator?.Path),
                     stage = WebMediaService.GetState(a.Id)?.Stage,
                     message = WebMediaService.GetState(a.Id)?.Message,
                     percent = WebMediaService.GetState(a.Id)?.Percent }).ToArray() },
