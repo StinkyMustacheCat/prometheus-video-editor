@@ -44,6 +44,10 @@ public partial class MonitorPanelView
     private readonly DynamicPreviewBudget _dynamicPreview = new();
     private (int Width, int Height, bool Auto) _lastReportedResolution;
     private TimeSpan _lastGroupUpdate;
+    private bool _lastGroupReplaced;
+
+    private int AdaptiveMinimumEdge => UsesAutoPreview
+        ? DynamicPreviewBudget.AutomaticMinimumEdge : DynamicPreviewBudget.DynamicMinimumEdge;
 
     private void ResetDynamicPreview()
     {
@@ -52,18 +56,20 @@ public partial class MonitorPanelView
         _dynamicPreview.Reset();
     }
 
-    private void ObserveDynamicPreview(long renderStarted, Sequence sequence)
+    private void ObserveDynamicPreview(double time, TimeSpan renderElapsed, Sequence sequence)
     {
         var previous = _dynamicPreview.Level;
         if (_groupLayer == null) return;
         // In Auto, use only time spent submitting and presenting the group. A slow
         // reader or CEF scene should not also shrink the compositor.
-        var elapsed = UsesAutoPreview ? _lastGroupUpdate : Stopwatch.GetElapsedTime(renderStarted);
+        var elapsed = UsesAutoPreview ? _lastGroupUpdate : renderElapsed;
         var work = UsesAutoPreview ? _lastGroupUpdate : _groupLayer.Gpu.LastCompositionWork;
-        var visibleEdge = Math.Min(Math.Max(sequence.Width, sequence.Height), VisiblePreviewEdge());
-        var maximumLevel = !UsesAutoPreview ? 2 : visibleEdge <= 640 ? 0 : visibleEdge * 2 / 3 <= 640 ? 1 : 2;
-        _dynamicPreview.Observe(_previewClock.Elapsed, elapsed, work,
-            Math.Min(PreviewFps, sequence.Fps.Seconds), maximumLevel);
+        var minimum = AdaptiveMinimumEdge;
+        var baseline = Math.Min(Math.Max(sequence.Width, sequence.Height), VisiblePreviewEdge(minimum));
+        var maximumLevel = DynamicPreviewBudget.MaximumLevel(baseline, minimum);
+        var timelineFrame = (long)Math.Floor(time * sequence.Fps.Seconds + 0.00001);
+        _dynamicPreview.ObserveFrame(timelineFrame, _lastGroupReplaced, _previewClock.Elapsed,
+            elapsed, work, Math.Min(PreviewFps, sequence.Fps.Seconds), maximumLevel);
         if (previous != _dynamicPreview.Level)
             _transport?.Diagnostics.Current?.Count(previous < _dynamicPreview.Level ? "dynamic_lowered" : "dynamic_raised");
     }
@@ -91,15 +97,12 @@ public partial class MonitorPanelView
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var longEdge = Math.Max(sequence.Width, sequence.Height);
         var edge = PreviewLongEdge;
-        if (UsesAutoPreview && _transport?.IsPlaying == true)
+        if ((UsesDynamicPreview || UsesAutoPreview) && _transport?.IsPlaying == true)
         {
-            // Rendering above the visible pixel count wastes work in a docked monitor.
-            var visibleEdge = Math.Min(longEdge, VisiblePreviewEdge());
-            var adaptiveEdge = _dynamicPreview.OutputLongEdge(visibleEdge);
-            edge = adaptiveEdge == 0 ? visibleEdge : Math.Min(visibleEdge, Math.Max(640, adaptiveEdge));
+            var minimum = AdaptiveMinimumEdge;
+            // Downscale the presentation surface only. The montage and its readers keep their own sizes.
+            edge = _dynamicPreview.PlaybackEdge(longEdge, VisiblePreviewEdge(minimum), minimum);
         }
-        else if (UsesDynamicPreview && _transport?.IsPlaying == true)
-            edge = _dynamicPreview.OutputLongEdge(longEdge);
         else if (PreviewUserSettings.QualityIndex == PreviewUserSettings.HighQualityIndex &&
                  _previewLoad.Reduce && _transport?.IsPlaying == true && layers.Count >= 3)
         {
@@ -191,7 +194,11 @@ public partial class MonitorPanelView
         {
             ReleaseGroupLayer();
             _groupLayer = current;
+            _transport?.Diagnostics.Current?.Count("composition_surface_swaps");
         }
+        _lastGroupReplaced = replacement;
+        _transport?.Diagnostics.Current?.RecordMonitorSurface(width, height, PreviewUserSettings.QualityIndex,
+            _transport.IsPlaying);
         UpdateDynamicResolutionLabel();
         foreach (var layer in _nestedLayers) if (layer.Visual != null) layer.Visual.Opacity = 0;
     }
@@ -203,6 +210,8 @@ public partial class MonitorPanelView
         _groupLayer = null;
         group.Dispose();
         NestedLayerHost.Children.Remove(group.Host);
+        _transport?.Diagnostics.Current?.RecordMonitorSurface(0, 0, PreviewUserSettings.QualityIndex,
+            _transport.IsPlaying);
         UpdateDynamicResolutionLabel();
     }
 

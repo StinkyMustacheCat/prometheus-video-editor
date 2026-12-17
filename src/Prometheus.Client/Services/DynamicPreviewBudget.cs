@@ -11,16 +11,53 @@ internal sealed class DynamicPreviewBudget
     private TimeSpan? _windowStart, _lastSample, _fastSince, _lastRecovery;
     private TimeSpan _recoverAfter;
     private int _samples, _slow, _fast;
+    private long? _lastTimelineFrame;
+
+    internal const int DynamicMinimumEdge = 320;
+    internal const int AutomaticMinimumEdge = 640;
 
     public int Level { get; private set; }
 
     // The source textures stay open. Only the dimensions of the monitor compositor change.
-    public int OutputLongEdge(int canvasEdge) => Level switch
+    public int OutputLongEdge(int canvasEdge) => ScaleEdge(canvasEdge, Level);
+
+    private static int ScaleEdge(int canvasEdge, int level) => level switch
     {
         1 => Math.Max(1, (int)Math.Round(canvasEdge * 2.0 / 3)),
         2 => Math.Max(1, (int)Math.Round(canvasEdge * .5)),
         _ => 0
     };
+
+    internal int PlaybackEdge(int canvasEdge, int visibleEdge, int minimumEdge)
+    {
+        var baseline = Math.Min(canvasEdge, visibleEdge);
+        return EdgeAtLevel(baseline, minimumEdge, Level);
+    }
+
+    internal static int MaximumLevel(int baseline, int minimumEdge)
+    {
+        var first = EdgeAtLevel(baseline, minimumEdge, 1);
+        if (first == baseline) return 0;
+        return first == EdgeAtLevel(baseline, minimumEdge, 2) ? 1 : 2;
+    }
+
+    private static int EdgeAtLevel(int baseline, int minimumEdge, int level) =>
+        level == 0 ? baseline : Math.Min(baseline, Math.Max(minimumEdge, ScaleEdge(baseline, level)));
+
+    internal void ObserveFrame(long timelineFrame, bool rebuiltSurface, TimeSpan now, TimeSpan renderTime,
+        TimeSpan compositionTime, double targetFps, int maximumLevel)
+    {
+        if (rebuiltSurface)
+        {
+            ResetEvidence();
+            _lastTimelineFrame = timelineFrame;
+            return;
+        }
+        // A fast monitor can request the same montage frame more than once.
+        if (_lastTimelineFrame == timelineFrame) return;
+        Observe(now, renderTime, compositionTime, targetFps, maximumLevel);
+        _lastTimelineFrame = timelineFrame;
+    }
 
     public void Reset()
     {
@@ -34,6 +71,7 @@ internal sealed class DynamicPreviewBudget
     public void ResetEvidence()
     {
         _lastSample = _fastSince = null;
+        _lastTimelineFrame = null;
         ClearWindow();
     }
 

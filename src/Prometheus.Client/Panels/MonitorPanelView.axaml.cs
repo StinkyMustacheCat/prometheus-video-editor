@@ -499,12 +499,13 @@ public partial class MonitorPanelView : UserControl
                         _ = RetryNestedWarmupAsync();
                     return;
                 }
+                var renderElapsed = Stopwatch.GetElapsedTime(renderStarted);
                 measurement?.Present(time, sequence!.Fps.Seconds, PreviewLongEdge, PreviewFps,
                     _groupLayer?.Gpu.Width ?? 0, _groupLayer?.Gpu.Height ?? 0,
-                    _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero);
+                    _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero, renderElapsed);
                 if ((UsesDynamicPreview || UsesAutoPreview) && _transport?.IsPlaying == true && _nestedLayers.Count > 0 &&
                     previewRevision == _previewRevision)
-                    ObserveDynamicPreview(renderStarted, sequence!);
+                    ObserveDynamicPreview(time, renderElapsed, sequence!);
                 _nestedWarmupRetries = 0;
                 PreviewImage.IsVisible = false;
                 SetImage(null, null);

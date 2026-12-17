@@ -30,11 +30,14 @@ internal sealed class PlaybackDiagnostics
         private readonly object _gate = new();
         private readonly long _started = Stopwatch.GetTimestamp();
         private readonly List<double> _frameIntervals = new();
+        private readonly List<double> _compositionSamples = new();
+        private readonly List<double> _refreshSamples = new();
         private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _compositionSizes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _readerSizes = new(StringComparer.Ordinal);
         private readonly List<object> _resolutionChanges = new();
         private (int Width, int Height) _lastSize;
+        private (int Width, int Height, int Quality, bool Playing)? _monitorSurface;
         private double? _audio, _firstFrame, _lastFrame, _stopped;
         private long _lastFrameNumber = long.MinValue;
         private int _frames, _quality, _targetFps;
@@ -91,8 +94,14 @@ internal sealed class PlaybackDiagnostics
             }
         }
 
+        internal void RecordMonitorSurface(int width, int height, int quality, bool playing)
+        {
+            // Keep the published surface available to diagnostics after Pause ends the measurement.
+            lock (_gate) _monitorSurface = (width, height, quality, playing);
+        }
+
         internal void Present(double position, double sequenceFps, int quality, int targetFps, int width, int height,
-            TimeSpan compositionWork)
+            TimeSpan compositionWork, TimeSpan refreshElapsed)
         {
             lock (_gate)
             {
@@ -111,6 +120,11 @@ internal sealed class PlaybackDiagnostics
                 _lastFrame = now;
                 _frames++;
                 _totalCompositionWorkMs += compositionWork.TotalMilliseconds;
+                if (_compositionSamples.Count < 3600)
+                {
+                    _compositionSamples.Add(compositionWork.TotalMilliseconds);
+                    _refreshSamples.Add(refreshElapsed.TotalMilliseconds);
+                }
                 _quality = quality;
                 _targetFps = targetFps;
                 _position = position;
@@ -134,7 +148,6 @@ internal sealed class PlaybackDiagnostics
         {
             lock (_gate)
             {
-                var gaps = _frameIntervals.OrderBy(x => x).ToArray();
                 return new
                 {
                     enabled = true, start_seconds = _start, last_composed_seconds = _position,
@@ -142,16 +155,25 @@ internal sealed class PlaybackDiagnostics
                     composed_timeline_frames = _frames, quality_long_edge = _quality, requested_fps = _targetFps,
                     composition_fps = _frames > 1 && _lastFrame > _firstFrame
                         ? (_frames - 1) * 1000 / (_lastFrame - _firstFrame) : null,
-                    p95_composition_gap_ms = gaps.Length == 0 ? (double?)null : gaps[(int)Math.Ceiling(gaps.Length * .95) - 1],
+                    p95_composition_gap_ms = Percentile95(_frameIntervals),
+                    p95_composition_work_ms = Percentile95(_compositionSamples),
+                    p95_monitor_refresh_ms = Percentile95(_refreshSamples),
                     longest_composition_gap_ms = _maxGap, counts = new Dictionary<string, int>(_counts),
                     mean_composition_work_ms = _frames == 0 ? (double?)null : _totalCompositionWorkMs / _frames,
                     composition_sizes = new Dictionary<string, int>(_compositionSizes),
                     reader_sizes = new Dictionary<string, int>(_readerSizes),
                     preview_cache = new { bytes = _cacheBytes, limit_bytes = _cacheLimit, peak_bytes = _cachePeak },
-                    resolution_changes = _resolutionChanges.ToArray(), last_failure = _lastFailure
+                    resolution_changes = _resolutionChanges.ToArray(),
+                    last_monitor_surface = _monitorSurface is { } monitor
+                        ? new { width = monitor.Width, height = monitor.Height, quality_index = monitor.Quality,
+                            playing = monitor.Playing } : null,
+                    last_failure = _lastFailure
                 };
             }
         }
+
+        private static double? Percentile95(List<double> samples) => samples.Count == 0 ? null :
+            samples.OrderBy(value => value).ElementAt((int)Math.Ceiling(samples.Count * .95) - 1);
 
         private double Elapsed() => Stopwatch.GetElapsedTime(_started).TotalMilliseconds;
     }

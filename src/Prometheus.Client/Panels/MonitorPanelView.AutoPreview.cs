@@ -44,12 +44,12 @@ public partial class MonitorPanelView
         return AutoPreviewReaderBudget.InitialEdge(path, stream, highReduced ? 1280 : VisiblePreviewEdge());
     }
 
-    private int VisiblePreviewEdge()
+    private int VisiblePreviewEdge(int minimum = DynamicPreviewBudget.AutomaticMinimumEdge)
     {
         var width = Math.Min(NestedLayerHost.Bounds.Width, ViewportHost.Bounds.Width);
         var height = Math.Min(NestedLayerHost.Bounds.Height, ViewportHost.Bounds.Height);
         var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-        return Math.Max(640, (int)(Math.Ceiling(Math.Max(width, height) * scaling / 64) * 64));
+        return Math.Max(minimum, (int)(Math.Ceiling(Math.Max(width, height) * scaling / 64) * 64));
     }
 
     private void ResetReaderEvidence()
