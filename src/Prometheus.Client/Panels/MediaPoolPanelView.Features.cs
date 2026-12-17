@@ -280,10 +280,7 @@ public partial class MediaPoolPanelView
     {
         if (_controller == null) return;
         var id = folder.Id;
-        _controller.UndoRedo.Commit(p => {
-            p.MediaFolders.RemoveAll(f => f.Id == id);
-            foreach (var asset in p.Assets.Where(a => a.FolderId == id)) asset.FolderId = null;
-        }, "Eliminar carpeta " + folder.Name);
+        _controller.UndoRedo.Commit(p => MediaPoolOperations.DeleteFolder(p, id), "Eliminar carpeta " + folder.Name);
         _selectedFolder = null;
         Refresh();
     }

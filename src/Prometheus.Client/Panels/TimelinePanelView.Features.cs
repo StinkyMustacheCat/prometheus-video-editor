@@ -660,15 +660,8 @@ public partial class TimelinePanelView
         var targetOrder = source.Order + (source.Kind == "video" ? -direction : direction);
         var target = seq!.Tracks.FirstOrDefault(t => t.Kind == source.Kind && t.Order == targetOrder && !t.Locked && t.Role != "subtitle");
         if (target == null) { _controller!.ReportStatus("No hay pista compatible disponible"); return; }
-        var moving = seq.Clips.Where(c => c.TrackId == id).ToArray();
-        var existing = seq.Clips.Where(c => c.TrackId == target.Id).ToArray();
-        if (moving.Any(a => existing.Any(b => a.TimelineStart.Seconds < b.EndSeconds && b.TimelineStart.Seconds < a.EndSeconds)))
-        {
-            _controller!.ReportStatus("La pista de destino contiene clips en ese tramo"); return;
-        }
-        _controller!.UndoRedo.Commit(p => { foreach (var clip in p.ActiveSequence!.Clips.Where(c => c.TrackId == id)) clip.TrackId = target.Id; }, "Mover recursos entre pistas");
+        CommitTimelineEdit(p => TrackOperations.MoveContents(p.ActiveSequence!, id, target.Id), "Mover recursos entre pistas");
     }
-
     private async Task DeleteTrackAsync(string id)
     {
         var seq = _controller?.CurrentProject.ActiveSequence;
@@ -1083,38 +1076,7 @@ public partial class TimelinePanelView
         _controller.UndoRedo.Commit(p => {
             foreach (var clip in p.ActiveSequence!.Clips.Where(c => ids.Contains(c.Id)))
             {
-                clip.Enabled = copied.Enabled;
-                clip.Speed = copied.Speed;
-                clip.GainDb = copied.GainDb;
-                clip.Balance = copied.Balance;
-                clip.Visual = JsonSerializer.Deserialize<ClipVisualState>(JsonSerializer.Serialize(copied.Visual))!;
-                clip.Effects = JsonSerializer.Deserialize<List<EffectInstance>>(JsonSerializer.Serialize(copied.Effects))!;
-                clip.KeyframeTracks = JsonSerializer.Deserialize<List<KeyframeTrack>>(JsonSerializer.Serialize(copied.KeyframeTracks))!;
-                clip.SamMaskTarget = copied.SamMaskTarget;
-                clip.ShapeMask = copied.ShapeMask == null ? null :
-                    JsonSerializer.Deserialize<ShapeMask>(JsonSerializer.Serialize(copied.ShapeMask));
-                clip.SamMaskFeatherPixels = copied.SamMaskFeatherPixels;
-                clip.SamMaskExpandPixels = copied.SamMaskExpandPixels;
-                clip.SamMaskInverted = copied.SamMaskInverted;
-                clip.MaskLayersInitialized = copied.MaskLayersInitialized;
-                clip.MaskLayers = JsonSerializer.Deserialize<List<ClipMaskLayer>>(
-                    JsonSerializer.Serialize(copied.MaskLayers))!;
-                var effectIds = new Dictionary<string, string>();
-                foreach (var effect in clip.Effects)
-                {
-                    var oldId = effect.Id;
-                    effect.Id = Guid.NewGuid().ToString("N");
-                    effectIds[oldId] = effect.Id;
-                }
-                KeyframeAnimation.RemapEffectInstances(clip, effectIds);
-                foreach (var mask in clip.MaskLayers)
-                {
-                    mask.Id = Guid.NewGuid().ToString("N");
-                    if (mask.Target.StartsWith(SamMaskTarget.EffectPrefix, StringComparison.Ordinal) &&
-                        effectIds.TryGetValue(mask.Target[SamMaskTarget.EffectPrefix.Length..],
-                            out var remapped))
-                        mask.Target = SamMaskTarget.EffectPrefix + remapped;
-                }
+                ClipAttributes.Apply(clip, copied);
             }
         }, "Pegar atributos de clips");
     }
@@ -1126,20 +1088,7 @@ public partial class TimelinePanelView
         _controller.UndoRedo.Commit(p => {
             foreach (var clip in p.ActiveSequence!.Clips.Where(c => ids.Contains(c.Id)))
             {
-                clip.Enabled = true;
-                clip.Speed = Rational.One;
-                clip.GainDb = 0;
-                clip.Balance = 0;
-                clip.Visual = new ClipVisualState();
-                clip.Effects.Clear();
-                clip.KeyframeTracks.Clear();
-                clip.SamMaskTarget = SamMaskTarget.Opacity;
-                clip.ShapeMask = null;
-                clip.SamMaskFeatherPixels = 0;
-                clip.SamMaskExpandPixels = 0;
-                clip.SamMaskInverted = false;
-                clip.MaskLayersInitialized = true;
-                clip.MaskLayers.Clear();
+                ClipAttributes.Apply(clip, null);
             }
         }, "Restablecer atributos de clips");
     }

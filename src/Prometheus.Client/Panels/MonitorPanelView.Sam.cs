@@ -524,9 +524,10 @@ public partial class MonitorPanelView
         var previous = layer.SamMaskTracks.LastOrDefault();
         var clipId = clip.Id;
         var maskLayerId = layer.Id;
+        HeavyAnalysisWork.Session? session = null;
         try
         {
-            await using var work = controller.AnalysisWork.Begin("Seguimiento SAM", clip, "Preparando el vídeo…");
+            var work = session = controller.AnalysisWork.Begin("Seguimiento SAM", clip, "Preparando el vídeo…");
             CancelSamPreparation();
             var (track, repairing) = await Task.Run(() =>
             {
@@ -572,6 +573,7 @@ public partial class MonitorPanelView
             controller.ReportStatus(repairing
                 ? "SAM: tramo corregido · seguimiento conservado"
                 : $"SAM: seguimiento listo · {track.FrameCount} fotogramas");
+            work.Complete();
         }
         catch (OperationCanceledException)
         {
@@ -579,10 +581,12 @@ public partial class MonitorPanelView
         }
         catch (Exception ex)
         {
+            session?.Fail(ex);
             ProjectController.Instance?.ReportStatus("SAM: " + ex.Message);
         }
         finally
         {
+            if (session != null) await session.DisposeAsync();
             if (_attached) UpdateSamRemoveButton();
         }
     }

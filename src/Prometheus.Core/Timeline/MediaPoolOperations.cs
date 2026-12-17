@@ -36,6 +36,15 @@ public static class MediaPoolOperations
         folder.Name = FolderName(project, name, folderId);
     }
 
+    public static int DeleteFolder(Project project, string folderId)
+    {
+        if (project.MediaFolders.RemoveAll(folder => folder.Id == folderId) == 0)
+            throw new ArgumentException("Carpeta no encontrada.");
+        var assets = project.Assets.Where(asset => asset.FolderId == folderId).ToArray();
+        foreach (var asset in assets) asset.FolderId = null;
+        return assets.Length;
+    }
+
     private static string FolderName(Project project, string name, string? except = null)
     {
         name = Name(name);

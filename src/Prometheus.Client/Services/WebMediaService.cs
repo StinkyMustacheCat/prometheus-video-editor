@@ -104,7 +104,7 @@ public static class WebMediaService
 
     public static async Task<Asset?> ImportAsync(ProjectController controller, string url, string? trackId = null, double at = 0,
         WebMediaMetadata? knownMetadata = null, double? knownDuration = null, double sourceIn = 0, double? selectedDuration = null,
-        WebDownloadQuality? quality = null)
+        WebDownloadQuality? quality = null, bool waitForDownload = true)
     {
         if (!TryUrl(url, out var uri)) { controller.ReportStatus("Pega un enlace HTTP o HTTPS válido"); return null; }
         if (knownMetadata == null || knownDuration == null)
@@ -119,7 +119,8 @@ public static class WebMediaService
         {
             if (knownMetadata != null && existing.WebMetadata == null)
                 controller.UndoRedo.Commit(p => WebMediaMetadataUpdate.Apply(p, existing.Id, uri, knownMetadata, knownDuration), "Aplicar datos de bandeja");
-            await ResolveAsync(controller, existing.Id, trackId, at, sourceIn: sourceIn, selectedDuration: selectedDuration, quality: quality);
+            var resolve = ResolveAsync(controller, existing.Id, trackId, at, sourceIn: sourceIn, selectedDuration: selectedDuration, quality: quality);
+            if (waitForDownload) await resolve;
             return controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == existing.Id);
         }
         var displayName = knownMetadata != null ? WebMediaNaming.DisplayName(knownMetadata) : WebMediaNaming.InitialName(uri);
@@ -160,9 +161,12 @@ public static class WebMediaService
         }, "Importar enlace web"); }
         catch (Exception ex) { controller.ReportStatus("No se pudo iniciar la importación: " + ex.Message); return null; }
         SetState(asset.Id, "preparing", "Preparando medio…");
-        await ResolveAsync(controller, asset.Id, quality: quality);
+        var download = ResolveAsync(controller, asset.Id, quality: quality);
+        if (waitForDownload) await download;
         return controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == asset.Id);
     }
+
+    internal static bool IsDownloading(string id) => Running.ContainsKey(id);
 
     public static void Cancel(string id)
     {
@@ -188,7 +192,13 @@ public static class WebMediaService
         var settings = WebDownloadSettings.Current;
         var requestedQuality = settings.QualityFor(asset, quality);
         if (!redownload && !IsPending(asset) &&
-            (quality == null || asset.Representations.Any(r => r.Role == Role(requestedQuality) && File.Exists(r.Locator.Path)))) return;
+            (quality == null || asset.Representations.Any(r => r.Role == Role(requestedQuality) && File.Exists(r.Locator.Path))))
+        {
+            if (quality != null && asset.WebPreferredQuality != WebDownloadSettings.QualityId(requestedQuality))
+                controller.UndoRedo.Commit(p => p.Assets.Single(a => a.Id == assetId).WebPreferredQuality =
+                    WebDownloadSettings.QualityId(requestedQuality), "Elegir calidad web");
+            return;
+        }
         var token = new CancellationTokenSource();
         if (!Running.TryAdd(assetId, token)) { token.Dispose(); return; }
         void TrackProject()

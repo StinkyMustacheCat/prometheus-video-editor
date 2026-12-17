@@ -731,22 +731,30 @@ public static class CollisionEngine
 
     public static (int Closed, int Blocked) CloseAllGaps(Sequence sequence)
     {
+        var result = CloseAllGapsDetailed(sequence);
+        return (result.Closed, result.Blocked.Length);
+    }
+
+    public sealed record BlockedGap(double StartSeconds, double EndSeconds, string Reason);
+
+    public static (int Closed, BlockedGap[] Blocked) CloseAllGapsDetailed(Sequence sequence)
+    {
         var gaps = EmptyIntervals(sequence.Clips).Reverse().ToArray();
         var tracks = sequence.Tracks.Select(track => track.Id).ToHashSet();
         var closed = 0;
-        var blocked = 0;
+        var blocked = new List<BlockedGap>();
         foreach (var (start, end) in gaps)
         {
             try
             {
                 if (CloseInterval(sequence, tracks, end, end - start, allTracks: true)) closed++;
             }
-            catch (InvalidOperationException)
+            catch (InvalidOperationException error)
             {
-                blocked++;
+                blocked.Add(new(start, end, error.Message));
             }
         }
-        return (closed, blocked);
+        return (closed, blocked.ToArray());
     }
 
     /// <summary>

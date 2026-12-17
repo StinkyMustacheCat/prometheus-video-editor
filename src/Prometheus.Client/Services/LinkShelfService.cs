@@ -81,7 +81,8 @@ public static class LinkShelfService
         }, "Devolver referencias a pendientes");
     }
 
-    public static async Task<int> InsertBatchAtAsync(ProjectController controller, IEnumerable<string> ids, double at)
+    public static async Task<int> InsertBatchAtAsync(ProjectController controller, IEnumerable<string> ids, double at,
+        bool waitForDownload = true)
     {
         var projectId = controller.CurrentProject.Id;
         var sequenceId = controller.CurrentProject.ActiveSequence?.Id;
@@ -108,7 +109,7 @@ public static class LinkShelfService
         var tasks = new List<Task<Asset?>>();
         foreach (var plan in plans)
         {
-            tasks.Add(InsertAtAsync(controller, plan.Id, cursor));
+            tasks.Add(InsertAtAsync(controller, plan.Id, cursor, waitForDownload: waitForDownload));
             cursor += plan.Duration;
         }
         var results = await Task.WhenAll(tasks);
@@ -121,7 +122,7 @@ public static class LinkShelfService
             _ = WebShelfMetadataService.ProbeAsync(controller, item.Id);
     }
 
-    public static async Task<Asset?> PromoteAsync(ProjectController controller, string id)
+    public static async Task<Asset?> PromoteAsync(ProjectController controller, string id, bool waitForDownload = true)
     {
         var item = controller.CurrentProject.LinkShelf.FirstOrDefault(x => x.Id == id);
         if (item == null) return null;
@@ -130,7 +131,7 @@ public static class LinkShelfService
         if (item.Kind == "web")
         {
             asset = await WebMediaService.ImportAsync(controller, item.Source, knownMetadata: item.WebMetadata,
-                knownDuration: item.DurationSeconds);
+                knownDuration: item.DurationSeconds, waitForDownload: waitForDownload);
         }
         else
         {
@@ -168,7 +169,7 @@ public static class LinkShelfService
     }
 
     public static async Task<Asset?> InsertAtAsync(ProjectController controller, string id, double at,
-        double sourceIn = 0, double? sourceOut = null)
+        double sourceIn = 0, double? sourceOut = null, bool waitForDownload = true)
     {
         var item = controller.CurrentProject.LinkShelf.FirstOrDefault(x => x.Id == id);
         if (item == null || controller.CurrentProject.ActiveSequence == null) return null;
@@ -188,7 +189,7 @@ public static class LinkShelfService
                 .Contains(Path.GetExtension(uri.AbsolutePath).ToLowerInvariant()) ? "audio" : "video";
             var trackId = EnsureBaseTrack(controller, kind);
             return await WebMediaService.ImportAsync(controller, item.Source, trackId, Math.Max(0, at),
-                item.WebMetadata, item.DurationSeconds, sourceIn, selectedDuration);
+                item.WebMetadata, item.DurationSeconds, sourceIn, selectedDuration, waitForDownload: waitForDownload);
         }
         if (!File.Exists(item.Source)) { controller.ReportStatus("Archivo de la bandeja no disponible"); return null; }
         var asset = controller.CurrentProject.Assets.FirstOrDefault(a =>

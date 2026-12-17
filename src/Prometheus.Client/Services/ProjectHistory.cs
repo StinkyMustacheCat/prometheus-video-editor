@@ -57,6 +57,51 @@ internal sealed class ProjectHistory
         }
     }
 
+    internal sealed record Entry(string Date, int Revision, string Origin, string Action, string Detail);
+
+    internal (int Total, Entry[] Entries) Read(string? path, int offset, int limit, CancellationToken cancellation = default)
+    {
+        lock (_writeLock)
+        {
+            string[] pending;
+            lock (_queueLock)
+            {
+                pending = path == null ? _unsaved.ToArray() :
+                    _pending.TryGetValue(path, out var rows) ? rows.ToArray() : [];
+            }
+            IEnumerable<string> saved = path == null || !File.Exists(HistoryPath(path)) ? [] :
+                File.ReadLines(HistoryPath(path)).Skip(1);
+            var page = new Queue<Entry>();
+            var total = 0;
+            var capacity = (long)offset + limit;
+            // A forward pass keeps only the requested suffix in memory.
+            foreach (var row in saved.Concat(pending))
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (Parse(row) is not { } entry) continue;
+                if (page.Count == capacity) page.Dequeue();
+                page.Enqueue(entry);
+                total++;
+            }
+            return (total, page.Reverse().Skip(offset).Take(limit).ToArray());
+        }
+    }
+
+    private static Entry? Parse(string row)
+    {
+        using var reader = new Microsoft.VisualBasic.FileIO.TextFieldParser(new StringReader(row));
+        reader.SetDelimiters(",");
+        reader.HasFieldsEnclosedInQuotes = true;
+        reader.TrimWhiteSpace = false;
+        try
+        {
+            return reader.ReadFields() is { Length: 5 } fields &&
+                int.TryParse(fields[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var revision)
+                ? new(fields[0], revision, fields[2], fields[3], fields[4]) : null;
+        }
+        catch (Microsoft.VisualBasic.FileIO.MalformedLineException) { return null; }
+    }
+
     internal void Flush()
     {
         lock (_writeLock)

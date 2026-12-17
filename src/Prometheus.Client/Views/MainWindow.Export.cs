@@ -34,6 +34,7 @@ public partial class MainWindow
         var history = _projectController.CaptureHistoryTarget();
         var sourceProjectPath = _projectController.ResourceProjectPath;
         var queue = _projectController.ExportQueue;
+        using var cancellation = new CancellationTokenSource();
         try
         {
             if (setup.AddToQueue)
@@ -43,8 +44,14 @@ public partial class MainWindow
                 ShowExportQueue();
                 return;
             }
-            queue.BeginInline(path);
-            await _projectController.Prerender.PauseForExportAsync();
+            queue.BeginInline(path, cancellation);
+            try { await _projectController.Prerender.PauseForExportAsync(); }
+            catch (Exception error)
+            {
+                queue.UpdateInline("failed", message: error.Message);
+                queue.EndInline();
+                throw;
+            }
         }
         catch (Exception error)
         {
@@ -53,7 +60,6 @@ public partial class MainWindow
         }
 
         _projectController.Transport.Pause();
-        using var cancellation = new CancellationTokenSource();
         var status = new TextBlock { Text = "Preparando audio…", Margin = new Avalonia.Thickness(14, 12, 14, 6) };
         var cancel = new Button { Content = setup.Options.Recoverable ? "Pausar" : "Cancelar", HorizontalAlignment = HorizontalAlignment.Right,
             Margin = new Avalonia.Thickness(14, 4, 14, 12) };
@@ -82,12 +88,16 @@ public partial class MainWindow
                 _projectController.RecordAction(history, setup.Options.Resume ? "Reanudar exportación" : "Iniciar exportación",
                     Path.GetFileName(path));
                 var progress = new Progress<double>(fraction =>
+                {
                     status.Text = fraction >= 0.95 ? "Uniendo vídeo y audio…" :
-                        $"Exportando fotogramas… {fraction / 0.95:P0}");
+                        $"Exportando fotogramas… {fraction / 0.95:P0}";
+                    if (!finished) queue.UpdateInline("running", fraction, status.Text);
+                });
                 export = await Task.Run(() => SequenceExportService.ExportGpuAsync(snapshot, path, sourceProjectPath,
                     progress: progress, cancellation: cancellation.Token, options: setup.Options), cancellation.Token);
                 StatusBarStatus.Text = "Archivo exportado: " + Path.GetFileName(path) +
                     (export.VideoEncoder is { } backend ? $" · {backend}" : "");
+                queue.UpdateInline("completed", 1, StatusBarStatus.Text, export);
                 _projectController.RecordAction(history, "Exportar montaje", Path.GetFileName(path));
             }
             catch (OperationCanceledException)
@@ -95,12 +105,14 @@ public partial class MainWindow
                 StatusBarStatus.Text = setup.Options.Recoverable
                     ? "Exportación pausada. Puedes reanudar con el mismo destino."
                     : "Exportación cancelada";
+                queue.UpdateInline(setup.Options.Recoverable ? "paused" : "cancelled", message: StatusBarStatus.Text);
                 _projectController.RecordAction(history, setup.Options.Recoverable ? "Pausar exportación" : "Cancelar exportación",
                     Path.GetFileName(path));
             }
             catch (Exception ex)
             {
                 failure = ex.Message;
+                queue.UpdateInline("failed", message: ex.Message);
                 StatusBarStatus.Text = "Exportación: " + ex.Message;
                 _projectController.ReportExportFailure(snapshot.Id, path, ex.Message, history, setup.Options.Format);
             }

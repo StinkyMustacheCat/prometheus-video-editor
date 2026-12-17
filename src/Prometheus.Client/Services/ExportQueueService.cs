@@ -17,6 +17,11 @@ internal sealed class ExportQueueService : IDisposable
     private readonly HashSet<string> _preparing = new(StringComparer.OrdinalIgnoreCase);
     private ExportQueueIndex _index = new();
     private string? _inlineDestination;
+    private CancellationTokenSource? _inlineCancellation;
+    private readonly List<InlineJob> _inlineJobs = new();
+    internal sealed record InlineJob(string JobId, string ProjectId, string? SequenceId, string Kind, string OutputPath,
+        string State, double? Progress = null, string? Message = null, object? Result = null);
+    internal IReadOnlyList<InlineJob> InlineJobs => _inlineJobs;
     private bool _storageMaintenance;
     private string? _activeId;
     private CancellationTokenSource? _activeCancellation;
@@ -221,18 +226,50 @@ internal sealed class ExportQueueService : IDisposable
         Changed?.Invoke();
     }
 
-    internal void BeginInline(string destination)
+    internal void BeginInline(string destination, CancellationTokenSource? cancellation = null, string kind = "video")
     {
         if (_suspended) throw new InvalidOperationException("El editor se está cerrando.");
         if (IsRendering) throw new InvalidOperationException("Ya hay una exportación en curso.");
         destination = Path.GetFullPath(destination);
         EnsureDestinationFree(destination);
         _inlineDestination = destination;
+        _inlineCancellation = cancellation;
+        if (cancellation != null)
+        {
+            _inlineJobs.Insert(0, new(Guid.NewGuid().ToString("N"), _controller.CurrentProject.Id,
+                _controller.CurrentProject.ActiveSequenceId, kind, destination, "running"));
+            if (_inlineJobs.Count > 40) _inlineJobs.RemoveAt(40);
+        }
         Changed?.Invoke();
+    }
+
+    internal InlineJob? FindInline(string id) => _inlineJobs.FirstOrDefault(job => job.JobId == id);
+
+    internal InlineJob CancelInline(string id)
+    {
+        var job = FindInline(id) ?? throw new ArgumentException("Exportación no encontrada.");
+        if (_inlineCancellation != null && _inlineJobs[0].JobId == id && job.State == "running")
+        {
+            UpdateInline("cancelling", message: "Cancelando…");
+            _inlineCancellation.Cancel();
+        }
+        return FindInline(id)!;
+    }
+
+    internal void UpdateInline(string state, double? progress = null, string? message = null, object? result = null)
+    {
+        if (_inlineCancellation == null) return;
+        var current = _inlineJobs[0];
+        if (current.State != "running" && state == "running") return;
+        _inlineJobs[0] = current with { State = state, Progress = progress ?? current.Progress,
+            Message = message, Result = result ?? current.Result };
     }
 
     internal void EndInline()
     {
+        if (_inlineCancellation != null && _inlineJobs[0].State is ("running" or "cancelling"))
+            UpdateInline(_inlineCancellation.IsCancellationRequested ? "cancelled" : "ended");
+        _inlineCancellation = null;
         _inlineDestination = null;
         Pump();
         Changed?.Invoke();

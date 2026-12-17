@@ -82,6 +82,28 @@ public sealed class ProjectHistoryTests : IDisposable
         }, entries);
     }
 
+    [Fact]
+    public void ReadPagesIncludeSavedAndPendingRowsWithOriginalCsvQuoting()
+    {
+        var project = ProjectPath("Paginación");
+        var history = new ProjectHistory();
+        history.Add(project, 1, "Crear", "Primero.");
+        history.Add(project, 2, "Editar", "Texto, \"citado\"");
+        history.Flush();
+        ProjectHistory.WithOrigin("MCP · Prueba", () =>
+        {
+            history.Add(project, 3, "Guardar", null);
+            return true;
+        });
+
+        var first = history.Read(project, 0, 1);
+        var second = history.Read(project, 1, 2);
+        Assert.Equal(3, first.Total);
+        Assert.Equal("MCP · Prueba", Assert.Single(first.Entries).Origin);
+        Assert.Equal(new[] { 2, 1 }, second.Entries.Select(entry => entry.Revision).ToArray());
+        Assert.Equal("Texto, \"citado\"", second.Entries[0].Detail);
+    }
+
     private string ProjectPath(string name)
     {
         var path = Path.Combine(_folder.FullName, name + ".pthproj");

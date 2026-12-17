@@ -16,9 +16,9 @@ internal sealed partial class McpChangeService
     private readonly ProjectController _controller;
     private readonly Dictionary<string, Plan> _plans = new();
     private sealed record Plan(Project Candidate, string ProjectId, int Revision, string BaseSnapshot,
-        string[] Changes, Dictionary<string, string> References, string[] WebJobs,
+        string[] Changes, object?[] Results, Dictionary<string, string> References, string[] WebJobs,
         MgtImageStore.PreparedImage[] Images, DateTime CreatedUtc);
-    internal sealed record ActionSpec(string Op, string[] Required, string[] Optional);
+    internal sealed record ActionSpec(string Op, string[] Required, string[] Optional, bool Coverage = false);
 
     internal static readonly ActionSpec[] Actions =
     [
@@ -102,7 +102,8 @@ internal sealed partial class McpChangeService
         new("curve.move_keyframe", ["clip_id", "parameter_id", "at_seconds", "to_seconds"], ["sequence_id"]),
         new("curve.remove_keyframe", ["clip_id", "parameter_id", "at_seconds"], ["sequence_id"]),
         new("curve.disable", ["clip_id", "parameter_id"], ["sequence_id"]),
-        new("curve.set_bezier", ["clip_id", "parameter_id", "at_seconds", "x1", "y1", "x2", "y2"], ["sequence_id"])
+        new("curve.set_bezier", ["clip_id", "parameter_id", "at_seconds", "x1", "y1", "x2", "y2"], ["sequence_id"]),
+        .. CoverageActions.Select(action => action with { Coverage = true })
     ];
 
     public McpChangeService(ProjectController controller) => _controller = controller;
@@ -116,6 +117,7 @@ internal sealed partial class McpChangeService
             throw new ArgumentException("Se requieren entre 1 y 200 acciones.");
         var candidate = ProjectStore.Clone(project);
         var changes = new List<string>();
+        var results = new List<object?>();
         var references = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var webJobs = new List<string>();
         var images = new Dictionary<string, MgtImageStore.PreparedImage>(StringComparer.Ordinal);
@@ -131,7 +133,13 @@ internal sealed partial class McpChangeService
                     ?? throw new ArgumentException("Operación no disponible: " + op);
                 foreach (var field in spec.Required)
                     if (!action.TryGetProperty(field, out _)) throw new ArgumentException($"Falta {field} en {op}");
-                Execute(candidate, action, op, references, prepared, webJobs, images, _controller.ResourceProjectPath);
+                if (spec.Coverage)
+                    results.Add(ExecuteCoverage(candidate, action, op, references, prepared, webJobs));
+                else
+                {
+                    Execute(candidate, action, op, references, prepared, webJobs, images, _controller.ResourceProjectPath);
+                    results.Add(null);
+                }
                 changes.Add(op);
             }
             TranscriptOperations.FollowAudioEdits(project, candidate);
@@ -142,16 +150,16 @@ internal sealed partial class McpChangeService
                          .Select(p => p.Key).ToArray()) _plans.Remove(expired);
             if (_plans.Count >= 32) _plans.Remove(_plans.OrderBy(p => p.Value.CreatedUtc).First().Key);
             _plans[planId] = new Plan(candidate, project.Id, revision, ProjectStore.Serialize(project),
-                changes.ToArray(), references, webJobs.Distinct().ToArray(), images.Values.ToArray(), DateTime.UtcNow);
+                changes.ToArray(), results.ToArray(), references, webJobs.Distinct().ToArray(), images.Values.ToArray(), DateTime.UtcNow);
             return new { valid = true, plan_id = planId, project_id = project.Id,
                 base_revision = revision, changed_count = changes.Count,
-                changes, references };
+                changes, results, references };
         }
         catch (Exception ex)
         {
             return new { valid = false, project_id = project.Id, base_revision = revision,
                 changed_count = 0, error_index = index, error = ex.Message,
-                changes, references };
+                changes, results, references };
         }
     }
 
@@ -199,7 +207,7 @@ internal sealed partial class McpChangeService
         return new { applied = committed, prior_revision = plan.Revision,
             new_revision = _controller.CurrentProject.Revision,
             changed_count = committed ? plan.Changes.Length : 0,
-            changes = plan.Changes, references = plan.References };
+            changes = plan.Changes, results = plan.Results, references = plan.References };
     }
 
     private async System.Threading.Tasks.Task ResolveWebAfterCommitAsync(string assetId)

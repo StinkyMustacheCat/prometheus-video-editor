@@ -56,13 +56,19 @@ public partial class ProjectController
                 }
                 var target = candidate.Assets.FirstOrDefault(asset => asset.Id == assetId && asset.SolidColor != null);
                 if (target == null) throw new InvalidOperationException("El color sólido ya no está disponible.");
-                var oldName = target.Name;
-                GeneratedSolidColor.SetColor(target, color);
-                foreach (var montage in candidate.Sequences) UpdateNames(montage.Clips, oldName, target.Name, target.Id);
+                UpdateSolidColor(candidate, target, color);
             }, label);
             ReportStatus(assetId == null ? "Color sólido añadido a Medios" : "Color sólido actualizado");
         }
         catch (InvalidOperationException error) { ReportStatus(error.Message); }
+    }
+
+    internal static void UpdateSolidColor(Project project, Asset target, string color)
+    {
+        if (target.SolidColor == null) throw new InvalidOperationException("El medio no es un color sólido.");
+        var oldName = target.Name;
+        GeneratedSolidColor.SetColor(target, color);
+        foreach (var montage in project.Sequences) UpdateNames(montage.Clips, oldName, target.Name, target.Id);
     }
 
     private static void UpdateNames(IEnumerable<Clip> clips, string previous, string name, string assetId)

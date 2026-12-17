@@ -6,7 +6,7 @@ Ejecuta `Configure-Mcp.ps1` desde la carpeta del portable para generar los ejemp
 
 El puente y el editor deben ejecutarse con el mismo usuario de Windows. Si Windows deniega el canal, comprueba primero que no se esté ejecutando uno como administrador y otro como usuario normal. La restricción de usuario del canal se conserva.
 
-Herramientas expuestas: `get_state`, `inspect_clip`, `get_catalog`, `evaluate_changelist`, `apply_changelist`, `editor_action`, `editor_history`, `capture_frame`, `project_file`, `media_analysis`, `export_sequence`, `premiere_interchange` y `mgt_guide`.
+El puente anuncia el esquema de las herramientas con `tools/list`. El editor devuelve las capacidades y parámetros de edición con `get_catalog`. La cobertura incluye `get_state`, `inspect_clip`, `get_catalog`, `evaluate_changelist`, `apply_changelist`, `editor_action`, `editor_history`, `capture_frame`, `project_file`, `media_analysis`, `export_sequence`, `premiere_interchange`, `mgt_guide`, `media_relink`, `link_shelf`, `web_media` y `editor_runtime`.
 
 Consulta `get_catalog` para conocer las operaciones y parámetros exactos de la versión. La edición usa evaluación previa y aplicación del plan; valida el resultado antes de guardar o exportar. La herramienta de estado permite limitar el contexto por rango, según su esquema. Las transcripciones, medios, rutas y capturas pueden contener información privada: compártelos solo con el cliente elegido.
 
@@ -15,6 +15,32 @@ El nombre histórico del servidor en el protocolo es `prometheus-v3-2`; la versi
 En 3.22.2, `get_state` con `scope: "processing"` devuelve hardware, selección por función y último motor comprobado, sin cargar modelos. Comparte los datos de Ajustes → Procesamiento y conserva las once herramientas existentes.
 
 Desde 3.22.3, `media_analysis` abre la ventana de progreso para `whisper` y `sam_track`. Solo se admite uno de estos análisis a la vez. Prometheus pausa el transporte y bloquea las órdenes de edición durante el análisis. El usuario puede cancelarlo en la ventana y MCP puede consultar su `job_id` o cancelar con `operation: "cancel"`. Espera un estado final antes de editar o iniciar otro análisis. Las consultas de estado, catálogo e inspección siguen disponibles.
+
+## Arranque y recuperación
+
+El servidor abre el canal local antes de ofrecer la recuperación. `get_state` incluye `startup`. Con `project_file` se puede consultar la lista de proyectos recientes mediante `recent`, las copias mediante `recoveries` y las opciones del aviso visible mediante `recovery_status`.
+
+- `dismiss_recovery` cierra el aviso y conserva las copias. Pasa el `request_id` de `recovery_status` para cerrar el aviso exacto. Cuando `startup_pending` sea falso, usa `recover` con la ruta de una copia o `open` con la ruta de un proyecto. El permiso `discard_unsaved` sigue siendo necesario si el proyecto activo tiene cambios.
+- `offline_status` devuelve el `request_id` de la apertura pendiente y los medios que está revisando el cuadro. Pasa ese ID a `continue_offline` o `cancel_offline`. Después, `get_state` confirma qué proyecto quedó abierto. El flujo `project_file/open` por ruta conserva su apertura directa y devuelve los faltantes en `offline_assets`.
+- `clear_recent` borra entradas de la lista de recientes. Los proyectos y respaldos se conservan.
+- Para una instancia de pruebas con `PROMETHEUS_RECOVERY_ROOT` propio, `PROMETHEUS_RECOVERY_INCLUDE_LEGACY=0` limita la búsqueda al directorio aislado.
+
+## Medios, edición y procesamiento
+
+- `media_relink` consulta faltantes con `missing`. `evaluate` recibe `folder` o `asset_id` con `file_path`. Con un archivo ancla se puede pedir `include_neighbors`. `apply` exige el `plan_id` de la revisión y admite limitar el lote a los `asset_ids` aprobados. Aplica un solo paso de Undo y comprueba que el proyecto y los archivos evaluados sigan vigentes.
+- `web_media` consulta estado, variantes, rutas y tamaños. `resolve` permite elegir calidad. `retry` repite la descarga y `cancel` la interrumpe por `asset_id`. `link_shelf` agrega, actualiza los datos, reordena, devuelve a pendientes, retira y envía referencias por ID a Medios o al montaje.
+- `get_state/gaps` lista huecos por pista. `gap.close_all` devuelve cuántos huecos comunes cerró y los intervalos bloqueados con sus motivos. `clip.ripple_delete` opera sobre una selección entera. `gap.set_trim_scope` ajusta el cierre tras recortes. `evaluate_changelist` y `apply_changelist` devuelven `results` en el orden del lote.
+- El catálogo incluye transferencias de selección entre montajes, movimiento de contenido entre pistas, recorte por área, corte de selección, etiquetas, sólidos, reservas, canales de audio, ganancia maestra, minipistas, máscaras vectoriales y sus fotogramas clave, subtítulos y transcripciones. `mgt.import_transition` incorpora a la biblioteca las definiciones permitidas por la configuración local.
+- `editor_action` permite consultar y cambiar calidad, refresco, velocidad y bucle, además de seleccionar varios clips. `capture_frame` compone el fotograma aunque el monitor esté oculto. Admite PNG, JPEG y fondo opaco o transparente según el formato.
+- `editor_runtime` consulta barras de prerender, tramos pendientes, cobertura visual y el trabajo actual o más reciente. Consulta el resultado de un trabajo con su `job_id`. Puede iniciar por alcance, detener y ajustar formato, encoder, tamaño, bitrate, límite, intervalo de espera y pausa por almacenamiento. `storage_inventory` devuelve un `plan_id`. `storage_clean` exige ese ID y categorías de caché regenerable revisadas. Devuelve archivos y bytes retirados. Las descargas recuperables siguen el plan de producto.
+- `editor_runtime/processing_settings` ajusta los hilos y los motores compatibles. `processing_test` ejecuta la prueba gráfica o consulta la capacidad y última ejecución de otra función. `processing_diagnostics` devuelve el diagnóstico y puede escribirlo como JSON. `transcript_export` devuelve Wordline y admite exportarlo a TXT.
+- `editor_history/list` da el historial del proyecto, de lo más reciente a lo más antiguo, con revisión y origen. `editor_history/notifications` consulta los avisos del editor. `media_analysis/list` incluye trabajos MCP y análisis de la interfaz. Durante un análisis se puede consultar su ID con `status` o pedir cancelación con ese ID. `export_sequence/list` muestra las exportaciones directas de interfaz en `inline_jobs`, consultables o cancelables con `status` y `cancel`. La cola persistente conserva su flujo de reintento.
+
+## Requisito para funciones nuevas
+
+Cada función que cambie un proyecto o ejecute un flujo de trabajo del editor debe publicar una acción MCP ejecutable o un resultado estructurado consultable con la herramienta que inicia ese flujo. Usa la lógica compartida con la interfaz y conserva las protecciones de revisión, bloqueos, Undo y confirmaciones que correspondan.
+
+Un trabajo en segundo plano debe exponer identidad, alcance, estado final y error. Si el usuario puede cancelarlo en la interfaz, MCP debe poder cancelarlo con la misma identidad. Actualiza el esquema del puente y el catálogo o la documentación en el mismo cambio. Comprueba la ejecución y la lectura posterior a través del puente con proyectos y medios sintéticos. Las preferencias que solo cambian la presentación, las credenciales y los diálogos nativos conservan su tratamiento local.
 
 ## Guía MGT
 
@@ -48,7 +74,7 @@ Usa `premiere_interchange` con rutas absolutas:
 
 ## Proxy con alfa
 
-Para generar un proxy con alfa en segundo plano, inicia `media_analysis` con `kind: "alpha_proxy"` y el `clip_id` de un MOV original local. Las operaciones `status` y `cancel` usan el `job_id`. El resultado informa las dimensiones y el número de fotogramas. El proxy vive en la caché local y se utiliza únicamente al reproducir con calidad Automática.
+Para generar un proxy con alfa en segundo plano, inicia `media_analysis` con `kind: "alpha_proxy"` y el `clip_id` o `asset_id` de un MOV original local. Las operaciones `status` y `cancel` usan el `job_id`. El resultado informa las dimensiones y el número de fotogramas. El proxy vive en la caché local y se utiliza únicamente al reproducir con calidad Automática.
 
 ## Seguimiento SAM por MCP en AMD APU
 

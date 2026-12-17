@@ -44,7 +44,9 @@ internal static class McpReadService
         {
             "summary" => new { project = new { project.Id, project.Name, project.Revision },
                 project_id = project.Id, revision = project.Revision, host_mode = "live-gui",
-                project_file = controller.CurrentProjectPath,
+                project_file = controller.CurrentProjectPath, startup = McpProjectFileService.StartupState(controller),
+                active_analysis = controller.AnalysisWork.Active is { } analysis
+                    ? analysis.Snapshot(analysis.IsCancelling ? "cancelling" : "running") : null,
                 active_sequence_id = project.ActiveSequenceId, sequence_count = project.Sequences.Count,
                 asset_count = project.Assets.Count, dirty = controller.IsDirty,
                 width = sequence?.Width, height = sequence?.Height, fps = sequence?.Fps.Seconds,
@@ -53,7 +55,7 @@ internal static class McpReadService
                 track_count = sequence?.Tracks.Count ?? 0, clip_count = sequence?.Clips.Count ?? 0,
                 marker_count = sequence?.Markers.Count ?? 0,
                 in_seconds = sequence?.MarkInSeconds, out_seconds = sequence?.MarkOutSeconds,
-                selected_clip_id = selected, selected_clip_ids = selected == null ? [] : new[] { selected },
+                selected_clip_id = selected, selected_clip_ids = McpEditorService.SelectedIds(controller),
                 playhead_seconds = controller.Transport.PositionSeconds,
                 is_playing = controller.Transport.IsPlaying,
                 can_undo = controller.UndoRedo.CanUndo, can_redo = controller.UndoRedo.CanRedo },
@@ -71,6 +73,7 @@ internal static class McpReadService
             "sequence" => sequence == null ? new { error = "No hay montaje activo" } : new
                 { sequence.Id, sequence.Name, sequence.Width, sequence.Height, fps = sequence.Fps.Seconds,
                     sequence.DurationSeconds, sequence.MarkInSeconds, sequence.MarkOutSeconds,
+                    sequence.MasterGainDb, trim_all_tracks = sequence.CloseGapAllTracks,
                     offset, limit, total_clips = sequence.Clips.Count,
                     tracks = sequence.Tracks.Select(t => TrackSummary(t)).ToArray(),
                     video_transitions = sequence.VideoTransitions.Select(t => new { t.Id, t.Kind, t.LeftClipId, t.RightClipId,
@@ -88,7 +91,10 @@ internal static class McpReadService
                 .Where(d => McpJson.String(args, "document_id") is not { } id || d.Id == id)
                 .Select(d => new { d.Id, d.Name, d.SourceClipId, d.CaptionMode, d.Language, words_count = d.Words.Count,
                     words = McpJson.String(args, "document_id") == d.Id ? d.Words.Skip(offset).Take(limit).ToArray() : [] }).ToArray() },
-            "selection" => new { selected_clip_id = selected,
+            "gaps" => sequence == null ? new { gaps = Array.Empty<object>() } : new
+                { gaps = CollisionEngine.DetectGaps(sequence, McpJson.String(args, "track_id")).Select(gap => (object)new
+                    { track_id = gap.TrackId, start_seconds = gap.StartSeconds, end_seconds = gap.EndSeconds }).ToArray() },
+            "selection" => new { selected_clip_id = selected, selected_clip_ids = McpEditorService.SelectedIds(controller),
                 selected_nested_root_id = controller.SelectedNestedRootId,
                 clip = sequence?.Clips.FirstOrDefault(c => c.Id == selected) is { } selectedClip
                     ? ClipSummary(selectedClip) : null },
@@ -179,7 +185,8 @@ internal static class McpReadService
 
     private static object ClipSummary(Clip c) => new { c.Id, c.Name, c.TrackId, c.AssetId,
         start = c.TimelineStart.Seconds, duration = c.Duration.Seconds,
-        c.Enabled, source_in_seconds = c.SourceIn.Seconds, speed = c.Speed.Seconds,
+        c.Enabled, c.LabelId, c.GainDb, c.Balance, audio_channel_routing = c.AudioChannelRouting,
+        source_in_seconds = c.SourceIn.Seconds, speed = c.Speed.Seconds,
         effects_count = c.Effects.Count, keyframe_tracks_count = c.KeyframeTracks.Count,
         is_nested = c.NestedContent != null,
         nested_children_count = c.NestedContent?.Clips.Count ?? 0 };

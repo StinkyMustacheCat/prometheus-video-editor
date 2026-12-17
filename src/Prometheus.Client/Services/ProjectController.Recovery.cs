@@ -22,6 +22,28 @@ public partial class ProjectController
     private long _projectStateVersion;
     internal long StateVersion => _projectStateVersion;
     private long _openRequest;
+    private Window? _recoveryDialog;
+    private OfflineMediaDialog? _offlineDialog;
+    internal bool StartupPending { get; set; } = true;
+    internal bool RecoveryOpen => _recoveryDialog != null;
+    internal string? RecoveryRequestId { get; private set; }
+    internal IReadOnlyList<ProjectRecoveryEntry> OfferedRecoveries { get; private set; } = [];
+    internal OfflineMediaDialog? OfflineDialog => _offlineDialog;
+    internal string? OfflineRequestId { get; private set; }
+
+    internal bool DismissRecovery(string? requestId)
+    {
+        if (_recoveryDialog is not { } dialog || requestId != null && requestId != RecoveryRequestId) return false;
+        dialog.Close();
+        return true;
+    }
+
+    internal void AnswerOffline(string requestId, bool proceed)
+    {
+        if (_offlineDialog is not { } dialog || OfflineRequestId != requestId)
+            throw new InvalidOperationException("La apertura pendiente ya no está disponible.");
+        dialog.Answer(proceed);
+    }
     private sealed record OpenGuard(Project Project, int Revision, string? Path, long State, long Request);
     private OpenGuard BeginOpen() => new(CurrentProject, CurrentProject.Revision, CurrentProjectPath,
         _projectStateVersion, ++_openRequest);
@@ -75,12 +97,16 @@ public partial class ProjectController
         ProjectRecoveryStore.ResolveRelativeMedia(project, originalPath ?? resourcePath);
         var recovered = await MediaRelinkService.RecoverAsync(project, resourcePath, originalPath);
         var report = PreflightAuditor.Audit(project, Path.GetDirectoryName(resourcePath), autoPurgeOrphans: false);
+        VerifyOpen(guard);
         var relinked = recovered.Count;
         if (report.HasMissingAssets)
         {
             var dialog = new OfflineMediaDialog();
             dialog.Initialize(report.MissingAssets, project);
-            await dialog.ShowDialog(_ownerWindow);
+            _offlineDialog = dialog;
+            OfflineRequestId = Guid.NewGuid().ToString("N");
+            try { await dialog.ShowDialog(_ownerWindow); }
+            finally { _offlineDialog = null; OfflineRequestId = null; }
             if (dialog.WasCancelled) return false;
             foreach (var item in dialog.Items.Where(item => item.ResolvedPath != null && item.ProbedAsset != null))
             {
@@ -159,7 +185,11 @@ public partial class ProjectController
             MinWidth = 460, MinHeight = 280, WindowStartupLocation = WindowStartupLocation.CenterOwner, Content = body };
         open.Click += (_, _) => { if (list.SelectedIndex >= 0) dialog.Close(entries[list.SelectedIndex]); };
         cancel.Click += (_, _) => dialog.Close();
-        return await dialog.ShowDialog<ProjectRecoveryEntry?>(_ownerWindow);
+        _recoveryDialog = dialog;
+        RecoveryRequestId = Guid.NewGuid().ToString("N");
+        OfferedRecoveries = entries;
+        try { return await dialog.ShowDialog<ProjectRecoveryEntry?>(_ownerWindow); }
+        finally { _recoveryDialog = null; RecoveryRequestId = null; OfferedRecoveries = []; }
     }
 
     private void ForgetRecovery(string? keep = null, bool saved = false)

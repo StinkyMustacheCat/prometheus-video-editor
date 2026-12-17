@@ -23,15 +23,22 @@ internal sealed class McpExportService(ProjectController controller)
             "resume" => await StartWithNoticeAsync(args, resume: true, cancellation),
             "list" => List(args),
             "run_queue" => new { queued = Queue.StartPrepared() },
-            "status" => Describe(Queue.Find(JobId(args))),
+            "status" => Queue.FindInline(JobId(args)) is { } inline ? DescribeInline(inline) : Describe(Queue.Find(JobId(args))),
             "retry" => Describe(Queue.Retry(JobId(args))),
-            "cancel" => Describe(Queue.Cancel(JobId(args))),
+            "cancel" => Queue.FindInline(JobId(args)) != null ? DescribeInline(Queue.CancelInline(JobId(args))) : Describe(Queue.Cancel(JobId(args))),
             "remove" => Remove(args),
             "failures" => FailureList(),
             "ack_failure" => new { acknowledged = Queue.Acknowledge(McpJson.String(args, "event_id")
                 ?? throw new ArgumentException("Falta event_id.")) },
             _ => throw new ArgumentException("Operación de exportación desconocida.")
         };
+
+    private static object DescribeInline(ExportQueueService.InlineJob job) => new
+    {
+        job_id = job.JobId, project_id = job.ProjectId, sequence_id = job.SequenceId, kind = job.Kind,
+        output_path = job.OutputPath, state = job.State, progress = job.Progress, message = job.Message,
+        result = job.Result, origin = "editor"
+    };
 
     private async Task<object> PreflightAsync(JsonElement args, CancellationToken cancellation)
     {
@@ -102,7 +109,8 @@ internal sealed class McpExportService(ProjectController controller)
         var offset = args.TryGetProperty("offset", out var start) && start.TryGetInt32(out var from) ? Math.Max(0, from) : 0;
         var limit = args.TryGetProperty("limit", out var count) && count.TryGetInt32(out var size) ? Math.Clamp(size, 1, 100) : 30;
         return new { available = Queue.AvailabilityError == null, availability_error = Queue.AvailabilityError,
-            total = Queue.Jobs.Count, jobs = Queue.Jobs.Skip(offset).Take(limit).Select(Describe).ToArray() };
+            total = Queue.Jobs.Count, jobs = Queue.Jobs.Skip(offset).Take(limit).Select(Describe).ToArray(),
+            inline_jobs = Queue.InlineJobs.Select(DescribeInline).ToArray() };
     }
 
     private object Remove(JsonElement args)

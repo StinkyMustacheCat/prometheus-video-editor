@@ -28,7 +28,7 @@ internal sealed partial class McpChangeService
         foreach (var action in actions.EnumerateArray())
         {
             var op = McpJson.String(action, "op");
-            if (op == "media.import_local")
+            if (op is "media.import_local" or "placeholder.fill_local")
             {
                 var requested = McpJson.String(action, "resource_path")
                     ?? throw new ArgumentException("media.import_local requiere resource_path");

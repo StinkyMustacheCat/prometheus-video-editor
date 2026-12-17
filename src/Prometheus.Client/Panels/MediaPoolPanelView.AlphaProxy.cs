@@ -36,8 +36,9 @@ public partial class MediaPoolPanelView
             cancel.IsEnabled = false;
             message.Text = "Cancelando…";
         }
-        cancel.Click += (_, _) => Cancel();
-        dialog.Closing += (_, _) => { if (!finished) Cancel(); };
+        using var job = controller.AnalysisWork.Track("Proxy con alfa", Cancel, assetId: asset.Id);
+        cancel.Click += (_, _) => job.Cancel();
+        dialog.Closing += (_, _) => { if (!finished) job.Cancel(); };
         var updates = new Progress<AlphaPreviewProxy.Update>(update =>
         {
             if (finished || cancelling != null) return;
@@ -47,6 +48,7 @@ public partial class MediaPoolPanelView
                 "checking_timestamps" => "Comprobando tiempos y formato alfa…",
                 _ => "Comprobando el original…"
             };
+            job.Report(update.Stage, message.Text ?? "", update.Fraction);
             progress.IsIndeterminate = update.Fraction == null;
             if (update.Fraction is { } fraction) progress.Value = fraction;
         });
@@ -54,11 +56,13 @@ public partial class MediaPoolPanelView
         try
         {
             var generated = await AlphaPreviewProxy.GenerateAsync(source, updates, cancellation.Token);
+            job.Complete(new { path = generated.Path, width = generated.Width, height = generated.Height, frames = generated.Frames });
             controller.ReportStatus($"Proxy con alfa listo · {generated.Width}×{generated.Height} · {asset.Name}");
         }
-        catch (OperationCanceledException) { controller.ReportStatus("Generación del proxy cancelada."); }
+        catch (OperationCanceledException) { job.Cancelled(); controller.ReportStatus("Generación del proxy cancelada."); }
         catch (Exception error)
         {
+            job.Fail(error);
             controller.ReportStatus("Proxy con alfa: " + error.Message);
             controller.ReportNotice("alpha-proxy:" + asset.Id, "No se pudo generar el proxy con alfa", error.Message);
         }
