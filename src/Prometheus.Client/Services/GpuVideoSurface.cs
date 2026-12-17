@@ -1092,7 +1092,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
 
     private readonly record struct VideoMetadata(int Rotation, bool Hlg, bool SdrBt601, bool Alpha,
         int Width, int Height, double? Fps, bool Vp9Alpha, bool MpegTransportStream,
-        string? MovAlphaDecoder, bool Premultiplied);
+        string? MovAlphaDecoder, bool Premultiplied, bool OpaqueH264);
 
     private static bool HasAlphaPixelFormat(string? format) =>
         format?.StartsWith("yuva", StringComparison.Ordinal) == true ||
@@ -1102,6 +1102,14 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal static bool IsPackedMovAlpha(string path, string? codec, string? format) =>
         (codec is "prores" or "qtrle") && HasAlphaPixelFormat(format) &&
         Path.GetExtension(path).Equals(".mov", StringComparison.OrdinalIgnoreCase);
+
+    internal static (int Width, int Height) ProbeOpaqueFrameSize(string path)
+    {
+        var metadata = ReadVideoMetadata(path);
+        if (!metadata.OpaqueH264) return default;
+        return metadata.Rotation is 90 or 270
+            ? (metadata.Height, metadata.Width) : (metadata.Width, metadata.Height);
+    }
 
     private static VideoMetadata ReadVideoMetadata(string path)
     {
@@ -1154,7 +1162,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         var quarterTurns = (int)Math.Round(normalized / 90) % 4;
         var displayRotation = Math.Abs(normalized - quarterTurns * 90) > 1 ? 0 : quarterTurns * 90;
         return new(displayRotation, hlg, sdrBt601, alpha, width, height, fps, vp9Alpha,
-            mpegTransportStream, movAlphaDecoder, premultiplied);
+            mpegTransportStream, movAlphaDecoder, premultiplied,
+            !alpha && codecName == "h264" && pixelFormat is "yuv420p" or "yuvj420p" or "yuv420p10le" or "yuv422p");
     }
 
     private GpuLutTexture? GetLutTexture()

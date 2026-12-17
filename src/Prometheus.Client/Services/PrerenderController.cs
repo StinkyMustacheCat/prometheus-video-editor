@@ -286,7 +286,8 @@ internal sealed class PrerenderController
                     (scope.Length == 0 || scope.Any(range => span.Start < range.End && span.End > range.Start)) &&
                     PrerenderCache.Find(span, options.Format) == null)).ToArray();
                 var available = requested.Where(span => !media!.Warnings.Any(w => w.Kind == "video" &&
-                    w.StartSeconds < span.End && w.EndSeconds > span.Start)).ToArray();
+                    w.StartSeconds < span.End && w.EndSeconds > span.Start &&
+                    (span.VisibleClipIds == null || span.VisibleClipIds.Contains(w.ClipId)))).ToArray();
                 if (available.Length == 0 && requested.Length > 0)
                     throw new InvalidOperationException("Los tramos pendientes requieren medios originales o finales conectados.");
                 if (available.Length > 0)

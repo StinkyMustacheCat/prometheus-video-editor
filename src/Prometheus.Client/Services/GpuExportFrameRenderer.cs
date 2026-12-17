@@ -60,9 +60,21 @@ public sealed class GpuExportFrameRenderer : IDisposable
         };
     }
 
-    public async Task RenderAsync(double time, CancellationToken cancellation = default)
+    public Task RenderAsync(double time, CancellationToken cancellation = default) =>
+        RenderAsync(time, cancellation, coveringClipId: null);
+
+    internal async Task RenderAsync(double time, CancellationToken cancellation, string? coveringClipId)
     {
         var original = SubtitleRenderPlan.At(_project, time, "video");
+        NestedRenderLayer? cover = null;
+        if (coveringClipId != null)
+        {
+            cover = original.FirstOrDefault(layer => layer.Clip.Id == coveringClipId && layer.Containers.Count == 0);
+            if (cover == null || original.Any(layer => layer.Transition != null) || !PrerenderOcclusion.IsPlain(cover.Clip, cover.Track))
+                throw new IOException("Cambió la cobertura de imagen antes de componer el tramo.");
+            var cutoff = cover.OrderPath[0];
+            original = original.Where(layer => layer.OrderPath[0] >= cutoff).ToArray();
+        }
         var layers = new List<NestedRenderLayer>();
         var paths = new Dictionary<string, string>();
         foreach (var entry in original)
@@ -155,6 +167,12 @@ public sealed class GpuExportFrameRenderer : IDisposable
                 throw new InvalidOperationException($"«{layer.Clip.Name}» · {ExportMediaPlan.Timecode(time)} · {error.Message}", error);
             }
         }
+
+        if (cover != null && (!paths.ContainsKey(cover.Clip.Id) ||
+            !_sources.TryGetValue(cover.Clip.Id, out var coveringSource) ||
+            !coveringSource.Surface.TryGetCurrentFrame(out var coverFrame) ||
+            !PrerenderOcclusion.CoversCanvas(cover.Clip, Width, Height, coverFrame.Width, coverFrame.Height)))
+            throw new IOException("El vídeo superior ya no cubre el lienzo completo.");
 
         _compositor.RenderOffscreen(NestedRenderTree.Build(layers, _project.ActiveSequence), clipId =>
         {

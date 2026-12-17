@@ -199,7 +199,7 @@ internal static class PrerenderCache
         CancellationToken cancellation, Action? validate = null, long? byteLimit = null) => SequenceExportService.RenderVideoAsync(renderer, output,
             options.Encoder, options.VideoBitrateMbps * 1_000_000, file, span.Start, 0, span.Frames,
             null, validate, cancellation, independentSegment: true, format: options.Format, requiredBackend: backend,
-            byteLimit: byteLimit);
+            byteLimit: byteLimit, coveringClipId: span.CoveringClipId);
 
     private static async Task<string?> ProbeAsync(string path, ExportFormat format, Sequence sequence,
         int expectedFrames, CancellationToken cancellation)

@@ -226,7 +226,8 @@ public static class SequenceExportService
         Sequence sequence, ExportEncoder requested, int videoRate, string tempVideo,
         double timelineStart, int firstFrame, int frames, Action<double>? report,
         Action? validateProject, CancellationToken cancellation, bool independentSegment = false,
-        ExportFormat format = ExportFormat.Mp4, string? requiredBackend = null, long? byteLimit = null)
+        ExportFormat format = ExportFormat.Mp4, string? requiredBackend = null, long? byteLimit = null,
+        string? coveringClipId = null)
     {
         var fps = sequence.Fps.Seconds;
         var hevc = format == ExportFormat.Hevc;
@@ -310,7 +311,7 @@ public static class SequenceExportService
                 {
                     cancellation.ThrowIfCancellationRequested();
                     validateProject?.Invoke();
-                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation);
+                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation, coveringClipId);
                     try
                     {
                         renderer.WithOutputTexture((device, context, texture) =>
@@ -417,7 +418,7 @@ public static class SequenceExportService
                 {
                     cancellation.ThrowIfCancellationRequested();
                     validateProject?.Invoke();
-                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation);
+                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation, coveringClipId);
                     renderer.CopyFrameBgra(bytes);
                     if (alpha) UnpremultiplyBgra(bytes);
                     await input.WriteAsync(bytes, cancellation);

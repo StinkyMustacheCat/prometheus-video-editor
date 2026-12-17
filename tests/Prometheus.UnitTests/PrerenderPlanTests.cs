@@ -118,6 +118,50 @@ public class PrerenderPlanTests
         Assert.Empty(PrerenderController.InspectBars(project, null, new PrerenderSettings(), default));
     }
 
+
+    [Fact]
+    public void OpaqueLayerKeepsTheSameCacheAcrossHiddenEditsAndRestoresDependenciesWhenRevealed()
+    {
+        var project = ProjectStore.CreateNew();
+        var sequence = project.ActiveSequence!;
+        sequence.Width = 320;
+        sequence.Height = 180;
+        sequence.Fps = new Rational(30, 1);
+        var bottom = sequence.Tracks.First(track => track.Kind == "video");
+        var top = CollisionEngine.AddTrack(sequence, "video");
+        var lower = GeneratedSolidColor.Create("#FF0000", 320, 180);
+        var upper = GeneratedSolidColor.Create("#0044FF", 320, 180);
+        project.Assets.AddRange([lower, upper]);
+        ImportPlacement.PlaceAsset(project, lower.Id, bottom.Id, 0, selectedDuration: 6);
+        ImportPlacement.PlaceAsset(project, upper.Id, top.Id, 0, selectedDuration: 6);
+        var clip = sequence.Clips.Single(item => item.AssetId == upper.Id);
+        var covered = Assert.Single(BuildCapsule(project));
+        Assert.False(covered.Heavy);
+        Assert.Equal(clip.Id, covered.CoveringClipId);
+        Assert.Equal(clip.Id, Assert.Single(covered.VisibleClipIds!));
+
+        var hidden = sequence.Clips.Single(item => item.AssetId == lower.Id);
+        CollisionEngine.SplitLinkedClips(sequence, hidden.Id, 3);
+        GeneratedSolidColor.SetColor(lower, "#00FF00");
+        Assert.Equal(covered.Key, Assert.Single(BuildCapsule(project)).Key);
+
+        clip.Visual.BlendMode = "multiply";
+        Assert.All(BuildCapsule(project), span =>
+        {
+            Assert.True(span.Heavy);
+            Assert.Null(span.CoveringClipId);
+        });
+        clip.Visual.BlendMode = "normal";
+        clip.Visual.Opacity = .5;
+        Assert.All(BuildCapsule(project), span => Assert.Null(span.CoveringClipId));
+        clip.Visual.Opacity = 1;
+        clip.Visual.PositionX = .25;
+        Assert.All(BuildCapsule(project), span => Assert.Null(span.CoveringClipId));
+        clip.Visual.PositionX = 0;
+        clip.Effects.Add(new EffectInstance { EffectId = "prometheus.geometry.crop" });
+        Assert.All(BuildCapsule(project), span => Assert.Null(span.CoveringClipId));
+    }
+
     private static IReadOnlyList<PrerenderSpan> BuildCapsule(Project project)
     {
         var sequence = project.ActiveSequence!;

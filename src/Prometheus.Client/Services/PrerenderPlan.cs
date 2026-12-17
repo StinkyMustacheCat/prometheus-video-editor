@@ -11,7 +11,8 @@ using Prometheus.Core.Timeline;
 namespace Prometheus.Client.Services;
 
 internal sealed record PrerenderSpan(int FirstFrame, int Frames, double Start, double End,
-    bool HasPicture, bool Heavy, string Key);
+    bool HasPicture, bool Heavy, string Key, string? CoveringClipId = null,
+    IReadOnlySet<string>? VisibleClipIds = null);
 
 internal static class PrerenderPlan
 {
@@ -29,7 +30,8 @@ internal static class PrerenderPlan
     {
         internal bool Intersects(int first, int end) => First < end && End > first;
     }
-    private sealed record Region(int First, int End, Input[] Visible, Window[] Cuts, Capsule? Reusable);
+    private sealed record Region(int First, int End, Input[] Visible, Window[] Cuts, Capsule? Reusable,
+        string? CoveringClipId = null);
     private sealed record Window(VideoTransitionWindow Cut, string Signature);
 
     internal static IReadOnlyList<PrerenderSpan> Build(Project project, string? projectPath,
@@ -135,6 +137,7 @@ internal static class PrerenderPlan
         boundaries.UnionWith(marks);
 
         var regions = new List<Region>();
+        var coverage = new Dictionary<string, bool>(StringComparer.Ordinal);
         var current = 0;
         foreach (var next in boundaries.Skip(1))
         {
@@ -142,12 +145,28 @@ internal static class PrerenderPlan
                 FrameAt(window.Cut.End) > current).ToArray();
             var visible = inputs.Where(input => input.Picture.Any(window => window.Intersects(current, next)) ||
                 cuts.Any(w => w.Cut.Left.Id == input.Clip.Id || w.Cut.Right.Id == input.Clip.Id)).ToArray();
+            string? coveringClipId = null;
+            if (cuts.Length == 0 && visible.Length > 1)
+            {
+                var bottom = visible.Min(input => tracks[input.Clip.TrackId].Order);
+                var cover = visible.OrderByDescending(input => tracks[input.Clip.TrackId].Order)
+                    .FirstOrDefault(input => tracks[input.Clip.TrackId].Order > bottom && CanCover(input.Clip));
+                if (cover != null)
+                {
+                    coveringClipId = cover.Clip.Id;
+                    var cutoff = tracks[cover.Clip.TrackId].Order;
+                    visible = visible.Where(input => tracks[input.Clip.TrackId].Order >= cutoff).ToArray();
+                }
+            }
             var reusable = visible.Length == 1 && cuts.Length == 0 && subtitles == null ? visible[0].Reusable : null;
-            // A plain razor cut leaves consecutive windows with the same source-to-output mapping.
-            if (reusable != null && regions.Count > 0 && regions[^1].Reusable == reusable && !marks.Contains(current))
-                regions[^1] = regions[^1] with { End = next };
+            var previous = regions.LastOrDefault();
+            // A razor cut of a portable capsule or a boundary under an opaque layer need not split the result.
+            if (previous != null && !marks.Contains(current) && (reusable != null && previous.Reusable == reusable ||
+                cuts.Length == 0 && previous.Cuts.Length == 0 &&
+                (coveringClipId != null || previous.CoveringClipId != null) && previous.Visible.SequenceEqual(visible)))
+                regions[^1] = previous with { End = next, CoveringClipId = coveringClipId ?? previous.CoveringClipId };
             else
-                regions.Add(new(current, next, visible, cuts, reusable));
+                regions.Add(new(current, next, visible, cuts, reusable, coveringClipId));
             current = next;
         }
 
@@ -158,6 +177,8 @@ internal static class PrerenderPlan
         foreach (var region in regions)
         {
             var first = region.First;
+            var visibleIds = region.CoveringClipId == null ? null : region.Visible.SelectMany(input => Descendants(input.Clip))
+                .Select(clip => clip.Id).ToHashSet(StringComparer.Ordinal);
             if (region.Reusable is { } capsule)
             {
                 var chunkFrames = Math.Max(1, (int)Math.Round(fps * ChunkSeconds));
@@ -186,11 +207,20 @@ internal static class PrerenderPlan
                         Clips = region.Visible.Select(input => input.Signature),
                         Cuts = region.Cuts.Select(window => window.Signature), subtitles
                     });
-                spans.Add(new(first, next - first, start + first / fps, Math.Min(end, start + next / fps), picture, heavy, key));
+                spans.Add(new(first, next - first, start + first / fps, Math.Min(end, start + next / fps),
+                    picture, heavy, key, region.CoveringClipId, visibleIds));
                 first = next;
             }
         }
         return spans;
+
+        bool CanCover(Clip clip)
+        {
+            if (!coverage.TryGetValue(clip.Id, out var result))
+                coverage[clip.Id] = result = PrerenderOcclusion.CanCover(clip, tracks[clip.TrackId],
+                    assets.GetValueOrDefault(clip.AssetId), media, output);
+            return result;
+        }
 
         bool AtFrame(double time, out long frame)
         {
