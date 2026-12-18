@@ -199,6 +199,7 @@ public partial class MonitorPanelView
             }
             await rendering;
             _lastGroupUpdate = Stopwatch.GetElapsedTime(updateStarted);
+            _transport?.Diagnostics.Current?.RecordGroupTargets(current.Gpu.GroupTargetCount, width, height);
             if (current.Gpu.ReusedGroupTargets > reuseBefore)
                 _transport?.Diagnostics.Current?.Count("group_targets_reused");
         }

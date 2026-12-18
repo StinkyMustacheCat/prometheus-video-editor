@@ -55,6 +55,8 @@ internal sealed class PlaybackDiagnostics
         private double _maxSoftwareFrameError;
         private string? _lastFailure;
         private long _cacheBytes, _cacheLimit, _cachePeak;
+        private int _groupTargetCount;
+        private long _groupTargetBytes, _peakGroupTargetBytes;
 
         internal Run(double start)
         {
@@ -128,6 +130,19 @@ internal sealed class PlaybackDiagnostics
                 _cacheBytes = bytes;
                 _cacheLimit = limit;
                 _cachePeak = Math.Max(_cachePeak, bytes);
+            }
+        }
+
+        internal void RecordGroupTargets(int count, int width, int height)
+        {
+            lock (_gate)
+            {
+                if (_stopped != null) return;
+                _groupTargetCount = count;
+                // Each slot contains two BGRA8 intermediate textures. This excludes
+                // the final surface, readers, masks and any other GPU resources.
+                _groupTargetBytes = (long)count * width * height * 8;
+                _peakGroupTargetBytes = Math.Max(_peakGroupTargetBytes, _groupTargetBytes);
             }
         }
 
@@ -213,6 +228,7 @@ internal sealed class PlaybackDiagnostics
                     composition_sizes = new Dictionary<string, int>(_compositionSizes),
                     reader_sizes = new Dictionary<string, int>(_readerSizes),
                     preview_cache = new { bytes = _cacheBytes, limit_bytes = _cacheLimit, peak_bytes = _cachePeak },
+                    group_targets = new { count = _groupTargetCount, bytes = _groupTargetBytes, peak_bytes = _peakGroupTargetBytes },
                     resolution_changes = _resolutionChanges.ToArray(),
                     last_monitor_surface = _monitorSurface is { } monitor
                         ? new { width = monitor.Width, height = monitor.Height, quality_index = monitor.Quality,

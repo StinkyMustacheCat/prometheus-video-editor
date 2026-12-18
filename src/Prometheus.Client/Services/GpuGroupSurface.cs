@@ -54,6 +54,12 @@ public sealed class GpuGroupSurface : IDisposable
         }
         """;
 
+    private static readonly Lazy<(byte[] Vertex, byte[] Pixel)> PlacementBytecode = new(() => (
+        Compiler.Compile(PlacementShader, "VSMain", "GroupPlacement", "vs_5_0",
+            ShaderFlags.None, EffectFlags.None).ToArray(),
+        Compiler.Compile(PlacementShader, "PSMain", "GroupPlacement", "ps_5_0",
+            ShaderFlags.None, EffectFlags.None).ToArray()));
+
     private const string TransitionShader = """
         Texture2D leftImage : register(t0);
         Texture2D rightImage : register(t1);
@@ -123,9 +129,11 @@ public sealed class GpuGroupSurface : IDisposable
     public Func<Clip, ClipVisualState?>? VisualOverrideForClip { get; set; }
     private readonly Dictionary<IntPtr, SharedInput> _inputs = new();
     private readonly Dictionary<string, GroupTargets> _groups = new();
+    private readonly bool _reuseGroupTargetsByDepth;
     private GroupTargets? _spareGroup;
     internal bool AllowSpareGroup { get; set; }
     internal int ReusedGroupTargets { get; private set; }
+    internal int GroupTargetCount => _groups.Count + (_spareGroup == null ? 0 : 1);
     private ICompositionImportedGpuImage? _imported;
     private CompositionDrawingSurface? _drawingSurface;
     private bool _disposed;
@@ -163,10 +171,12 @@ public sealed class GpuGroupSurface : IDisposable
 
     public GpuGroupSurface(int width, int height) : this(width, height, observeAdapter: true) { }
 
-    internal GpuGroupSurface(int width, int height, bool observeAdapter)
+    internal GpuGroupSurface(int width, int height, bool observeAdapter, bool? reuseGroupTargetsByDepth = null)
     {
         Width = Math.Max(1, width);
         Height = Math.Max(1, height);
+        _reuseGroupTargetsByDepth = reuseGroupTargetsByDepth ??
+            Environment.GetEnvironmentVariable("PROMETHEUS_O2_GROUP_TARGET_REUSE") == "1";
         D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
             out _device, out _, out _context).CheckError();
@@ -179,12 +189,8 @@ public sealed class GpuGroupSurface : IDisposable
         _outputTarget = _device.CreateRenderTargetView(_output);
         _resource = _output.QueryInterface<IDXGIResource>();
         _mutex = _output.QueryInterface<IDXGIKeyedMutex>();
-        var vertex = Compiler.Compile(PlacementShader, "VSMain", "GroupPlacement", "vs_5_0",
-            ShaderFlags.None, EffectFlags.None).ToArray();
-        var pixel = Compiler.Compile(PlacementShader, "PSMain", "GroupPlacement", "ps_5_0",
-            ShaderFlags.None, EffectFlags.None).ToArray();
-        _vertexShader = _device.CreateVertexShader(vertex);
-        _placeShader = _device.CreatePixelShader(pixel);
+        _vertexShader = _device.CreateVertexShader(PlacementBytecode.Value.Vertex);
+        _placeShader = _device.CreatePixelShader(PlacementBytecode.Value.Pixel);
         _effectShader = _device.CreatePixelShader(GpuVideoSurface.EffectBytecode.Pixel);
         _sampler = _device.CreateSamplerState(SamplerDescription.LinearClamp);
         _placeBuffer = _device.CreateBuffer(48, BindFlags.ConstantBuffer);
@@ -273,7 +279,7 @@ public sealed class GpuGroupSurface : IDisposable
                 foreach (var node in nodes)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    DrawNode(node, _outputTarget, sourceForClip, usedInputs, usedGroups, "root");
+                    DrawNode(node, _outputTarget, sourceForClip, usedInputs, usedGroups, "root", 0);
                 }
                 _context.Flush();
                 foreach (var key in _inputs.Keys.Where(key => !usedInputs.Contains(key)).ToArray())
@@ -302,12 +308,16 @@ public sealed class GpuGroupSurface : IDisposable
     }
 
     private void DrawNode(NestedRenderNode node, ID3D11RenderTargetView target,
-        Func<string, GpuFrameReference?> sourceForClip, HashSet<IntPtr> usedInputs, HashSet<string> usedGroups, string parentPath)
+        Func<string, GpuFrameReference?> sourceForClip, HashSet<IntPtr> usedInputs, HashSet<string> usedGroups,
+        string parentPath, int depth)
     {
-        var groupKey = parentPath + "/" + node.Clip.Id.Length + ":" + node.Clip.Id;
+        // A group's intermediate textures are consumed before the next sibling draws.
+        // Reusing slots at the same depth leaves parent and transition surfaces isolated.
+        var groupKey = _reuseGroupTargetsByDepth ? "depth:" + depth :
+            parentPath + "/" + node.Clip.Id.Length + ":" + node.Clip.Id;
         if (node.Transition is { } transition)
         {
-            DrawTransition(node, transition, target, sourceForClip, usedInputs, usedGroups, groupKey);
+            DrawTransition(node, transition, target, sourceForClip, usedInputs, usedGroups, groupKey, depth);
             return;
         }
         if (node.Clip.Id.StartsWith("track-fx:", StringComparison.Ordinal) && node.Children.Count == 1 &&
@@ -315,7 +325,7 @@ public sealed class GpuGroupSurface : IDisposable
             node.Children[0].Children.Select(c => c.BlendModeOverride ?? c.Clip.Visual.BlendMode).Distinct().Count() > 1)
         {
             DrawTransition(node.Children[0], trackTransition, target, sourceForClip, usedInputs, usedGroups,
-                groupKey, node.Clip);
+                groupKey, depth, node.Clip);
             return;
         }
         var state = VisualOverrideForClip?.Invoke(node.Clip) ??
@@ -335,7 +345,7 @@ public sealed class GpuGroupSurface : IDisposable
         usedGroups.Add(groupKey);
         var group = GetGroup(groupKey);
         _context.ClearRenderTargetView(group.RawTarget, new Color4(0, 0, 0, 0));
-        foreach (var child in node.Children) DrawNode(child, group.RawTarget, sourceForClip, usedInputs, usedGroups, groupKey);
+        foreach (var child in node.Children) DrawNode(child, group.RawTarget, sourceForClip, usedInputs, usedGroups, groupKey, depth + 1);
         DrawEffect(group.RawView, group.ProcessedTarget,
             KeyframeAnimation.EvaluateEffects(node.Clip, node.LocalTimelineSeconds),
             MasksForClip?.Invoke(node.Clip, node.LocalTimelineSeconds));
@@ -344,7 +354,7 @@ public sealed class GpuGroupSurface : IDisposable
 
     private void DrawTransition(NestedRenderNode node, VideoTransitionFrame transition, ID3D11RenderTargetView target,
         Func<string, GpuFrameReference?> sourceForClip, HashSet<IntPtr> usedInputs, HashSet<string> usedGroups, string groupKey,
-        Clip? endpointEffects = null)
+        int depth, Clip? endpointEffects = null)
     {
         usedGroups.Add(groupKey);
         var group = GetGroup(groupKey);
@@ -365,7 +375,7 @@ public sealed class GpuGroupSurface : IDisposable
         {
             var inputTarget = child.Clip.Id == transition.Window.Left.Id ? group.RawTarget : group.ProcessedTarget;
             DrawNode(forceNormal || endpointEffects != null ? child with { BlendModeOverride = "normal" } : child,
-                inputTarget, sourceForClip, usedInputs, usedGroups, groupKey);
+                inputTarget, sourceForClip, usedInputs, usedGroups, groupKey, depth + 1);
         }
         if (endpointEffects != null)
         {
