@@ -169,10 +169,10 @@ internal static class ManagedWebDownload
         }
 
         cancellation.ThrowIfCancellationRequested();
-        var stamp = new FileInfo(staged);
+        // Preserve both timestamps from the verified original. Windows can
+        // also retain the original creation time when a deleted name is reused.
+        File.SetCreationTimeUtc(staged, new DateTime(current.Created, DateTimeKind.Utc));
         File.SetLastWriteTimeUtc(staged, new DateTime(current.Written, DateTimeKind.Utc));
-        var restored = current with { Created = stamp.CreationTimeUtc.Ticks };
-        Write(path, restored);
         File.Move(staged, path);
     }
 
