@@ -34,6 +34,10 @@ internal sealed class PlaybackDiagnostics
         private readonly List<double> _refreshSamples = new();
         private readonly List<double> _groupUpdateSamples = new();
         private readonly List<double> _presentationWaitSamples = new();
+        private readonly List<double> _presentationQueueSamples = new();
+        private readonly List<double> _presentationServerSamples = new();
+        private readonly List<double> _presentationResumeSamples = new();
+        private string[]? _presentationSurfaces;
         private readonly List<double> _outsideGroupSamples = new();
         private readonly List<double> _mediaEngineFrameErrors = new();
         private readonly List<double> _softwareFrameErrors = new();
@@ -146,6 +150,16 @@ internal sealed class PlaybackDiagnostics
             }
         }
 
+        internal bool PresentationSurfacesRecorded
+        {
+            get { lock (_gate) return _presentationSurfaces != null; }
+        }
+
+        internal void RecordPresentationSurfaces(string[] surfaces)
+        {
+            lock (_gate) _presentationSurfaces ??= surfaces;
+        }
+
         internal void RecordMonitorSurface(int width, int height, int quality, bool playing)
         {
             // Keep the published surface available to diagnostics after Pause ends the measurement.
@@ -153,7 +167,8 @@ internal sealed class PlaybackDiagnostics
         }
 
         internal void Present(double position, double sequenceFps, int quality, int targetFps, int width, int height,
-            TimeSpan compositionWork, TimeSpan refreshElapsed, TimeSpan groupUpdate, TimeSpan presentationWait)
+            TimeSpan compositionWork, TimeSpan refreshElapsed, TimeSpan groupUpdate, TimeSpan presentationWait,
+            TimeSpan? presentationQueue = null, TimeSpan? presentationServer = null, TimeSpan? presentationResume = null)
         {
             lock (_gate)
             {
@@ -178,6 +193,9 @@ internal sealed class PlaybackDiagnostics
                     _refreshSamples.Add(refreshElapsed.TotalMilliseconds);
                     _groupUpdateSamples.Add(groupUpdate.TotalMilliseconds);
                     _presentationWaitSamples.Add(presentationWait.TotalMilliseconds);
+                    if (presentationQueue is { } queue) _presentationQueueSamples.Add(queue.TotalMilliseconds);
+                    if (presentationServer is { } server) _presentationServerSamples.Add(server.TotalMilliseconds);
+                    if (presentationResume is { } resume) _presentationResumeSamples.Add(resume.TotalMilliseconds);
                     _outsideGroupSamples.Add(Math.Max(0, (refreshElapsed - groupUpdate).TotalMilliseconds));
                 }
                 _quality = quality;
@@ -215,6 +233,10 @@ internal sealed class PlaybackDiagnostics
                     p95_monitor_refresh_ms = Percentile95(_refreshSamples),
                     p95_group_update_ms = Percentile95(_groupUpdateSamples),
                     p95_presentation_wait_ms = Percentile95(_presentationWaitSamples),
+                    p95_presentation_queue_ms = Percentile95(_presentationQueueSamples),
+                    p95_presentation_server_ms = Percentile95(_presentationServerSamples),
+                    p95_presentation_resume_ms = Percentile95(_presentationResumeSamples),
+                    presentation_surfaces = _presentationSurfaces,
                     p95_refresh_outside_group_ms = Percentile95(_outsideGroupSamples),
                     media_engine_samples = _mediaEngineSamples, media_engine_new_frames = _mediaEngineNewFrames,
                     p95_media_engine_frame_error_ms = Percentile95(_mediaEngineFrameErrors),

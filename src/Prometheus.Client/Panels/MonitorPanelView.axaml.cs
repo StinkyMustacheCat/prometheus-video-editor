@@ -21,6 +21,7 @@ namespace Prometheus.Client.Panels;
 public partial class MonitorPanelView : UserControl
 {
     private bool _busy;
+    private readonly bool _tracePresentation = Environment.GetEnvironmentVariable("PROMETHEUS_O2_PRESENTATION_TRACE") == "1";
     private CancellationTokenSource? _pendingRender;
     private bool _compositeIncomplete;
     private double _requestedTime;
@@ -468,6 +469,23 @@ public partial class MonitorPanelView : UserControl
         var project = ProjectController.Instance?.CurrentProject;
         var sequence = project?.ActiveSequence;
         var measurement = _transport?.IsPlaying == true ? _transport.Diagnostics.Current : null;
+        if (_tracePresentation && measurement is { PresentationSurfacesRecorded: false })
+        {
+            // Avalonia exposes the concrete window's surface inventory, but its interface
+            // marks that property internal. This optional probe never controls rendering.
+            try
+            {
+                var platform = TopLevel.GetTopLevel(this)?.PlatformImpl;
+                var surfaces = platform?.GetType().GetProperty("Surfaces")?.GetValue(platform) as System.Collections.IEnumerable;
+                measurement.RecordPresentationSurfaces(surfaces?.Cast<object>().Select(surface =>
+                    surface.GetType().FullName ?? surface.GetType().Name).ToArray() ?? []);
+            }
+            catch (Exception error)
+            {
+                measurement.RecordPresentationSurfaces([]);
+                measurement.RecordFailure("presentation_surface_probe", error.Message);
+            }
+        }
         var completed = false;
         try
         {
@@ -504,7 +522,9 @@ public partial class MonitorPanelView : UserControl
                 measurement?.Present(time, sequence!.Fps.Seconds, PreviewLongEdge, PreviewFps,
                     _groupLayer?.Gpu.Width ?? 0, _groupLayer?.Gpu.Height ?? 0,
                     _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero, renderElapsed,
-                    _lastGroupUpdate, _groupLayer?.Gpu.LastPresentationWait ?? TimeSpan.Zero);
+                    _lastGroupUpdate, _groupLayer?.Gpu.LastPresentationWait ?? TimeSpan.Zero,
+                    _groupLayer?.Gpu.LastPresentationQueueWait, _groupLayer?.Gpu.LastPresentationServerWait,
+                    _groupLayer?.Gpu.LastPresentationResumeWait);
                 if ((UsesDynamicPreview || UsesAutoPreview) && _transport?.IsPlaying == true && _nestedLayers.Count > 0 &&
                     previewRevision == _previewRevision)
                     ObserveDynamicPreview(time, renderElapsed, sequence!);

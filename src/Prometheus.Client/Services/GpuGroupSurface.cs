@@ -137,6 +137,8 @@ public sealed class GpuGroupSurface : IDisposable
     internal int GroupTargetCount => _groups.Count + (_spareGroup == null ? 0 : 1);
     private ICompositionImportedGpuImage? _imported;
     private CompositionDrawingSurface? _drawingSurface;
+    private Compositor? _compositor;
+    private readonly bool _tracePresentation = Environment.GetEnvironmentVariable("PROMETHEUS_O2_PRESENTATION_TRACE") == "1";
     private bool _disposed;
     private readonly object _gpuGate = new();
     private Task _pendingPresentation = Task.CompletedTask;
@@ -220,11 +222,15 @@ public sealed class GpuGroupSurface : IDisposable
                     Format = PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm
                 });
             _drawingSurface = drawingSurface;
+            _compositor = compositor;
         }
     }
 
     internal TimeSpan LastCompositionWork { get; private set; }
     internal TimeSpan LastPresentationWait { get; private set; }
+    internal TimeSpan? LastPresentationQueueWait { get; private set; }
+    internal TimeSpan? LastPresentationServerWait { get; private set; }
+    internal TimeSpan? LastPresentationResumeWait { get; private set; }
     internal bool PresentationFailed { get; private set; }
 
     public async Task RenderAsync(IReadOnlyList<NestedRenderNode> nodes,
@@ -242,15 +248,35 @@ public sealed class GpuGroupSurface : IDisposable
         {
             var presentationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             Task presentation;
+            long commitTimestamp = 0;
+            Task<long>? completionTimestamp = null;
             lock (_gpuGate)
             {
                 if (_disposed || _imported == null || _drawingSurface == null) return;
                 // Once the producer has handed off key 1 the consumer must take it,
                 // even if this frame was superseded while the native render finished.
+                if (_tracePresentation)
+                    _compositor!.RequestCompositionUpdate(() => Interlocked.Exchange(ref commitTimestamp, System.Diagnostics.Stopwatch.GetTimestamp()));
                 presentation = _pendingPresentation = _drawingSurface.UpdateWithKeyedMutexAsync(_imported, 1, 0);
+                if (_tracePresentation)
+                    completionTimestamp = presentation.ContinueWith(_ => System.Diagnostics.Stopwatch.GetTimestamp(),
+                        CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
             await presentation.WaitAsync(TimeSpan.FromSeconds(3));
-            LastPresentationWait = System.Diagnostics.Stopwatch.GetElapsedTime(presentationStarted);
+            var resumed = System.Diagnostics.Stopwatch.GetTimestamp();
+            LastPresentationWait = System.Diagnostics.Stopwatch.GetElapsedTime(presentationStarted, resumed);
+            LastPresentationQueueWait = LastPresentationServerWait = LastPresentationResumeWait = null;
+            if (completionTimestamp != null)
+            {
+                var completion = await completionTimestamp;
+                var commit = Interlocked.Read(ref commitTimestamp);
+                if (commit >= presentationStarted && completion >= commit)
+                {
+                    LastPresentationQueueWait = System.Diagnostics.Stopwatch.GetElapsedTime(presentationStarted, commit);
+                    LastPresentationServerWait = System.Diagnostics.Stopwatch.GetElapsedTime(commit, completion);
+                    LastPresentationResumeWait = System.Diagnostics.Stopwatch.GetElapsedTime(completion, Math.Max(completion, resumed));
+                }
+            }
         }
         catch
         {
