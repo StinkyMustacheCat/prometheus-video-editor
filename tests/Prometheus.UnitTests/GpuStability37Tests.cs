@@ -86,6 +86,33 @@ public class GpuStability37Tests
         finally { File.Delete(path); }
     }
 
+    [Fact]
+    public async Task SoftwarePreviewShortSeekKeepsPrecedingFrameForSparseTimestamps()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "preview-vfr-" + Guid.NewGuid().ToString("N") + ".mp4");
+        try
+        {
+            Run("-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=4", "-vf",
+                "select=eq(n\\,0)+eq(n\\,30)+eq(n\\,90)", "-fps_mode", "vfr", "-c:v", "libx264",
+                "-preset", "ultrafast", "-pix_fmt", "yuv420p", path);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            foreach (var (position, expectedFrame) in new[] { (2.1, 1.0), (3.01, 3.0) })
+            {
+                using var original = new FfmpegVideoReader(path, 1920, 1080, 30, false, true,
+                    experimentalOpaquePlayback: false);
+                using var optimized = new FfmpegVideoReader(path, 1920, 1080, 30, false, true,
+                    experimentalOpaquePlayback: true);
+                Assert.True(await original.ReadPreviewAtAsync(position, false, timeout.Token));
+                Assert.True(await optimized.ReadPreviewAtAsync(position, false, timeout.Token));
+                Assert.Equal(expectedFrame, original.FrameTime, 5);
+                Assert.Equal(original.FrameTime, optimized.FrameTime, 5);
+                Assert.Equal(System.Security.Cryptography.SHA256.HashData(original.Frame),
+                    System.Security.Cryptography.SHA256.HashData(optimized.Frame));
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
     [Theory]
     [InlineData("qtrle", "argb")]
     [InlineData("prores_ks", "yuva444p10le")]

@@ -11,6 +11,7 @@ public partial class MonitorPanelView
 {
     private readonly Dictionary<(string ClipId, string Path), AutoPreviewReaderBudget> _autoReaders = new();
     private readonly Dictionary<string, DateTime> _rejectedPreviewProxies = new(StringComparer.OrdinalIgnoreCase);
+    private readonly bool _experimentalSoftwarePlayback = Environment.GetEnvironmentVariable("PROMETHEUS_O1_SOFTWARE_PLAYBACK") == "1";
 
     private string? FindPreviewProxy(Project project, NestedRenderLayer layer, string path)
     {
@@ -33,6 +34,14 @@ public partial class MonitorPanelView
         if (_transport?.IsPlaying != true) return PreviewLongEdge;
         var highReduced = PreviewUserSettings.QualityIndex == PreviewUserSettings.HighQualityIndex && _previewLoad.Reduce;
         if (!UsesAutoPreview && !highReduced) return PreviewLongEdge;
+        // Automatic preview can reduce transport of opaque software-decoded video
+        // frames after this source has been found to need the software path. Pause,
+        // exact capture and export retain their original reader size.
+        if (UsesAutoPreview && _experimentalSoftwarePlayback && (_opaqueSoftwareFallbacks.ContainsKey(
+                (path, System.IO.File.GetLastWriteTimeUtc(path), UsesFrameLockedPreview(project, layer))) ||
+            _nestedLayers.Exists(entry => string.Equals(entry.Path, path, StringComparison.OrdinalIgnoreCase) &&
+                entry.Gpu?.UsesOpaqueSoftwareReader == true)))
+            return VisiblePreviewEdge();
         var key = (layer.Clip.Id, path);
         if (UsesAutoPreview && _autoReaders.TryGetValue(key, out var measured)) return measured.Edge;
 

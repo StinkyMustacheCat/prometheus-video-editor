@@ -84,6 +84,7 @@ public partial class MonitorPanelView
     private readonly List<(string ClipId, SourceKey Key, MgtLiveGpuSurface Surface)> _idleMgtScenes = new();
     private readonly List<(SourceKey Key, GpuVideoSurface Surface)> _idleVideoReaders = new();
     private readonly Dictionary<string, DateTime> _sourceRetryAfter = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Path, DateTime Modified, bool FrameLocked), string> _opaqueSoftwareFallbacks = new();
     private string? _nestedSignature;
 
     private static void RetireMgt(MgtLiveGpuSurface surface)
@@ -382,6 +383,7 @@ public partial class MonitorPanelView
                     var reader = UsesAutoPreview && entry.Gpu?.HasReusableMovAlpha == true ? entry.Gpu : null;
                     var frameBefore = reader?.SoftwareFrameVersion;
                     var mediaFrameBefore = measurement != null ? entry.Gpu?.MediaEngineFrame : null;
+                    var softwareFrameBefore = measurement != null ? entry.Gpu?.SoftwareFrame : null;
                     var readStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                     // A cancelled MGT wire request retires its worker. Allow a current
                     // request to finish, then discard this entire preview before composing it.
@@ -391,6 +393,9 @@ public partial class MonitorPanelView
                     if (ready && measurement != null && entry.Gpu?.MediaEngineFrame is { } mediaFrame)
                         measurement.RecordMediaEngineSample(layer.SourceSeconds, mediaFrame.Seconds,
                             mediaFrameBefore?.Version != mediaFrame.Version);
+                    if (ready && measurement != null && entry.Gpu?.SoftwareFrame is { } softwareFrame)
+                        measurement.RecordSoftwareSample(layer.SourceSeconds, softwareFrame.Seconds,
+                            softwareFrameBefore?.Version != softwareFrame.Version, entry.Gpu.NativeReaderFallback);
                     if (ready && reader != null && reader.SoftwareFrameVersion != frameBefore)
                         ObservePreviewReader(entry, reader, System.Diagnostics.Stopwatch.GetElapsedTime(readStarted),
                             project.ActiveSequence!.Fps.Seconds,
@@ -452,6 +457,7 @@ public partial class MonitorPanelView
             var asset = SubtitleRenderPlan.Asset(project, layer.Clip) ?? throw new InvalidOperationException("Falta la fuente visual.");
             var measurement = _transport?.Diagnostics.Current;
             var sourceKey = new SourceKey(asset.Id, path, edge, frameLocked, sourceWriteTime);
+            var fallbackKey = (path, sourceWriteTime, frameLocked);
             if (asset.Source.Kind == "mgt")
             {
                 mgt = TakeMgtScene(layer.Clip.Id, sourceKey);
@@ -468,7 +474,11 @@ public partial class MonitorPanelView
                 if (gpu == null)
                 {
                     measurement?.Count("reader_opened");
-                    gpu = await Task.Run(() => new GpuVideoSurface(path, IsStill(path), edge, layer.SourceSeconds, exactDecode: frameLocked), cancellation);
+                    var fallback = _experimentalSoftwarePlayback ? _opaqueSoftwareFallbacks.GetValueOrDefault(fallbackKey) : null;
+                    gpu = await Task.Run(() => new GpuVideoSurface(path, IsStill(path), edge, layer.SourceSeconds,
+                        exactDecode: frameLocked, nativeReaderFallbackHint: fallback), cancellation);
+                    if (_experimentalSoftwarePlayback && gpu.UsesOpaqueSoftwareReader && gpu.NativeReaderFallback is { } reason)
+                        _opaqueSoftwareFallbacks[fallbackKey] = reason;
                 }
                 else measurement?.Count("reader_reused");
             }
@@ -545,7 +555,7 @@ public partial class MonitorPanelView
                 controller.CurrentProject, controller.ResourceProjectPath, exact: initial || _transport?.IsPlaying != true,
                 cancellation: cancellation, updateVisual: updateVisual);
         return entry.Gpu != null && await entry.Gpu.PresentAsync(layer.SourceSeconds,
-            (!initial || entry.Gpu.HasReusableMovAlpha) && _transport?.IsPlaying == true,
+            (!initial || entry.Gpu.HasReusableMovAlpha || (_experimentalSoftwarePlayback && entry.Gpu.UsesOpaqueSoftwareReader)) && _transport?.IsPlaying == true,
             0.5 / Math.Max(1, ProjectController.Instance?.CurrentProject.ActiveSequence?.Fps.Seconds ?? 60),
             updateVisual, cancellation);
     }
@@ -565,6 +575,7 @@ public partial class MonitorPanelView
         foreach (var reader in _idleVideoReaders) reader.Surface.Dispose();
         _idleVideoReaders.Clear();
         _sourceRetryAfter.Clear();
+        _opaqueSoftwareFallbacks.Clear();
         NestedLayerHost.Children.Clear();
         _layerProjectId = null;
     }

@@ -87,6 +87,9 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private long _decodedMediaEngineVersion;
     private double _observedMediaEngineTime = double.NaN;
     private readonly MediaEnginePollingPolicy _mediaEnginePolling = new();
+    private string? _nativeReaderFallback;
+    private bool _opaqueSoftwareReader;
+    private int _softwareSourceLongEdge;
     private BasicColorSettings _renderedColor = BasicColorSettings.Neutral;
     private ExposureSettings _renderedExposure = ExposureSettings.Neutral;
     private LevelsSettings _renderedLevels = LevelsSettings.Neutral;
@@ -119,6 +122,14 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal bool HasReusableMovAlpha => MovAlphaSourceLongEdge > 0;
     internal int MovAlphaSourceLongEdge { get; private set; }
     internal long SoftwareFrameVersion => _uploadedSoftwareFrame;
+    internal (double Seconds, long Version)? SoftwareFrame => _softwareReader is { } reader &&
+        double.IsFinite(reader.FrameTime) && _uploadedSoftwareFrame == reader.FrameVersion
+            ? (reader.FrameTime, _uploadedSoftwareFrame) : null;
+    internal string? NativeReaderFallback => _nativeReaderFallback;
+    internal bool UsesOpaqueSoftwareReader => _softwareReader != null && _opaqueSoftwareReader;
+    private bool CanReuseOpaqueSoftwarePreview => UsesOpaqueSoftwareReader &&
+        Math.Max(Width, Height) < _softwareSourceLongEdge &&
+        Environment.GetEnvironmentVariable("PROMETHEUS_O1_SOFTWARE_PLAYBACK") == "1";
     internal (double Seconds, long Version)? MediaEngineFrame => _engine != null && double.IsFinite(_mediaEngineFrameTime)
         ? (_mediaEngineFrameTime, _mediaEngineFrameVersion) : null;
     internal bool ShouldPollMediaEngine => !_disposed && _engine != null && _wasPlaying && _mediaEnginePolling.Active;
@@ -159,8 +170,9 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     {
         lock (_gpuGate)
         {
-            if (_disposed || _softwareReader != null && !HasReusableMovAlpha) return false;
+            if (_disposed || (_softwareReader != null && !HasReusableMovAlpha && !CanReuseOpaqueSoftwarePreview)) return false;
             PauseForWarmup();
+            if (CanReuseOpaqueSoftwarePreview) _softwareReader!.ResetForReuse();
             if (_engine != null)
             {
                 _pendingSeekSeconds = double.NaN;
@@ -449,7 +461,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     }
 
     public GpuVideoSurface(string path, bool still = false, int previewLongEdge = 0,
-        double initialSeconds = 0, bool exactDecode = false)
+        double initialSeconds = 0, bool exactDecode = false, string? nativeReaderFallbackHint = null)
     {
         _still = still;
         D3D11CreateDevice(null, DriverType.Hardware,
@@ -462,7 +474,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             using var multithread = _device.QueryInterface<ID3D11Multithread>();
             multithread.SetMultithreadProtected(true);
             var extension = Path.GetExtension(path).ToLowerInvariant();
-            VideoMetadata? videoMetadata = !still && (exactDecode || extension is ".mov" or ".webm" or ".mkv" or ".ts" or ".m2ts" or ".mts")
+            VideoMetadata? videoMetadata = !still && (nativeReaderFallbackHint != null || exactDecode || extension is ".mov" or ".webm" or ".mkv" or ".ts" or ".m2ts" or ".mts")
                 ? ReadVideoMetadata(path) : null;
             SourceFrameRate = videoMetadata?.Fps;
             if (still)
@@ -484,6 +496,11 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             // Media Foundation may report TS as ready without yielding a frame at the clip's local start.
             else if (videoMetadata is { } metadata && (metadata.Alpha || metadata.MpegTransportStream))
                 OpenSoftware(path, metadata, previewLongEdge);
+            else if (nativeReaderFallbackHint != null)
+            {
+                _nativeReaderFallback = nativeReaderFallbackHint;
+                OpenSoftware(path, videoMetadata!.Value, previewLongEdge);
+            }
             else
             {
                 try
@@ -496,8 +513,11 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 catch (Exception error) when (error is SharpGen.Runtime.SharpGenException or InvalidOperationException
                     or IOException or NotSupportedException)
                 {
+                    _nativeReaderFallback = error.GetType().Name + ": " + error.Message;
                     ReleaseMediaFoundation();
-                    OpenSoftware(path, videoMetadata ?? ReadVideoMetadata(path), previewLongEdge);
+                    var fallbackMetadata = videoMetadata ?? ReadVideoMetadata(path);
+                    SourceFrameRate = fallbackMetadata.Fps;
+                    OpenSoftware(path, fallbackMetadata, previewLongEdge);
                 }
             }
 
@@ -662,6 +682,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         if (metadata.Width <= 0 || metadata.Height <= 0)
             throw new InvalidDataException("No se encontró una pista de vídeo que se pueda reproducir.");
 
+        _opaqueSoftwareReader = !metadata.Alpha;
+        _softwareSourceLongEdge = Math.Max(metadata.Width, metadata.Height);
         _displayRotation = metadata.Rotation;
         _hlgInput = metadata.Hlg && !metadata.Alpha;
         Width = metadata.Width;

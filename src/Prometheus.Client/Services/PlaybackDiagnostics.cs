@@ -36,6 +36,8 @@ internal sealed class PlaybackDiagnostics
         private readonly List<double> _presentationWaitSamples = new();
         private readonly List<double> _outsideGroupSamples = new();
         private readonly List<double> _mediaEngineFrameErrors = new();
+        private readonly List<double> _softwareFrameErrors = new();
+        private readonly HashSet<string> _nativeReaderFallbacks = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _compositionSizes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _readerSizes = new(StringComparer.Ordinal);
@@ -49,6 +51,8 @@ internal sealed class PlaybackDiagnostics
         private double _maxGap, _position, _totalCompositionWorkMs;
         private double _maxMediaEngineFrameError;
         private int _mediaEngineSamples, _mediaEngineNewFrames;
+        private int _softwareSamples, _softwareNewFrames;
+        private double _maxSoftwareFrameError;
         private string? _lastFailure;
         private long _cacheBytes, _cacheLimit, _cachePeak;
 
@@ -99,6 +103,20 @@ internal sealed class PlaybackDiagnostics
                 var milliseconds = Math.Abs(requestedSeconds - decodedSeconds) * 1000;
                 _maxMediaEngineFrameError = Math.Max(_maxMediaEngineFrameError, milliseconds);
                 if (_mediaEngineFrameErrors.Count < 3600) _mediaEngineFrameErrors.Add(milliseconds);
+            }
+        }
+
+        internal void RecordSoftwareSample(double requestedSeconds, double decodedSeconds, bool newFrame, string? fallback)
+        {
+            lock (_gate)
+            {
+                if (_stopped != null) return;
+                _softwareSamples++;
+                if (newFrame) _softwareNewFrames++;
+                var milliseconds = Math.Abs(requestedSeconds - decodedSeconds) * 1000;
+                _maxSoftwareFrameError = Math.Max(_maxSoftwareFrameError, milliseconds);
+                if (_softwareFrameErrors.Count < 3600) _softwareFrameErrors.Add(milliseconds);
+                if (!string.IsNullOrWhiteSpace(fallback)) _nativeReaderFallbacks.Add(fallback);
             }
         }
 
@@ -186,6 +204,10 @@ internal sealed class PlaybackDiagnostics
                     media_engine_samples = _mediaEngineSamples, media_engine_new_frames = _mediaEngineNewFrames,
                     p95_media_engine_frame_error_ms = Percentile95(_mediaEngineFrameErrors),
                     max_media_engine_frame_error_ms = _mediaEngineSamples > 0 ? (double?)_maxMediaEngineFrameError : null,
+                    software_samples = _softwareSamples, software_new_frames = _softwareNewFrames,
+                    p95_software_frame_error_ms = Percentile95(_softwareFrameErrors),
+                    max_software_frame_error_ms = _softwareSamples > 0 ? (double?)_maxSoftwareFrameError : null,
+                    native_reader_fallbacks = _nativeReaderFallbacks.ToArray(),
                     longest_composition_gap_ms = _maxGap, counts = new Dictionary<string, int>(_counts),
                     mean_composition_work_ms = _frames == 0 ? (double?)null : _totalCompositionWorkMs / _frames,
                     composition_sizes = new Dictionary<string, int>(_compositionSizes),
