@@ -24,6 +24,7 @@ internal sealed class FfmpegVideoReader : IDisposable
     private readonly bool _packedMovAlpha;
     private readonly bool _premultiplyPackedAlpha;
     private readonly bool _largeFramePipe;
+    private bool _largeFramePipeRejected;
     private readonly bool _experimentalOpaquePlayback;
     private readonly int _playbackStride;
     private int _processStride;
@@ -86,10 +87,10 @@ internal sealed class FfmpegVideoReader : IDisposable
             if (!_timed && !double.IsNaN(_frameTime) && Math.Abs(_frameTime - seconds) < 0.45 / _fps)
                 return true;
 
-            try
+            var forceOriginalSeek = false;
+            while (true)
             {
-                var forceOriginalSeek = false;
-                while (true)
+                try
                 {
                     var stride = playing ? _playbackStride : 1;
                     // Draining a backlog of full-size frames keeps the monitor behind its clock.
@@ -132,15 +133,24 @@ internal sealed class FfmpegVideoReader : IDisposable
                     cancellation.ThrowIfCancellationRequested();
                     return !_closing.IsCancellationRequested && !double.IsNaN(_frameTime);
                 }
-            }
-            catch
-            {
-                Stop();
-                throw;
-            }
-            finally
-            {
-                if (_closing.IsCancellationRequested || cancellation.IsCancellationRequested) Stop();
+                catch (Exception error) when (_largeFramePipe && !_packedMovAlpha && !_largeFramePipeRejected &&
+                    !cancellation.IsCancellationRequested && !_closing.IsCancellationRequested &&
+                    (error is IOException or TimeoutException or UnauthorizedAccessException or InvalidOperationException or Win32Exception))
+                {
+                    // The existing stdout route is also suitable for devices or
+                    // Windows policies that cannot create this larger named pipe.
+                    _largeFramePipeRejected = true;
+                    Stop();
+                }
+                catch
+                {
+                    Stop();
+                    throw;
+                }
+                finally
+                {
+                    if (_closing.IsCancellationRequested || cancellation.IsCancellationRequested) Stop();
+                }
             }
         }
     }
@@ -209,7 +219,7 @@ internal sealed class FfmpegVideoReader : IDisposable
     {
         Stop();
         string? pipeName = null;
-        if (_largeFramePipe)
+        if (_largeFramePipe && !_largeFramePipeRejected)
         {
             pipeName = "Prometheus-VideoFrame-" + Guid.NewGuid().ToString("N");
             _framePipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
