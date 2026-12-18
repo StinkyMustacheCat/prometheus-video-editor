@@ -81,6 +81,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private long _surfaceFrameGeneration;
     private double _presentedTime;
     private bool _wasPlaying;
+    private double _mediaEngineFrameTime = double.NaN;
+    private long _mediaEngineFrameVersion;
     private BasicColorSettings _renderedColor = BasicColorSettings.Neutral;
     private ExposureSettings _renderedExposure = ExposureSettings.Neutral;
     private LevelsSettings _renderedLevels = LevelsSettings.Neutral;
@@ -113,6 +115,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal bool HasReusableMovAlpha => MovAlphaSourceLongEdge > 0;
     internal int MovAlphaSourceLongEdge { get; private set; }
     internal long SoftwareFrameVersion => _uploadedSoftwareFrame;
+    internal (double Seconds, long Version)? MediaEngineFrame => _engine != null && double.IsFinite(_mediaEngineFrameTime)
+        ? (_mediaEngineFrameTime, _mediaEngineFrameVersion) : null;
     internal long PreviewCacheBytes => PreviewCacheBudget.VideoBytes(Width, Height, _sourceWidth, _sourceHeight,
         _softwareReader != null);
     public IntPtr SharedHandle { get; private set; }
@@ -154,6 +158,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             {
                 _pendingSeekSeconds = double.NaN;
                 _presentedTime = double.NegativeInfinity;
+                _mediaEngineFrameTime = double.NaN;
             }
             DetachDrawingSurface();
             return true;
@@ -953,8 +958,13 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 _pendingSeekSeconds = double.NaN;
             }
             if (!hasFrame && !double.IsNaN(_pendingSeekSeconds)) return false;
-            if (hasFrame && _engine != null) _engine.TransferVideoFrame(_decodeSurface, null,
-                new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
+            if (hasFrame && _engine != null)
+            {
+                _engine.TransferVideoFrame(_decodeSurface, null,
+                    new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
+                _mediaEngineFrameTime = frameTime / 10_000_000.0;
+                _mediaEngineFrameVersion++;
+            }
             if (_engine != null && !playing && !_engine.IsPaused) _engine.Pause();
             if (!hasFrame && (_frameGeneration == 0 || !RenderSettingsChanged()))
                 return _frameGeneration > 0;

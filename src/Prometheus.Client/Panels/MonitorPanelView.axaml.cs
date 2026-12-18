@@ -503,7 +503,8 @@ public partial class MonitorPanelView : UserControl
                 var renderElapsed = Stopwatch.GetElapsedTime(renderStarted);
                 measurement?.Present(time, sequence!.Fps.Seconds, PreviewLongEdge, PreviewFps,
                     _groupLayer?.Gpu.Width ?? 0, _groupLayer?.Gpu.Height ?? 0,
-                    _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero, renderElapsed);
+                    _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero, renderElapsed,
+                    _lastGroupUpdate, _groupLayer?.Gpu.LastPresentationWait ?? TimeSpan.Zero);
                 if ((UsesDynamicPreview || UsesAutoPreview) && _transport?.IsPlaying == true && _nestedLayers.Count > 0 &&
                     previewRevision == _previewRevision)
                     ObserveDynamicPreview(time, renderElapsed, sequence!);

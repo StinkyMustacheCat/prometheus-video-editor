@@ -215,6 +215,7 @@ public sealed class GpuGroupSurface : IDisposable
     }
 
     internal TimeSpan LastCompositionWork { get; private set; }
+    internal TimeSpan LastPresentationWait { get; private set; }
     internal bool PresentationFailed { get; private set; }
 
     public async Task RenderAsync(IReadOnlyList<NestedRenderNode> nodes,
@@ -230,6 +231,7 @@ public sealed class GpuGroupSurface : IDisposable
 
         try
         {
+            var presentationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             Task presentation;
             lock (_gpuGate)
             {
@@ -239,6 +241,7 @@ public sealed class GpuGroupSurface : IDisposable
                 presentation = _pendingPresentation = _drawingSurface.UpdateWithKeyedMutexAsync(_imported, 1, 0);
             }
             await presentation.WaitAsync(TimeSpan.FromSeconds(3));
+            LastPresentationWait = System.Diagnostics.Stopwatch.GetElapsedTime(presentationStarted);
         }
         catch
         {

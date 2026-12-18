@@ -381,12 +381,16 @@ public partial class MonitorPanelView
                     cancellation.ThrowIfCancellationRequested();
                     var reader = UsesAutoPreview && entry.Gpu?.HasReusableMovAlpha == true ? entry.Gpu : null;
                     var frameBefore = reader?.SoftwareFrameVersion;
+                    var mediaFrameBefore = measurement != null ? entry.Gpu?.MediaEngineFrame : null;
                     var readStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                     // A cancelled MGT wire request retires its worker. Allow a current
                     // request to finish, then discard this entire preview before composing it.
                     var ready = await PresentLayerAsync(entry, layer, updateVisual: false,
                         entry.Mgt == null ? cancellation : CancellationToken.None);
                     cancellation.ThrowIfCancellationRequested();
+                    if (ready && measurement != null && entry.Gpu?.MediaEngineFrame is { } mediaFrame)
+                        measurement.RecordMediaEngineSample(layer.SourceSeconds, mediaFrame.Seconds,
+                            mediaFrameBefore?.Version != mediaFrame.Version);
                     if (ready && reader != null && reader.SoftwareFrameVersion != frameBefore)
                         ObservePreviewReader(entry, reader, System.Diagnostics.Stopwatch.GetElapsedTime(readStarted),
                             project.ActiveSequence!.Fps.Seconds,

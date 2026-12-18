@@ -32,6 +32,10 @@ internal sealed class PlaybackDiagnostics
         private readonly List<double> _frameIntervals = new();
         private readonly List<double> _compositionSamples = new();
         private readonly List<double> _refreshSamples = new();
+        private readonly List<double> _groupUpdateSamples = new();
+        private readonly List<double> _presentationWaitSamples = new();
+        private readonly List<double> _outsideGroupSamples = new();
+        private readonly List<double> _mediaEngineFrameErrors = new();
         private readonly Dictionary<string, int> _counts = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _compositionSizes = new(StringComparer.Ordinal);
         private readonly Dictionary<string, int> _readerSizes = new(StringComparer.Ordinal);
@@ -43,6 +47,8 @@ internal sealed class PlaybackDiagnostics
         private int _frames, _quality, _targetFps;
         private readonly double _start;
         private double _maxGap, _position, _totalCompositionWorkMs;
+        private double _maxMediaEngineFrameError;
+        private int _mediaEngineSamples, _mediaEngineNewFrames;
         private string? _lastFailure;
         private long _cacheBytes, _cacheLimit, _cachePeak;
 
@@ -83,6 +89,19 @@ internal sealed class PlaybackDiagnostics
             }
         }
 
+        internal void RecordMediaEngineSample(double requestedSeconds, double decodedSeconds, bool newFrame)
+        {
+            lock (_gate)
+            {
+                if (_stopped != null) return;
+                _mediaEngineSamples++;
+                if (newFrame) _mediaEngineNewFrames++;
+                var milliseconds = Math.Abs(requestedSeconds - decodedSeconds) * 1000;
+                _maxMediaEngineFrameError = Math.Max(_maxMediaEngineFrameError, milliseconds);
+                if (_mediaEngineFrameErrors.Count < 3600) _mediaEngineFrameErrors.Add(milliseconds);
+            }
+        }
+
         internal void RecordCache(long bytes, long limit)
         {
             lock (_gate)
@@ -101,7 +120,7 @@ internal sealed class PlaybackDiagnostics
         }
 
         internal void Present(double position, double sequenceFps, int quality, int targetFps, int width, int height,
-            TimeSpan compositionWork, TimeSpan refreshElapsed)
+            TimeSpan compositionWork, TimeSpan refreshElapsed, TimeSpan groupUpdate, TimeSpan presentationWait)
         {
             lock (_gate)
             {
@@ -124,6 +143,9 @@ internal sealed class PlaybackDiagnostics
                 {
                     _compositionSamples.Add(compositionWork.TotalMilliseconds);
                     _refreshSamples.Add(refreshElapsed.TotalMilliseconds);
+                    _groupUpdateSamples.Add(groupUpdate.TotalMilliseconds);
+                    _presentationWaitSamples.Add(presentationWait.TotalMilliseconds);
+                    _outsideGroupSamples.Add(Math.Max(0, (refreshElapsed - groupUpdate).TotalMilliseconds));
                 }
                 _quality = quality;
                 _targetFps = targetFps;
@@ -158,6 +180,12 @@ internal sealed class PlaybackDiagnostics
                     p95_composition_gap_ms = Percentile95(_frameIntervals),
                     p95_composition_work_ms = Percentile95(_compositionSamples),
                     p95_monitor_refresh_ms = Percentile95(_refreshSamples),
+                    p95_group_update_ms = Percentile95(_groupUpdateSamples),
+                    p95_presentation_wait_ms = Percentile95(_presentationWaitSamples),
+                    p95_refresh_outside_group_ms = Percentile95(_outsideGroupSamples),
+                    media_engine_samples = _mediaEngineSamples, media_engine_new_frames = _mediaEngineNewFrames,
+                    p95_media_engine_frame_error_ms = Percentile95(_mediaEngineFrameErrors),
+                    max_media_engine_frame_error_ms = _mediaEngineSamples > 0 ? (double?)_maxMediaEngineFrameError : null,
                     longest_composition_gap_ms = _maxGap, counts = new Dictionary<string, int>(_counts),
                     mean_composition_work_ms = _frames == 0 ? (double?)null : _totalCompositionWorkMs / _frames,
                     composition_sizes = new Dictionary<string, int>(_compositionSizes),
