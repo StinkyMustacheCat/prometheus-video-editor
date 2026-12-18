@@ -21,8 +21,10 @@ public class GpuGroupSurfaceSmokeTests
         Assert.NotEqual(IntPtr.Zero, surface.SharedHandle);
     }
 
-    [Fact]
-    public void SequentialSiblingGroupsReuseDepthTargetsWithoutChangingPixels()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SequentialSiblingGroupsReuseDepthTargetsWithoutChangingPixels(bool skipNeutralGroupEffect)
     {
         if (!OperatingSystem.IsWindows()) return;
         const int width = 64, height = 36;
@@ -35,8 +37,8 @@ public class GpuGroupSurfaceSmokeTests
         using (var second = MakeTexture(new Color4(.06f, .35f, .2f, .5f)))
         using (var firstResource = first.QueryInterface<IDXGIResource>())
         using (var secondResource = second.QueryInterface<IDXGIResource>())
-        using (var control = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: false))
-        using (var candidate = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: true))
+        using (var control = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: false, skipNeutralGroupEffect: false))
+        using (var candidate = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: true, skipNeutralGroupEffect: skipNeutralGroupEffect))
         {
             var track = new Track { Kind = "video" };
             NestedRenderNode Leaf(string id, double opacity)

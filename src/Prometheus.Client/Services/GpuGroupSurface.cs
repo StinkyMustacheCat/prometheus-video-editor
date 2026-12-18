@@ -130,6 +130,7 @@ public sealed class GpuGroupSurface : IDisposable
     private readonly Dictionary<IntPtr, SharedInput> _inputs = new();
     private readonly Dictionary<string, GroupTargets> _groups = new();
     private readonly bool _reuseGroupTargetsByDepth;
+    private readonly bool _skipNeutralGroupEffect;
     private GroupTargets? _spareGroup;
     internal bool AllowSpareGroup { get; set; }
     internal int ReusedGroupTargets { get; private set; }
@@ -171,12 +172,14 @@ public sealed class GpuGroupSurface : IDisposable
 
     public GpuGroupSurface(int width, int height) : this(width, height, observeAdapter: true) { }
 
-    internal GpuGroupSurface(int width, int height, bool observeAdapter, bool? reuseGroupTargetsByDepth = null)
+    internal GpuGroupSurface(int width, int height, bool observeAdapter, bool? reuseGroupTargetsByDepth = null, bool? skipNeutralGroupEffect = null)
     {
         Width = Math.Max(1, width);
         Height = Math.Max(1, height);
         _reuseGroupTargetsByDepth = reuseGroupTargetsByDepth ??
             Environment.GetEnvironmentVariable("PROMETHEUS_O2_GROUP_TARGET_REUSE") == "1";
+        _skipNeutralGroupEffect = skipNeutralGroupEffect ??
+            Environment.GetEnvironmentVariable("PROMETHEUS_O2_SKIP_NEUTRAL_GROUP_EFFECT") == "1";
         D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
             out _device, out _, out _context).CheckError();
@@ -346,9 +349,19 @@ public sealed class GpuGroupSurface : IDisposable
         var group = GetGroup(groupKey);
         _context.ClearRenderTargetView(group.RawTarget, new Color4(0, 0, 0, 0));
         foreach (var child in node.Children) DrawNode(child, group.RawTarget, sourceForClip, usedInputs, usedGroups, groupKey, depth + 1);
-        DrawEffect(group.RawView, group.ProcessedTarget,
-            KeyframeAnimation.EvaluateEffects(node.Clip, node.LocalTimelineSeconds),
-            MasksForClip?.Invoke(node.Clip, node.LocalTimelineSeconds));
+        var evaluated = KeyframeAnimation.EvaluateEffects(node.Clip, node.LocalTimelineSeconds);
+        var masks = MasksForClip?.Invoke(node.Clip, node.LocalTimelineSeconds);
+        // The raw group already contains premultiplied BGRA. A neutral effect pass can
+        // be avoided experimentally when no effect, resolved mask, or LUT contributes.
+        if (_skipNeutralGroupEffect &&
+            !evaluated.Effects.Any(effect => effect.Enabled) &&
+            (masks == null || masks.Values.All(frames => frames.Count == 0)) &&
+            string.IsNullOrWhiteSpace(LutPathForClip?.Invoke(evaluated)))
+        {
+            DrawPlaced(group.RawView, Width, Height, target, state, node.BlendModeOverride);
+            return;
+        }
+        DrawEffect(group.RawView, group.ProcessedTarget, evaluated, masks);
         DrawPlaced(group.ProcessedView, Width, Height, target, state, node.BlendModeOverride);
     }
 
