@@ -102,16 +102,18 @@ try {
     if ($Export) {
         $beforeExport = Tool 'get_state' @{ scope='summary' }
         $exportSetup = Tool 'evaluate_changelist' @{ expected_revision=$beforeExport.project.Revision; actions=@(
+            @{ op='sequence.clear_export_range' },
             @{ op='sequence.set_canvas'; width=256; height=256 },
+            @{ op='sequence.set_export_in'; at_seconds=0 },
             @{ op='sequence.set_export_out'; at_seconds=0.2 }
         ) }
         Check ($exportSetup.valid -eq $true) 'No se evaluó el rango de exportación'
         $setupApplied = Tool 'apply_changelist' @{ plan_id=$exportSetup.plan_id; expected_revision=$beforeExport.project.Revision }
-        $preflight = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile }
+        $preflight = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile; range='marked' }
         Check ($preflight.ready -eq $true) "Preflight falló: $($preflight.issues -join ', ')"
         $range = Tool 'get_state' @{ scope='io' }
         Check ($range.clips.Count -eq 1 -and $range.out_seconds -eq 0.2) 'El scope io no respetó las marcas'
-        $job = Tool 'export_sequence' @{ operation='start'; output_path=$exportFile; expected_revision=$setupApplied.new_revision }
+        $job = Tool 'export_sequence' @{ operation='start'; output_path=$exportFile; range='marked'; expected_revision=$setupApplied.new_revision }
         for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Milliseconds 500
             $status = Tool 'export_sequence' @{ operation='status'; job_id=$job.job_id }
@@ -122,9 +124,10 @@ try {
         Check (Test-Path -LiteralPath $exportFile) 'No se creó MP4'
         $probe = & (Join-Path $release 'ffprobe.exe') -v error -show_entries stream=codec_type,nb_frames -of csv=p=0 $exportFile
         $probeText = $probe -join "`n"
-        Check ($probeText -match 'video,12') "Fotogramas exportados inesperados: $probeText"
+        $expectedFrames = [int][math]::Round(0.2 * $beforeExport.fps)
+        Check ($probe -contains ('video,' + $expectedFrames)) "Fotogramas exportados inesperados: $probeText; esperados: $expectedFrames"
         Check ($probeText -match 'audio') 'La exportación no contiene audio'
-        $existing = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile }
+        $existing = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile; range='marked' }
         Check ($existing.ready -eq $false) 'Preflight permitió reemplazar el archivo sin overwrite'
     }
 
@@ -205,11 +208,13 @@ try {
     if ($Export) {
         $beforeCancel = Tool 'get_state' @{ scope='summary' }
         $cancelPlan = Tool 'evaluate_changelist' @{ expected_revision=$beforeCancel.project.Revision; actions=@(
+            @{ op='sequence.clear_export_range' },
+            @{ op='sequence.set_export_in'; at_seconds=0 },
             @{ op='sequence.set_export_out'; at_seconds=3 }
         ) }
         Check ($cancelPlan.valid -eq $true) 'No se pudo preparar exportación para cancelar'
         $cancelSetup = Tool 'apply_changelist' @{ plan_id=$cancelPlan.plan_id; expected_revision=$beforeCancel.project.Revision }
-        $cancelJob = Tool 'export_sequence' @{ operation='start'; output_path=$cancelFile; expected_revision=$cancelSetup.new_revision }
+        $cancelJob = Tool 'export_sequence' @{ operation='start'; output_path=$cancelFile; range='marked'; expected_revision=$cancelSetup.new_revision }
         $cancelRequest = Tool 'export_sequence' @{ operation='cancel'; job_id=$cancelJob.job_id }
         for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 250
