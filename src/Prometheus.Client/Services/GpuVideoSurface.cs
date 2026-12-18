@@ -125,6 +125,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal (double Seconds, long Version)? SoftwareFrame => _softwareReader is { } reader &&
         double.IsFinite(reader.FrameTime) && _uploadedSoftwareFrame == reader.FrameVersion
             ? (reader.FrameTime, _uploadedSoftwareFrame) : null;
+    internal const string NativeStallFallbackReason = "Native preview stalled at high frame rate";
     internal string? NativeReaderFallback => _nativeReaderFallback;
     internal bool UsesOpaqueSoftwareReader => _softwareReader != null && _opaqueSoftwareReader;
     private bool CanReuseOpaqueSoftwarePreview => UsesOpaqueSoftwareReader &&
@@ -133,6 +134,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal (double Seconds, long Version)? MediaEngineFrame => _engine != null && double.IsFinite(_mediaEngineFrameTime)
         ? (_mediaEngineFrameTime, _mediaEngineFrameVersion) : null;
     internal bool ShouldPollMediaEngine => !_disposed && _engine != null && _wasPlaying && _mediaEnginePolling.Active;
+    internal bool HighRateNativeStalled => ShouldPollMediaEngine && _mediaEnginePolling.SustainedStall &&
+        _mediaEnginePolling.NominalFrameRate >= 50 && (long)_sourceWidth * _sourceHeight > 1920 * 1080;
     internal void ConfigureMediaEnginePolling(double framesPerSecond) => _mediaEnginePolling.SetFrameRate(framesPerSecond);
     internal long PreviewCacheBytes => PreviewCacheBudget.VideoBytes(Width, Height, _sourceWidth, _sourceHeight,
         _softwareReader != null);
@@ -697,7 +700,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         _softwareReader = new FfmpegVideoReader(path, width, height, metadata.Fps ?? 30,
             alpha: metadata.Alpha, timed: !metadata.Alpha || metadata.Vp9Alpha || HasReusableMovAlpha,
             decoder: metadata.Vp9Alpha ? "libvpx-vp9" : metadata.MovAlphaDecoder,
-            packedMovAlpha: HasReusableMovAlpha, sourcePremultiplied: metadata.Premultiplied);
+            packedMovAlpha: HasReusableMovAlpha, sourcePremultiplied: metadata.Premultiplied,
+            highRateStallRecovery: _nativeReaderFallback == NativeStallFallbackReason);
     }
 
     private void ReleaseMediaFoundation()

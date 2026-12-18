@@ -87,6 +87,31 @@ public class GpuStability37Tests
     }
 
     [Fact]
+    public async Task HighRateStallRecoveryPreservesExactPausedFrames()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "native-stall-" + Guid.NewGuid().ToString("N") + ".mp4");
+        try
+        {
+            Run("-f", "lavfi", "-i", "testsrc2=size=96x64:rate=60:duration=2", "-c:v", "libx264",
+                "-preset", "ultrafast", "-g", "60", "-pix_fmt", "yuv420p", path);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var control = new FfmpegVideoReader(path, 96, 64, 60, false, true, experimentalOpaquePlayback: false);
+            using var recovered = new FfmpegVideoReader(path, 96, 64, 60, false, true,
+                experimentalOpaquePlayback: true, highRateStallRecovery: true);
+            foreach (var time in new[] { .25, .40, .73 })
+                Assert.True(await recovered.ReadPreviewAtAsync(time, true, timeout.Token));
+            foreach (var time in new[] { .747, .135, 1.12 })
+            {
+                Assert.True(await control.ReadPreviewAtAsync(time, false, timeout.Token));
+                Assert.True(await recovered.ReadPreviewAtAsync(time, false, timeout.Token));
+                Assert.Equal(control.FrameTime, recovered.FrameTime, 5);
+                Assert.Equal(control.Frame, recovered.Frame);
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task SoftwarePreviewShortSeekKeepsPrecedingFrameForSparseTimestamps()
     {
         var path = Path.Combine(Path.GetTempPath(), "preview-vfr-" + Guid.NewGuid().ToString("N") + ".mp4");

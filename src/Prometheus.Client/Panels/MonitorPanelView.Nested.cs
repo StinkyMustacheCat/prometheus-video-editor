@@ -86,6 +86,12 @@ public partial class MonitorPanelView
     private readonly Dictionary<string, DateTime> _sourceRetryAfter = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Path, DateTime Modified, bool FrameLocked), string> _opaqueSoftwareFallbacks = new();
     private string? _nestedSignature;
+    private readonly bool _experimentalNativeStallFallback = Environment.GetEnvironmentVariable("PROMETHEUS_O2_NATIVE_STALL_FALLBACK") switch
+    {
+        "1" => true,
+        "0" => false,
+        _ => Environment.GetEnvironmentVariable("PROMETHEUS_O2_PRESENTATION_DXGI") == "1"
+    };
 
     private static void RetireMgt(MgtLiveGpuSurface surface)
     {
@@ -210,7 +216,7 @@ public partial class MonitorPanelView
                 // The last complete frame lives in the separate group surface.
                 // Readers from clips that left the scene can be lent to the next cut.
                 var currentClips = valid.Select(item => item.Layer.Clip.Id).ToHashSet();
-                foreach (var old in _nestedLayers.Where(layer => !currentClips.Contains(layer.ClipId)).ToArray())
+                foreach (var old in _nestedLayers.Where(layer => layer.Failed || !currentClips.Contains(layer.ClipId)).ToArray())
                 {
                     RetainLayerSource(old);
                     old.Dispose();
@@ -393,6 +399,7 @@ public partial class MonitorPanelView
                     if (ready && measurement != null && entry.Gpu?.MediaEngineFrame is { } mediaFrame)
                         measurement.RecordMediaEngineSample(layer.SourceSeconds, mediaFrame.Seconds,
                             mediaFrameBefore?.Version != mediaFrame.Version);
+                    if (TryRecoverNativeStall(entry, ready, measurement)) return false;
                     if (ready && measurement != null && entry.Gpu?.SoftwareFrame is { } softwareFrame)
                         measurement.RecordSoftwareSample(layer.SourceSeconds, softwareFrame.Seconds,
                             softwareFrameBefore?.Version != softwareFrame.Version, entry.Gpu.NativeReaderFallback);
@@ -431,6 +438,30 @@ public partial class MonitorPanelView
             }
             return false;
         }
+    }
+
+    private bool TryRecoverNativeStall(NestedLayer entry, bool ready, PlaybackDiagnostics.Run? measurement)
+    {
+        // The native clock can advance while the published image remains stuck on an
+        // old keyframe. Recover only sustained delay of high-rate native readers.
+        if (!_experimentalNativeStallFallback || !_experimentalSoftwarePlayback || _transport?.IsPlaying != true ||
+            !ready || entry.Gpu is not { HighRateNativeStalled: true }) return false;
+        var key = (entry.Path, entry.SourceWriteTimeUtc, entry.FrameLocked);
+        if (!_opaqueSoftwareFallbacks.TryAdd(key, GpuVideoSurface.NativeStallFallbackReason)) return false;
+        foreach (var active in _nestedLayers.Where(item => item.Path == entry.Path &&
+            item.SourceWriteTimeUtc == entry.SourceWriteTimeUtc && item.FrameLocked == entry.FrameLocked &&
+            item.Gpu is { UsesOpaqueSoftwareReader: false })) active.Failed = true;
+        ResetPrewarm();
+        foreach (var cached in _idleVideoReaders.Where(item => item.Key.Path == entry.Path &&
+            item.Key.Modified == entry.SourceWriteTimeUtc && item.Key.FrameLocked == entry.FrameLocked &&
+            !item.Surface.UsesOpaqueSoftwareReader).ToArray())
+        {
+            cached.Surface.Dispose();
+            _idleVideoReaders.Remove(cached);
+        }
+        _nestedSignature = null;
+        measurement?.Count("native_stall_fallback");
+        return true;
     }
 
     private bool IsCurrentScene(Project project, IReadOnlyList<NestedRenderLayer> layers)

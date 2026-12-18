@@ -50,7 +50,7 @@ internal sealed class FfmpegVideoReader : IDisposable
 
     public FfmpegVideoReader(string path, int width, int height, double fps, bool alpha,
         bool timed, string? decoder = null, bool packedMovAlpha = false, bool sourcePremultiplied = false,
-        bool? experimentalOpaquePlayback = null)
+        bool? experimentalOpaquePlayback = null, bool highRateStallRecovery = false)
     {
         _path = path;
         _width = width;
@@ -61,8 +61,9 @@ internal sealed class FfmpegVideoReader : IDisposable
         _decoder = decoder;
         _packedMovAlpha = packedMovAlpha;
         _premultiplyPackedAlpha = packedMovAlpha && !sourcePremultiplied;
+        // High-rate stall recovery benefits from the pipe even when the preview is downscaled.
         _largeFramePipe = OperatingSystem.IsWindows() && (_packedMovAlpha ||
-            (long)width * height >= 1920L * 1080 && Environment.GetEnvironmentVariable("PROMETHEUS_O1_RAW_PIPE") == "1");
+            (highRateStallRecovery || (long)width * height >= 1920L * 1080) && Environment.GetEnvironmentVariable("PROMETHEUS_O1_RAW_PIPE") == "1");
         _experimentalOpaquePlayback = _timed && !_alpha && (long)width * height >= 1920L * 1080 &&
             (experimentalOpaquePlayback ?? Environment.GetEnvironmentVariable("PROMETHEUS_O1_SOFTWARE_PLAYBACK") == "1");
         // Bound raw transfer for large ProRes frames while the timeline is moving.
@@ -337,9 +338,14 @@ internal sealed class FfmpegVideoReader : IDisposable
     {
         if (_process != null)
         {
-            Kill(_process);
-            _process.Dispose();
+            // On Windows Kill can return before FFmpeg closes its source and pipes.
+            // Wait briefly so retries and disposal do not leave overlapping readers.
+            var process = _process;
             _process = null;
+            Kill(process);
+            try { process.WaitForExit(1000); }
+            catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+            finally { process.Dispose(); }
         }
         _framePipe?.Dispose();
         _framePipe = null;

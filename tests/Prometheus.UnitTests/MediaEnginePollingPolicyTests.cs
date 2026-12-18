@@ -29,6 +29,34 @@ public sealed class MediaEnginePollingPolicyTests
     }
 
     [Fact]
+    public void SustainedStallRequiresThreeConsecutiveSamplesAndResetsWhenFramesRecover()
+    {
+        var policy = new MediaEnginePollingPolicy();
+        policy.SetFrameRate(60);
+        Assert.Equal(60, policy.NominalFrameRate);
+        policy.Observe(3, 1);
+        policy.Observe(3.1, 1);
+        Assert.True(policy.Active);
+        Assert.False(policy.SustainedStall);
+        policy.Observe(3.2, 1);
+        Assert.True(policy.SustainedStall);
+        policy.Observe(3.3, 3.25);
+        Assert.False(policy.SustainedStall);
+        policy.Observe(4, 2);
+        policy.Observe(4.1, 2);
+        policy.Observe(4.2, double.NaN);
+        policy.Observe(4.3, 2);
+        Assert.False(policy.SustainedStall);
+        policy.Observe(4.4, 2);
+        policy.Observe(4.5, 2);
+        Assert.True(policy.SustainedStall);
+        policy.Reset();
+        Assert.False(policy.Active);
+        Assert.False(policy.SustainedStall);
+        Assert.Equal(60, policy.NominalFrameRate);
+    }
+
+    [Fact]
     public void SlowSourcesCanLegitimatelyReuseFramesForLonger()
     {
         var policy = new MediaEnginePollingPolicy();
