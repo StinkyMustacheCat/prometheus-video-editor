@@ -176,7 +176,7 @@ public partial class MonitorPanelView
             var reuseBefore = current.Gpu.ReusedGroupTargets;
             var rendering = current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
                 cancellation);
-            if (_experimentalReaderPolling)
+            if (_experimentalReaderPolling && _nestedLayers.Any(layer => layer.Gpu?.ShouldPollMediaEngine == true))
             {
                 while (!rendering.IsCompleted && _transport?.IsPlaying == true && !cancellation.IsCancellationRequested)
                 {
@@ -184,7 +184,12 @@ public partial class MonitorPanelView
                     if (_transport?.IsPlaying != true || cancellation.IsCancellationRequested) break;
                     foreach (var layer in _nestedLayers)
                     {
-                        try { layer.Gpu?.PollMediaEngineDuringPresentation(); }
+                        if (layer.Gpu is not { ShouldPollMediaEngine: true } reader) continue;
+                        try
+                        {
+                            reader.PollMediaEngineDuringPresentation();
+                            _transport?.Diagnostics.Current?.Count("media_engine_poll_attempts");
+                        }
                         catch (Exception error)
                         {
                             _transport?.Diagnostics.Current?.RecordFailure("reader_poll_failed", error.Message);

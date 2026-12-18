@@ -473,6 +473,12 @@ public partial class MonitorPanelView
                 else measurement?.Count("reader_reused");
             }
             cancellation.ThrowIfCancellationRequested();
+            if (gpu != null)
+            {
+                var stream = asset.Streams.Find(item => item.Kind == "video" && item.Id == layer.Clip.StreamId)
+                    ?? asset.Streams.Find(item => item.Kind == "video");
+                gpu.ConfigureMediaEnginePolling(gpu.SourceFrameRate ?? stream?.NominalFps.Seconds ?? 0);
+            }
             gpu?.PauseForWarmup();
             var element = ElementComposition.GetElementVisual(host);
             for (var attempt = 0; element == null && attempt < 20; attempt++)

@@ -86,6 +86,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private double _decodedMediaEngineTime = double.NaN;
     private long _decodedMediaEngineVersion;
     private double _observedMediaEngineTime = double.NaN;
+    private readonly MediaEnginePollingPolicy _mediaEnginePolling = new();
     private BasicColorSettings _renderedColor = BasicColorSettings.Neutral;
     private ExposureSettings _renderedExposure = ExposureSettings.Neutral;
     private LevelsSettings _renderedLevels = LevelsSettings.Neutral;
@@ -120,6 +121,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal long SoftwareFrameVersion => _uploadedSoftwareFrame;
     internal (double Seconds, long Version)? MediaEngineFrame => _engine != null && double.IsFinite(_mediaEngineFrameTime)
         ? (_mediaEngineFrameTime, _mediaEngineFrameVersion) : null;
+    internal bool ShouldPollMediaEngine => !_disposed && _engine != null && _wasPlaying && _mediaEnginePolling.Active;
+    internal void ConfigureMediaEnginePolling(double framesPerSecond) => _mediaEnginePolling.SetFrameRate(framesPerSecond);
     internal long PreviewCacheBytes => PreviewCacheBudget.VideoBytes(Width, Height, _sourceWidth, _sourceHeight,
         _softwareReader != null);
     public IntPtr SharedHandle { get; private set; }
@@ -148,6 +151,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         if (_disposed || _engine == null) return;
         _engine.Pause();
         _wasPlaying = false;
+        _mediaEnginePolling.Reset();
         if (_frameGeneration == 0) _pendingSeekSeconds = double.NaN;
     }
 
@@ -928,6 +932,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         lock (_gpuGate)
         {
             if (_disposed || _mutex == null || _decodeSurface == null) return false;
+            if (!playing) _mediaEnginePolling.Reset();
             var difference = _engine == null ? 0 : Math.Abs(_engine.CurrentTime - seconds);
             if (_engine != null && playing)
             {
@@ -957,6 +962,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             if (!double.IsNaN(_pendingSeekSeconds)) return false;
             var hasFrame = _still && _frameGeneration == 0 ||
                 _engine != null && _decodedMediaEngineVersion != _mediaEngineFrameVersion;
+            if (playing && _engine != null)
+                _mediaEnginePolling.Observe(seconds, hasFrame ? _decodedMediaEngineTime : _mediaEngineFrameTime);
             if (_engine != null && !playing && !_engine.IsPaused) _engine.Pause();
             if (!hasFrame && (_frameGeneration == 0 || !RenderSettingsChanged()))
                 return _frameGeneration > 0;
