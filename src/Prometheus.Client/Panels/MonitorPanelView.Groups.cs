@@ -45,6 +45,7 @@ public partial class MonitorPanelView
     private (int Width, int Height, bool Auto) _lastReportedResolution;
     private TimeSpan _lastGroupUpdate;
     private bool _lastGroupReplaced;
+    private readonly bool _experimentalReaderPolling = Environment.GetEnvironmentVariable("PROMETHEUS_O1_POLL_DURING_PRESENTATION") == "1";
 
     private int AdaptiveMinimumEdge => UsesAutoPreview
         ? DynamicPreviewBudget.AutomaticMinimumEdge : DynamicPreviewBudget.DynamicMinimumEdge;
@@ -173,8 +174,25 @@ public partial class MonitorPanelView
         {
             var updateStarted = Stopwatch.GetTimestamp();
             var reuseBefore = current.Gpu.ReusedGroupTargets;
-            await current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
+            var rendering = current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
                 cancellation);
+            if (_experimentalReaderPolling)
+            {
+                while (!rendering.IsCompleted && _transport?.IsPlaying == true && !cancellation.IsCancellationRequested)
+                {
+                    if (await Task.WhenAny(rendering, Task.Delay(8, cancellation)) == rendering) break;
+                    if (_transport?.IsPlaying != true || cancellation.IsCancellationRequested) break;
+                    foreach (var layer in _nestedLayers)
+                    {
+                        try { layer.Gpu?.PollMediaEngineDuringPresentation(); }
+                        catch (Exception error)
+                        {
+                            _transport?.Diagnostics.Current?.RecordFailure("reader_poll_failed", error.Message);
+                        }
+                    }
+                }
+            }
+            await rendering;
             _lastGroupUpdate = Stopwatch.GetElapsedTime(updateStarted);
             if (current.Gpu.ReusedGroupTargets > reuseBefore)
                 _transport?.Diagnostics.Current?.Count("group_targets_reused");

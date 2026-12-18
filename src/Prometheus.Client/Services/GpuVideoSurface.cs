@@ -83,6 +83,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private bool _wasPlaying;
     private double _mediaEngineFrameTime = double.NaN;
     private long _mediaEngineFrameVersion;
+    private double _decodedMediaEngineTime = double.NaN;
+    private long _decodedMediaEngineVersion;
     private BasicColorSettings _renderedColor = BasicColorSettings.Neutral;
     private ExposureSettings _renderedExposure = ExposureSettings.Neutral;
     private LevelsSettings _renderedLevels = LevelsSettings.Neutral;
@@ -159,6 +161,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 _pendingSeekSeconds = double.NaN;
                 _presentedTime = double.NegativeInfinity;
                 _mediaEngineFrameTime = double.NaN;
+                _decodedMediaEngineTime = double.NaN;
+                _decodedMediaEngineVersion = _mediaEngineFrameVersion;
             }
             DetachDrawingSurface();
             return true;
@@ -945,26 +949,10 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 return false;
             }
             _wasPlaying = playing;
-            long frameTime = 0;
-            // Vortice's Boolean wrapper also returns true for S_FALSE (no new frame).
-            // Transfer and process a frame only when Media Foundation returns S_OK.
+            if (_engine != null) ReceiveMediaEngineFrame();
+            if (!double.IsNaN(_pendingSeekSeconds)) return false;
             var hasFrame = _still && _frameGeneration == 0 ||
-                _engine?.OnVideoStreamTick_(out frameTime) == SharpGen.Runtime.Result.Ok;
-            if (hasFrame && _engine != null && !double.IsNaN(_pendingSeekSeconds))
-            {
-                // MediaEngine can yield a decoded frame from before an asynchronous seek.
-                // Keep the previous frame visible until the decoded presentation time catches up.
-                if (Math.Abs(frameTime / 10_000_000.0 - _pendingSeekSeconds) > 0.20) return false;
-                _pendingSeekSeconds = double.NaN;
-            }
-            if (!hasFrame && !double.IsNaN(_pendingSeekSeconds)) return false;
-            if (hasFrame && _engine != null)
-            {
-                _engine.TransferVideoFrame(_decodeSurface, null,
-                    new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
-                _mediaEngineFrameTime = frameTime / 10_000_000.0;
-                _mediaEngineFrameVersion++;
-            }
+                _engine != null && _decodedMediaEngineVersion != _mediaEngineFrameVersion;
             if (_engine != null && !playing && !_engine.IsPaused) _engine.Pause();
             if (!hasFrame && (_frameGeneration == 0 || !RenderSettingsChanged()))
                 return _frameGeneration > 0;
@@ -974,12 +962,39 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 DrawColor(_targetView!, Width, Height);
             }
             finally { _mutex!.ReleaseSync(releaseKey); }
+            if (hasFrame && _engine != null)
+            {
+                _mediaEngineFrameTime = _decodedMediaEngineTime;
+                _mediaEngineFrameVersion = _decodedMediaEngineVersion;
+            }
             _presentedTime = seconds;
             RememberRenderSettings();
             _frameGeneration++;
             return true;
 
         }
+    }
+
+    internal void PollMediaEngineDuringPresentation()
+    {
+        lock (_gpuGate)
+        {
+            if (_disposed || !_wasPlaying || _engine == null) return;
+            ReceiveMediaEngineFrame();
+        }
+    }
+
+    private void ReceiveMediaEngineFrame()
+    {
+        // S_FALSE indicates that the engine has no new frame to transfer.
+        if (_engine?.OnVideoStreamTick_(out var frameTime) != SharpGen.Runtime.Result.Ok) return;
+        var seconds = frameTime / 10_000_000.0;
+        if (!double.IsNaN(_pendingSeekSeconds) && Math.Abs(seconds - _pendingSeekSeconds) > 0.20) return;
+        _engine.TransferVideoFrame(_decodeSurface!, null,
+            new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
+        _decodedMediaEngineTime = seconds;
+        _decodedMediaEngineVersion++;
+        _pendingSeekSeconds = double.NaN;
     }
 
     private bool RenderSettingsChanged() =>
