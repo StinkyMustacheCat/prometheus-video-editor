@@ -41,6 +41,51 @@ public class GpuStability37Tests
         Assert.Equal(expected, input);
     }
 
+    [Fact]
+    public async Task PausedVideoDoesNotTransferTheSameFrameRepeatedly()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(Path.GetTempPath(), "gpu-pause-" + Guid.NewGuid().ToString("N") + ".mp4");
+        try
+        {
+            Run("-f", "lavfi", "-i", "color=red:s=128x72:r=10:d=1", "-f", "lavfi", "-i",
+                "color=blue:s=128x72:r=10:d=1", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", path);
+            using var surface = new GpuVideoSurface(path);
+            await PresentPaused(0.3);
+            using (var red = surface.ReadbackBitmap())
+                Assert.True(red.GetPixel(64, 36).Red > 200);
+
+            // Drain any already queued frame before checking the stable paused surface.
+            await Task.Delay(100);
+            await PresentPaused(0.3);
+            Assert.True(surface.TryGetCurrentFrame(out var paused));
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                Assert.True(await surface.PresentAsync(0.3, false, updateVisual: false));
+                Assert.True(surface.TryGetCurrentFrame(out var unchanged));
+                Assert.Equal(paused.Generation, unchanged.Generation);
+            }
+
+            await PresentPaused(1.4);
+            using var blue = surface.ReadbackBitmap();
+            Assert.True(blue.GetPixel(64, 36).Blue > 200);
+            Assert.True(surface.TryGetCurrentFrame(out var sought));
+            Assert.True(sought.Generation > paused.Generation);
+
+            async Task PresentPaused(double seconds)
+            {
+                for (var attempt = 0; attempt < 100; attempt++)
+                {
+                    if (await surface.PresentAsync(seconds, false, updateVisual: false)) return;
+                    await Task.Delay(40);
+                }
+                Assert.Fail("El lector no presentó el fotograma solicitado en pausa.");
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
     [Theory]
     [InlineData("qtrle", "argb")]
     [InlineData("prores_ks", "yuva444p10le")]

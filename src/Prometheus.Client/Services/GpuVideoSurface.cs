@@ -941,7 +941,10 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             }
             _wasPlaying = playing;
             long frameTime = 0;
-            var hasFrame = _still && _frameGeneration == 0 || _engine?.OnVideoStreamTick(out frameTime) == true;
+            // Vortice's Boolean wrapper also returns true for S_FALSE (no new frame).
+            // Transfer and process a frame only when Media Foundation returns S_OK.
+            var hasFrame = _still && _frameGeneration == 0 ||
+                _engine?.OnVideoStreamTick_(out frameTime) == SharpGen.Runtime.Result.Ok;
             if (hasFrame && _engine != null && !double.IsNaN(_pendingSeekSeconds))
             {
                 // MediaEngine can yield a decoded frame from before an asynchronous seek.
@@ -950,11 +953,11 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 _pendingSeekSeconds = double.NaN;
             }
             if (!hasFrame && !double.IsNaN(_pendingSeekSeconds)) return false;
-            if (!hasFrame && (_frameGeneration == 0 || !RenderSettingsChanged()))
-                return _frameGeneration > 0;
             if (hasFrame && _engine != null) _engine.TransferVideoFrame(_decodeSurface, null,
                 new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
-            if (hasFrame && _engine != null && !playing) _engine.Pause();
+            if (_engine != null && !playing && !_engine.IsPaused) _engine.Pause();
+            if (!hasFrame && (_frameGeneration == 0 || !RenderSettingsChanged()))
+                return _frameGeneration > 0;
             GpuTextureSync.Acquire(_mutex!, 0);
             try
             {
