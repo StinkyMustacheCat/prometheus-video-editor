@@ -182,7 +182,8 @@ public partial class MonitorPanelView
         var rect = PreviewGeometry.PlaceLayer(SequenceFrame.Width, SequenceFrame.Height,
             source.Value.Gpu.Width, source.Value.Gpu.Height, state);
         var point = e.GetPosition(SequenceFrame);
-        var mapped = PreviewGeometry.MapDisplayPointToSource(rect, state, point.X, point.Y);
+        var displayPoint = PreviewGeometry.MapDisplayPointToSource(rect, state, point.X, point.Y);
+        var mapped = displayPoint is { } uv ? source.Value.Gpu.GeometrySettings.MapCenteredCrop(uv.X, uv.Y) : null;
         if (mapped == null)
         {
             ProjectController.Instance?.ReportStatus("Haz clic dentro del clip seleccionado");
@@ -255,7 +256,7 @@ public partial class MonitorPanelView
                     _samRegions.Max(region => region.Mask.Score));
                 if (VisibleSamSource()?.Key != key) return;
                 if (!SamToolEnabled) return;
-                ShowSamMask(mask, rect, key, source.Value.Layer);
+                ShowSamMask(mask, rect, key, source.Value.Layer, source.Value.Gpu.GeometrySettings);
                 ProjectController.Instance?.ReportStatus(
                     "SAM: selección lista · pulsa Aplicar máscara para guardarla en este fotograma");
             }
@@ -265,7 +266,7 @@ public partial class MonitorPanelView
     }
 
     private void ShowSamMask(Sam2MaskFrame mask, PreviewRectangle rect, string key,
-        NestedRenderLayer layer)
+        NestedRenderLayer layer, ImageGeometrySettings geometry)
     {
         var bitmap = new WriteableBitmap(new PixelSize(mask.Width, mask.Height),
             new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
@@ -276,7 +277,14 @@ public partial class MonitorPanelView
             {
                 for (var x = 0; x < mask.Width; x++)
                 {
-                    var alpha = mask.Alpha[y * mask.Width + x] * 92 / 255;
+                    var index = y * mask.Width + x;
+                    if (geometry.CenterCrop)
+                    {
+                        var uv = geometry.MapCenteredCrop((x + 0.5) / mask.Width, (y + 0.5) / mask.Height);
+                        index = uv is { } source
+                            ? (int)(source.Y * mask.Height) * mask.Width + (int)(source.X * mask.Width) : -1;
+                    }
+                    var alpha = index >= 0 ? mask.Alpha[index] * 92 / 255 : 0;
                     var at = x * 4;
                     row[at] = 0;
                     row[at + 1] = (byte)(alpha * 156 / 255);

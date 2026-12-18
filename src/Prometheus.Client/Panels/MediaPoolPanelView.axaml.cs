@@ -42,17 +42,7 @@ public partial class MediaPoolPanelView : UserControl
                     "*.flv", "*.wmv", "*.asf", "*.ogv", "*.3gp", "*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.wav", "*.mp3", "*.m4a", "*.aac", "*.flac", "*.ogg", "*.mgt.json", "*.mgtproj" }
             }}
         });
-        foreach (var file in files)
-        {
-            try
-            {
-                var asset = await LocalMediaService.ProbeAsync(file.Path.LocalPath);
-                asset.FolderId = _selectedFolder == "root" ? null : _selectedFolder;
-                _controller.UndoRedo.Commit(project => project.Assets.Add(asset), "Importar " + asset.Name);
-                _controller.ReportStatus("Importado: " + asset.Name);
-            }
-            catch (Exception ex) { _controller.ReportStatus("No se pudo importar " + file.Name + ": " + ex.Message); }
-        }
+        await ImportFilesAsync(files.Where(file => file.Path.IsFile).Select(file => file.Path.LocalPath));
     }
 
     private void Refresh()

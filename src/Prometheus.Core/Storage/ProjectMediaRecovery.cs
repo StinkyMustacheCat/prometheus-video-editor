@@ -171,6 +171,8 @@ public static class ProjectMediaRecovery
             stream.SampleRate = replacement.SampleRate;
             stream.Channels = replacement.Channels;
             stream.NominalFps = replacement.NominalFps;
+            stream.DisplayRotation = replacement.DisplayRotation;
+            stream.AttachedPicture = replacement.AttachedPicture;
             stream.TimeBase = replacement.TimeBase;
         }
         foreach (var clip in project.Sequences.SelectMany(sequence => AllClips(sequence.Clips))

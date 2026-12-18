@@ -179,6 +179,7 @@ public partial class PropertiesPanelView
         var value = new TextBlock { Text = ColorDisplay(key, slider.Value), FontSize = 10,
             TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(value, 2); row.Children.Add(value);
+        AddNumberEntry(slider, value, parameterName: label);
         editor.Sliders[key] = slider;
         editor.Values[key] = value;
         slider.ValueChanged += (_, _) => { value.Text = ColorDisplay(key, slider.Value); ScheduleColorEdit(); };

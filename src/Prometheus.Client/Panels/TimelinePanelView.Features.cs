@@ -281,10 +281,16 @@ public partial class TimelinePanelView
             {
                 try
                 {
-                    var imported = await LocalMediaService.ProbeAsync(file.Path.LocalPath);
-                    if (autoKind != null && !AssetSupportsTrack(imported, autoKind)) { _controller.ReportStatus("El archivo no corresponde a la zona de pistas"); continue; }
-                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(imported); ImportPlacement.PlaceAsset(p, imported.Id, targetTrackId, at); }, "Importar medio arrastrado");
-                    at += imported.RecommendedDuration?.Seconds ?? 5;
+                    var imported = await _controller.ImportLocalAsync(file.Path.LocalPath, "Importar medio arrastrado",
+                        place: (project, asset) =>
+                        {
+                            var trackId = targetTrackId ?? AddDropTrack(project, autoKind!, newVideoArea);
+                            ImportPlacement.PlaceAsset(project, asset.Id, trackId, at);
+                            targetTrackId = trackId;
+                        },
+                        accepts: asset => autoKind == null || AssetSupportsTrack(asset, autoKind) ? true :
+                            throw new InvalidOperationException("El archivo no corresponde a la zona de pistas"));
+                    if (imported != null) at += imported.RecommendedDuration?.Seconds ?? 5;
                 }
                 catch (Exception ex) { _controller.ReportStatus("No se pudo importar: " + ex.Message); }
             }
@@ -298,8 +304,12 @@ public partial class TimelinePanelView
             {
                 try
                 {
-                    var imported = await LocalMediaService.ProbeAsync(image);
-                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(imported); ImportPlacement.PlaceAsset(p, imported.Id, targetTrackId, at); }, "Importar imagen arrastrada");
+                    await _controller.ImportLocalAsync(image, "Importar imagen arrastrada",
+                        place: (project, asset) =>
+                        {
+                            var trackId = targetTrackId ?? AddDropTrack(project, autoKind!, newVideoArea);
+                            ImportPlacement.PlaceAsset(project, asset.Id, trackId, at);
+                        });
                 }
                 catch (Exception ex) { _controller.ReportStatus("No se pudo importar imagen: " + ex.Message); }
             }
@@ -400,12 +410,8 @@ public partial class TimelinePanelView
                 "No se recibió un medio compatible");
             return;
         }
-        var imported = await LocalMediaService.ProbeAsync(path);
-        _controller.UndoRedo.Commit(p =>
-        {
-            p.Assets.Add(imported);
-            PlaceholderService.Replace(p, clipId, imported.Id);
-        }, "Conectar archivo a reserva");
+        await _controller.ImportLocalAsync(path, "Conectar archivo a reserva",
+            place: (project, asset) => PlaceholderService.Replace(project, clipId, asset.Id));
     }
 
     private void PlaceAssetAt(Asset asset, string? trackId, double at, string? autoKind, double? newVideoArea)

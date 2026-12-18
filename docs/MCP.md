@@ -46,6 +46,14 @@ En Prometheus 3.58, `editor_runtime/web_storage_review` revisa las descargas del
 - Cada lote devuelve `job_id`. Usa `web_storage_status` y `web_storage_cancel` con ese ID. Vuelve a pedir la revisión después del trabajo. Los resultados incluyen el estado por archivo y los bytes retirados.
 - La liberación conserva la referencia del proyecto. El comprobante situado junto a la descarga guarda su estado y huella. Mantén juntos el proyecto y su carpeta de datos al hacer copias.
 
+## Pulidos de edición de 4.0 beta
+
+- `media.import_local` reutiliza la referencia del mismo archivo local o MGT, incluidas las rutas relativas al proyecto y las URI de archivo en proyectos existentes. La ruta completa distingue archivos con nombres iguales. Los clips nuevos conservan sus propios tiempos y vínculos.
+- `media.import_local` acepta `adapt_canvas: true` para copiar las dimensiones de presentación y los fps del primer vídeo si el montaje aún admite la decisión inicial. Si se omite, conserva el lienzo sin abrir un diálogo de interfaz. `sequence.match_source` toma un `asset_id` y ajusta explícitamente dimensiones y fps, con Undo. `get_state` con `scope: "project"` muestra dimensiones, fps, rotación de presentación y portadas adjuntas de los flujos.
+- En un efecto `prometheus.image.crop`, usa `effect.set_parameter` con `parameter_id: "center"` y `number: 1` para centrar el contenido o `number: 0` para conservar su posición. Funciona con recortes ya existentes. `inspect_clip` devuelve el ajuste en los parámetros del efecto.
+- La entrada numérica del inspector utiliza las mismas operaciones de transformación, efectos, texto, audio y MGT que los controles deslizantes. Para transformaciones expresadas como porcentajes en la interfaz, MCP usa el valor normalizado. Por ejemplo, 75 % se envía como `0.75`.
+- `editor_runtime/prerender_start` y Enter abren el mismo cuadro de progreso. Mientras esté activo, se bloquean las ediciones del editor y las mutaciones MCP. `editor_runtime/prerender_status` devuelve `editing_locked` y el total de tramos del trabajo cuando se conoce. `get_state` incluye `prerender_editing_locked`. `prerender_stop` solicita la cancelación y el bloqueo se libera al concluir el trabajo.
+
 ## Requisito para funciones nuevas
 
 Cada función que cambie un proyecto o ejecute un flujo de trabajo del editor debe publicar una acción MCP ejecutable o un resultado estructurado consultable con la herramienta que inicia ese flujo. Usa la lógica compartida con la interfaz y conserva las protecciones de revisión, bloqueos, Undo y confirmaciones que correspondan.

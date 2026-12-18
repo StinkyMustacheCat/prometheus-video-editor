@@ -16,7 +16,8 @@ internal sealed class AutoPreviewReaderBudget(int initialEdge)
         if (stream?.Width is not > 0 || stream.Height is not > 0 ||
             !GpuVideoSurface.IsPackedMovAlpha(path, stream.Codec, stream.PixelFormat)) return 0;
         // Bound cold-start BGRA traffic for the same large input class as the ProRes stride.
-        return stream.Width.Value * (double)stream.Height.Value * stream.NominalFps.Seconds > 150_000_000
+        var fps = stream.NominalFps.Seconds > 0 ? stream.NominalFps.Seconds : 60;
+        return stream.Width.Value * (double)stream.Height.Value * fps > 150_000_000
             ? visibleEdge <= 640 ? 640 : 1280
             : 0;
     }

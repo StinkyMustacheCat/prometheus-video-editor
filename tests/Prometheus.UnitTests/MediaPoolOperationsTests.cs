@@ -7,6 +7,30 @@ namespace Prometheus.UnitTests;
 
 public class MediaPoolOperationsTests
 {
+    [Fact]
+    public void FileIdentityUsesTheProjectPathAndDistinguishesSameNamedSources()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "prometheus-media-identity");
+        var source = Path.Combine(root, "external", "voice over.wav");
+        var projectPath = Path.Combine(root, "project.pthproj");
+        var project = ProjectStore.CreateNew();
+        var asset = new Asset { Source = new MediaSource { Kind = "local",
+            Uri = Path.Combine("external", ".", "voice over.wav") } };
+        project.Assets.Add(asset);
+        Assert.Same(asset, MediaPoolOperations.FindFile(project, source, projectPath));
+        Assert.Same(asset, MediaPoolOperations.FindFile(project, new Uri(source).AbsoluteUri, projectPath));
+        Assert.Null(MediaPoolOperations.FindFile(project, Path.Combine(root, "other", "voice over.wav"), projectPath));
+        Assert.Null(MediaPoolOperations.FindFile(project, source, null));
+
+        asset.Source.Kind = "mgt";
+        asset.Source.Uri = new Uri(source).AbsoluteUri;
+        Assert.Same(asset, MediaPoolOperations.FindFile(project, source, null));
+        if (OperatingSystem.IsWindows())
+            Assert.Same(asset, MediaPoolOperations.FindFile(project, source.ToUpperInvariant(), null));
+        asset.Source.Kind = "web";
+        Assert.Null(MediaPoolOperations.FindFile(project, source, null));
+    }
+
     private static Project Fixture()
     {
         var project = ProjectStore.CreateNew();

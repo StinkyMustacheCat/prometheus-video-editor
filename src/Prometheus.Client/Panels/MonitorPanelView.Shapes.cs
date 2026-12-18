@@ -57,7 +57,8 @@ public partial class MonitorPanelView
         var rect = PreviewGeometry.PlaceLayer(SequenceFrame.Width, SequenceFrame.Height,
             visible.Value.Gpu.Width, visible.Value.Gpu.Height, state);
         var pointer = e.GetPosition(SequenceFrame);
-        var mapped = PreviewGeometry.MapDisplayPointToSource(rect, state, pointer.X, pointer.Y);
+        var displayPoint = PreviewGeometry.MapDisplayPointToSource(rect, state, pointer.X, pointer.Y);
+        var mapped = displayPoint is { } uv ? visible.Value.Gpu.GeometrySettings.MapCenteredCrop(uv.X, uv.Y) : null;
         return mapped == null ? null : (visible.Value.Layer, visible.Value.Gpu,
             visible.Value.Key, rect, state, new ShapeMaskPoint(mapped.Value.X, mapped.Value.Y));
     }
@@ -78,7 +79,7 @@ public partial class MonitorPanelView
         {
             if (_shapePoints.Count > 0) _shapePoints.RemoveAt(_shapePoints.Count - 1);
             var current = ShapeSource(e);
-            if (current != null) DrawShapeDraft(current.Value.Rect, current.Value.State);
+            if (current != null) DrawShapeDraft(current.Value.Rect, current.Value.State, current.Value.Gpu.GeometrySettings);
             return;
         }
         if (!properties.IsLeftButtonPressed) return;
@@ -94,7 +95,7 @@ public partial class MonitorPanelView
             var pointer = e.GetPosition(SequenceFrame);
             var hit = _shapePoints.FindIndex(point =>
             {
-                var display = ShapeDisplayPoint(point, source.Value.Rect, source.Value.State);
+                var display = ShapeDisplayPoint(point, source.Value.Rect, source.Value.State, source.Value.Gpu.GeometrySettings);
                 return Math.Abs(display.X - pointer.X) <= 10 &&
                     Math.Abs(display.Y - pointer.Y) <= 10;
             });
@@ -124,7 +125,7 @@ public partial class MonitorPanelView
             }
             if (_shapePoints.Count == 0 || Distance(_shapePoints[^1], source.Value.Point) > 0.003)
                 _shapePoints.Add(source.Value.Point);
-            DrawShapeDraft(source.Value.Rect, source.Value.State);
+            DrawShapeDraft(source.Value.Rect, source.Value.State, source.Value.Gpu.GeometrySettings);
             if (e.ClickCount >= 2) CompleteShapePolygon();
             return;
         }
@@ -136,7 +137,7 @@ public partial class MonitorPanelView
         _shapeDragging = true;
         _shapeDragIndex = 1;
         e.Pointer.Capture(ViewportHost);
-        DrawShapeDraft(source.Value.Rect, source.Value.State);
+        DrawShapeDraft(source.Value.Rect, source.Value.State, source.Value.Gpu.GeometrySettings);
     }
 
     private void OnShapeMoved(object? sender, PointerEventArgs e)
@@ -145,7 +146,7 @@ public partial class MonitorPanelView
         var source = ShapeSource(e);
         if (source == null) return;
         _shapePoints[_shapeDragIndex] = source.Value.Point;
-        DrawShapeDraft(source.Value.Rect, source.Value.State);
+        DrawShapeDraft(source.Value.Rect, source.Value.State, source.Value.Gpu.GeometrySettings);
         e.Handled = true;
     }
 
@@ -193,13 +194,13 @@ public partial class MonitorPanelView
         {
             var raster = ShapeMaskRaster.ForSurface(shape, gpu.Width, gpu.Height);
             ShowSamMask(new Sam2MaskFrame(gpu.Width, gpu.Height, raster.DecodeAlpha(), 1),
-                rect, key, layer);
+                rect, key, layer, gpu.GeometrySettings);
             _pendingShapeMask = shape;
             _showingExistingShape = false;
             SamMaskCanvas.IsVisible = false;
             _shapePoints.Clear();
             _shapePoints.AddRange(shape.Points);
-            DrawShapeDraft(rect, state, close: true);
+            DrawShapeDraft(rect, state, gpu.GeometrySettings, close: true);
             ProjectController.Instance?.ReportStatus("Forma lista · pulsa Aplicar máscara para guardarla en todo el clip");
         }
         catch (Exception ex)
@@ -209,7 +210,8 @@ public partial class MonitorPanelView
         }
     }
 
-    private void DrawShapeDraft(PreviewRectangle rect, ClipVisualState state, bool close = false)
+    private void DrawShapeDraft(PreviewRectangle rect, ClipVisualState state, ImageGeometrySettings geometry,
+        bool close = false)
     {
         ShapeDraftCanvas.Children.Clear();
         ShapeDraftCanvas.IsVisible = _shapePoints.Count > 0;
@@ -240,7 +242,7 @@ public partial class MonitorPanelView
         var display = new Points();
         foreach (var point in points)
         {
-            display.Add(ShapeDisplayPoint(point, rect, state));
+            display.Add(ShapeDisplayPoint(point, rect, state, geometry));
         }
         if (close && display.Count > 0) display.Add(display[0]);
         ShapeDraftCanvas.Children.Add(new Polyline { Points = display,
@@ -248,7 +250,7 @@ public partial class MonitorPanelView
             StrokeDashArray = new Avalonia.Collections.AvaloniaList<double> { 5, 3 } });
         foreach (var sourcePoint in _shapePoints)
         {
-            var point = ShapeDisplayPoint(sourcePoint, rect, state);
+            var point = ShapeDisplayPoint(sourcePoint, rect, state, geometry);
             var handle = new Ellipse { Width = 7, Height = 7,
                 Fill = ShapeStroke, Stroke = Brushes.Black, StrokeThickness = 1 };
             Canvas.SetLeft(handle, point.X - 3.5);
@@ -273,10 +275,12 @@ public partial class MonitorPanelView
         Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 
     private static Point ShapeDisplayPoint(ShapeMaskPoint point, PreviewRectangle rect,
-        ClipVisualState state)
+        ClipVisualState state, ImageGeometrySettings geometry)
     {
-        var x = state.FlipX ? 1 - point.X : point.X;
-        var y = state.FlipY ? 1 - point.Y : point.Y;
+        var sourceX = point.X - geometry.CropOffsetX;
+        var sourceY = point.Y - geometry.CropOffsetY;
+        var x = state.FlipX ? 1 - sourceX : sourceX;
+        var y = state.FlipY ? 1 - sourceY : sourceY;
         var position = PreviewGeometry.RotateLayerPoint(rect, state, x, y);
         return new Point(position.X, position.Y);
     }
@@ -318,6 +322,6 @@ public partial class MonitorPanelView
             source.Value.Layer.LocalTimelineSeconds);
         var rect = PreviewGeometry.PlaceLayer(SequenceFrame.Width, SequenceFrame.Height,
             source.Value.Gpu.Width, source.Value.Gpu.Height, state);
-        DrawShapeDraft(rect, state, close: true);
+        DrawShapeDraft(rect, state, source.Value.Gpu.GeometrySettings, close: true);
     }
 }

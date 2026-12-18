@@ -273,6 +273,11 @@ public static class WebMediaService
                 controller.CurrentProject.Sequences.SelectMany(s => s.Clips).Any(c => c.AssetId == assetId &&
                     c.WebAutoDurationSeconds.HasValue && c.SourceIn.Seconds >= sourceDuration.Seconds))
                 throw new InvalidOperationException("El inicio del tramo está fuera de la duración del medio. Ajusta el inicio o vuelve a importar el enlace.");
+            var canvas = redownload ? null : SourceCanvas.Read(probed);
+            var canvasSequenceId = controller.CurrentProject.ActiveSequenceId;
+            var adaptCanvas = canvas is { } format && await controller.OfferImportCanvasAsync(format, assetId);
+            if (token.IsCancellationRequested || controller.CurrentProject.Id != projectId ||
+                controller.CurrentProject.Assets.All(a => a.Id != assetId)) return;
             var incompatibleClips = 0;
             var downloadedName = controller.CurrentProject.Assets.First(a => a.Id == assetId).Name;
             var publishedPath = WebMediaNaming.PublishDownload(path, downloadedName, role);
@@ -307,6 +312,8 @@ public static class WebMediaService
                     if (previous != null) incoming.Id = previous.Id;
                 }
                 target.Streams = probed.Streams;
+                if (p.ActiveSequenceId == canvasSequenceId)
+                    ProjectController.ApplyImportCanvas(p, assetId, canvas, adaptCanvas);
                 foreach (var stream in target.Streams) representation.StreamOrdinals[stream.Id] = stream.Ordinal;
                 foreach (var sequence in p.Sequences)
                 {

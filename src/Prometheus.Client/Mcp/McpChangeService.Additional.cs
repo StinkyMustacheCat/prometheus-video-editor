@@ -58,16 +58,16 @@ internal sealed partial class McpChangeService
     }
 
     private static void ExecuteAdditional(Project p, Sequence s, JsonElement a, string op,
-        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs)
+        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs, string? resourceProjectPath)
     {
         var originalSequenceId = p.ActiveSequenceId;
         p.ActiveSequenceId = s.Id;
-        try { ExecuteAdditionalInSequence(p, s, a, op, refs, prepared, webJobs); }
+        try { ExecuteAdditionalInSequence(p, s, a, op, refs, prepared, webJobs, resourceProjectPath); }
         finally { p.ActiveSequenceId = originalSequenceId; }
     }
 
     private static void ExecuteAdditionalInSequence(Project p, Sequence s, JsonElement a, string op,
-        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs)
+        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs, string? resourceProjectPath)
     {
         if (ExecuteProductionEdit(p, s, a, op, refs)) return;
         switch (op)
@@ -77,11 +77,11 @@ internal sealed partial class McpChangeService
                 var path = Path.GetFullPath(Required(a, "resource_path", refs));
                 if (prepared == null || !prepared.TryGetValue(path, out var probed))
                     throw new InvalidOperationException("El archivo requiere preparación antes de evaluar el lote");
-                var asset = p.Assets.FirstOrDefault(x => x.Source.Kind == "local" &&
-                    string.Equals(x.Source.Uri, path, StringComparison.OrdinalIgnoreCase));
+                var asset = MediaPoolOperations.FindFile(p, path, resourceProjectPath);
                 if (asset == null)
                 {
                     asset = JsonSerializer.Deserialize<Asset>(JsonSerializer.Serialize(probed))!;
+                    ProjectController.ApplyImportCanvas(p, asset.Id, SourceCanvas.Read(asset), McpJson.Bool(a, "adapt_canvas"));
                     p.Assets.Add(asset);
                 }
                 var trackId = Optional(a, "track_id", refs);
@@ -455,6 +455,13 @@ internal sealed partial class McpChangeService
     {
         var (_, _, effect) = FindEffect(s, a, refs);
         var id = Required(a, "parameter_id", refs);
+        if (effect.EffectId == ImageGeometryEffect.CropId && id == "center")
+        {
+            var enabled = McpJson.Number(a, "number");
+            if (enabled is not (0 or 1)) throw new ArgumentException("Para centrar el recorte, number debe ser 0 o 1.");
+            ImageGeometryEffect.Number(effect, id, enabled);
+            return;
+        }
         if (!effect.Parameters.TryGetValue(id, out var value))
             throw new ArgumentException("Parámetro del efecto no encontrado");
         if (a.TryGetProperty("number", out _))

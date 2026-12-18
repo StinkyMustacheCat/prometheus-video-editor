@@ -69,12 +69,21 @@ public partial class PropertiesPanelView
         row.Children.Add(new TextBlock { Text = parameter.Label, FontSize = 10,
             Foreground = Brushes.LightGray, TextWrapping = TextWrapping.Wrap });
         Control input;
+        Control? layout = null;
         switch (parameter.Type)
         {
             case "number" when parameter.Min is { } min && parameter.Max is { } max && max > min:
                 var slider = new Slider { Minimum = min, Maximum = max,
                     TickFrequency = parameter.Step ?? 0.01, IsSnapToTickEnabled = parameter.Step is > 0 };
+                var value = new TextBlock { FontSize = 10, Text = Format(slider.Value) };
+                var sliderRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,55") };
+                sliderRow.Children.Add(slider);
+                Grid.SetColumn(value, 1);
+                sliderRow.Children.Add(value);
+                AddNumberEntry(slider, value, parameterName: parameter.Label);
+                layout = sliderRow;
                 slider.ValueChanged += (_, _) => {
+                    value.Text = Format(slider.Value);
                     if (!_mgtSyncing) SaveMgtParameter(parameter, slider.Value);
                 };
                 input = slider;
@@ -132,7 +141,7 @@ public partial class PropertiesPanelView
                 break;
         }
         row.Children.Add(parameter.Type == "font" && input is TextBox font
-            ? FontFamilyPicker.WithField(font, parameter.Label) : input);
+            ? FontFamilyPicker.WithField(font, parameter.Label) : layout ?? input);
         MgtParameterRows.Children.Add(row);
         _mgtInputs[parameter.Id] = input;
     }

@@ -404,7 +404,8 @@ public partial class MonitorPanelView : UserControl
         var rect = PreviewGeometry.PlaceLayer(SequenceFrame.Width, SequenceFrame.Height,
             entry.Gpu.Width, entry.Gpu.Height, state);
         var point = e.GetPosition(SequenceFrame);
-        var source = PreviewGeometry.MapDisplayPointToSource(rect, state, point.X, point.Y);
+        var displayPoint = PreviewGeometry.MapDisplayPointToSource(rect, state, point.X, point.Y);
+        var source = displayPoint is { } uv ? entry.Gpu.GeometrySettings.MapCenteredCrop(uv.X, uv.Y) : null;
         if (source == null)
         {
             ProjectController.Instance?.ReportStatus("Elige un punto dentro del medio seleccionado");

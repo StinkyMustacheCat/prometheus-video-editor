@@ -47,6 +47,7 @@ internal static class McpReadService
                 project_file = controller.CurrentProjectPath, startup = McpProjectFileService.StartupState(controller),
                 active_analysis = controller.AnalysisWork.Active is { } analysis
                     ? analysis.Snapshot(analysis.IsCancelling ? "cancelling" : "running") : null,
+                prerender_editing_locked = controller.Prerender.ManualEditLocked,
                 active_sequence_id = project.ActiveSequenceId, sequence_count = project.Sequences.Count,
                 asset_count = project.Assets.Count, dirty = controller.IsDirty,
                 width = sequence?.Width, height = sequence?.Height, fps = sequence?.Fps.Seconds,
@@ -68,7 +69,8 @@ internal static class McpReadService
                 { a.Id, a.Name, a.FolderId, a.WebPreferredQuality, a.Source.Kind, a.Source.Uri,
                     duration = a.RecommendedDuration?.Seconds,
                     streams = a.Streams.Select(x => new { x.Id, x.Kind, x.Duration,
-                        x.Width, x.Height }).ToArray() }).ToArray() },
+                        x.Width, x.Height, x.DisplayRotation, x.AttachedPicture,
+                        fps = x.Kind == "video" ? x.NominalFps.Seconds : (double?)null }).ToArray() }).ToArray() },
             "media_pool" => MediaPoolState(project, args, offset, limit),
             "sequence" => sequence == null ? new { error = "No hay montaje activo" } : new
                 { sequence.Id, sequence.Name, sequence.Width, sequence.Height, fps = sequence.Fps.Seconds,

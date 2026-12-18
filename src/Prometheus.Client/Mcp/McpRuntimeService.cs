@@ -164,7 +164,7 @@ internal sealed class McpRuntimeService(ProjectController controller)
 
     private static object DescribeJob(PrerenderController.Job job) =>
         new { job_id = job.Id, project_id = job.ProjectId, sequence_id = job.SequenceId, automatic = job.Automatic,
-            state = job.State, completed = job.Completed, blocked = job.Blocked, error = job.Error,
+            state = job.State, completed = job.Completed, total = job.Total, blocked = job.Blocked, error = job.Error,
             ready_through_seconds = job.ReadyThrough };
 
     private object Prerender()
@@ -174,7 +174,7 @@ internal sealed class McpRuntimeService(ProjectController controller)
 
         return new
         {
-            busy = renderer.Busy, can_start = renderer.CanStartManual, settings = renderer.Settings,
+            busy = renderer.Busy, editing_locked = renderer.ManualEditLocked, can_start = renderer.CanStartManual, settings = renderer.Settings,
             job = renderer.LastJob is { } job ? DescribeJob(job) : null, sequence_id = sequence?.Id,
             bars = renderer.Bars.Select(bar => new
             {

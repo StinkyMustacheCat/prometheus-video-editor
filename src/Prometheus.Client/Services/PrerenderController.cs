@@ -30,6 +30,7 @@ internal sealed class PrerenderController
     private bool _automaticSettled;
     private bool _hasPendingBars;
     private bool _manualStarting;
+    private bool _manualCancelRequested;
     private bool _foregroundBusy;
     private bool _pointerDown;
     private bool _closed;
@@ -37,11 +38,12 @@ internal sealed class PrerenderController
     internal PrerenderSettings Settings { get; private set; } = PrerenderSettings.Load();
     internal IReadOnlyList<PrerenderBar> Bars { get; private set; } = [];
     internal sealed record Job(string Id, string ProjectId, string? SequenceId, bool Automatic, string State,
-        int Completed = 0, int Blocked = 0, string? Error = null, double? ReadyThrough = null);
+        int Completed = 0, int Blocked = 0, string? Error = null, double? ReadyThrough = null, int? Total = null);
     private readonly List<Job> _recentJobs = new();
     internal Job? LastJob { get; private set; }
     internal Job? FindJob(string id) => LastJob?.Id == id ? LastJob : _recentJobs.FirstOrDefault(job => job.Id == id);
     internal bool Busy => _render != null;
+    internal bool ManualEditLocked => _manualStarting || Busy && !_automaticRun;
     internal bool CanStartManual => Settings.Enabled && !_manualStarting && (!Busy || _automaticRun);
     internal event Action? Changed;
 
@@ -237,15 +239,20 @@ internal sealed class PrerenderController
         if (!CanStartManual) { _controller.ReportStatus("Ya hay un prerender manual en curso."); return null; }
         if (_controller.ExportQueue.IsRendering || _controller.AnalysisWork.Active != null)
         { _controller.ReportStatus("Espera a que termine la exportación o el análisis para prerenderizar."); return null; }
+        if (_controller.CurrentProject.ActiveSequence?.DurationSeconds is not > 0)
+        { _controller.ReportStatus("El montaje está vacío."); return null; }
         _manualStarting = true;
+        _manualCancelRequested = false;
         var view = CurrentView;
         var settings = Settings;
         try
         {
+            if (_controller.OwnerWindow.IsVisible)
+                _ = new Prometheus.Client.Views.PrerenderProgressDialog(this).ShowDialog(_controller.OwnerWindow);
             _controller.Transport.Pause();
             CancelCurrent();
             await _work;
-            if (!_closed && CurrentView == view && Settings == settings &&
+            if (!_closed && !_manualCancelRequested && CurrentView == view && Settings == settings &&
                 !_foregroundBusy && !_controller.Transport.IsPlaying)
                 return Start(automatic: false, heavyOnly, selected, scope);
             return null;
@@ -253,6 +260,7 @@ internal sealed class PrerenderController
         finally
         {
             _manualStarting = false;
+            Changed?.Invoke();
             ArmAutomatic();
         }
     }
@@ -301,6 +309,12 @@ internal sealed class PrerenderController
                     (ranges.Length == 0 || ranges.Any(range => span.Start < range.End && span.End > range.Start)) &&
                     PrerenderCache.Find(span, options.Format) == null)).ToArray();
                 var available = requested.Where(span => !BlockingWarnings(span, media!).Any()).ToArray();
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_render != source || source.IsCancellationRequested) return;
+                    LastJob = LastJob! with { Total = available.Length, Blocked = requested.Length - available.Length };
+                    Changed?.Invoke();
+                });
                 if (available.Length == 0 && requested.Length > 0)
                     return (Done: 0, Missing: requested.Length, HasPicture: true);
 
@@ -318,7 +332,7 @@ internal sealed class PrerenderController
             source.Token.ThrowIfCancellationRequested();
             if (automatic) _automaticSettled = true;
             LastJob = LastJob! with { State = count.Missing > 0 && count.Done == 0 ? "blocked" : "completed",
-                Completed = count.Done, Blocked = count.Missing };
+                Completed = count.Done, Total = count.Done, Blocked = count.Missing };
             _controller.ReportStatus(count.Missing > 0 && count.Done == 0
                 ? "Los tramos pendientes requieren medios originales o finales conectados."
                 : count.Done > 0
@@ -355,6 +369,7 @@ internal sealed class PrerenderController
             _render = null;
             _automaticRun = false;
             source.Dispose();
+            Changed?.Invoke();
             if (_refresh == null) Refresh(clear: false);
         }
     }
@@ -373,6 +388,7 @@ internal sealed class PrerenderController
     internal void Stop()
     {
         // An explicit stop also suppresses the automatic retry until the next edit or settings change.
+        _manualCancelRequested = _manualStarting;
         _automaticSettled = true;
         CancelCurrent();
         ArmAutomatic();

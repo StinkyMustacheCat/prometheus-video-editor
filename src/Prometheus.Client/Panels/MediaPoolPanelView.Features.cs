@@ -195,11 +195,9 @@ public partial class MediaPoolPanelView
         {
             try
             {
-                if (_controller.CurrentProject.Assets.Any(a => string.Equals(a.Source.Uri, file, StringComparison.OrdinalIgnoreCase))) continue;
-                var asset = await LocalMediaService.ProbeAsync(file);
-                asset.FolderId = _selectedFolder == "root" ? null : _selectedFolder;
-                _controller.UndoRedo.Commit(p => p.Assets.Add(asset), "Importar " + asset.Name);
-                _controller.ReportStatus("Importado: " + asset.Name);
+                var asset = await _controller.ImportLocalAsync(file, "Importar " + Path.GetFileName(file),
+                    _selectedFolder == "root" ? null : _selectedFolder);
+                if (asset != null) _controller.ReportStatus("Disponible en bandeja: " + asset.Name);
             }
             catch (Exception ex) { _controller.ReportStatus("No se pudo importar " + Path.GetFileName(file) + ": " + ex.Message); }
         }

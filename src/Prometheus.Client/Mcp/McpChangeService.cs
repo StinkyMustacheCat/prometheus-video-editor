@@ -28,6 +28,7 @@ internal sealed partial class McpChangeService
         new("sequence.duplicate", ["sequence_id"], ["result"]),
         new("sequence.delete", ["sequence_id"], []),
         new("sequence.set_canvas", ["width", "height"], ["sequence_id", "fit_all"]),
+        new("sequence.match_source", ["asset_id"], ["sequence_id"]),
         new("sequence.set_export_in", ["at_seconds"], ["sequence_id"]),
         new("sequence.set_export_out", ["at_seconds"], ["sequence_id"]),
         new("sequence.clear_export_range", [], ["sequence_id"]),
@@ -45,7 +46,7 @@ internal sealed partial class McpChangeService
         new("marker.move", ["marker_id", "at_seconds"], ["sequence_id"]),
         new("marker.rename", ["marker_id", "name"], ["sequence_id"]),
         new("marker.delete", ["marker_id"], ["sequence_id"]),
-        new("media.import_local", ["resource_path"], ["sequence_id", "track_id", "at_seconds", "source_in_seconds", "duration_seconds", "result"]),
+        new("media.import_local", ["resource_path"], ["sequence_id", "track_id", "at_seconds", "source_in_seconds", "duration_seconds", "adapt_canvas", "result"]),
         new("media.rename", ["asset_id", "name"], []),
         new("folder.create", ["name"], ["result"]),
         new("folder.rename", ["folder_id", "name"], []),
@@ -134,7 +135,7 @@ internal sealed partial class McpChangeService
                 foreach (var field in spec.Required)
                     if (!action.TryGetProperty(field, out _)) throw new ArgumentException($"Falta {field} en {op}");
                 if (spec.Coverage)
-                    results.Add(ExecuteCoverage(candidate, action, op, references, prepared, webJobs));
+                    results.Add(ExecuteCoverage(candidate, action, op, references, prepared, webJobs, _controller.ResourceProjectPath));
                 else
                 {
                     Execute(candidate, action, op, references, prepared, webJobs, images, _controller.ResourceProjectPath);
@@ -323,6 +324,11 @@ internal sealed partial class McpChangeService
                 var sequenceId = Required(a, "sequence_id", refs);
                 if (!p.Sequences.Any(x => x.Id == sequenceId)) throw new ArgumentException("Montaje no encontrado");
                 SequenceOperations.Delete(p, sequenceId); break;
+            case "sequence.match_source":
+                var canvas = SourceCanvas.Read(FindAsset(p, a, refs))
+                    ?? throw new ArgumentException("El medio no tiene un formato de vídeo válido.");
+                canvas.Apply(s);
+                break;
             case "sequence.set_canvas":
                 if (!a.GetProperty("width").TryGetInt32(out var canvasWidth) || !a.GetProperty("height").TryGetInt32(out var canvasHeight))
                     throw new ArgumentException("El ancho y el alto deben ser enteros.");
@@ -413,7 +419,7 @@ internal sealed partial class McpChangeService
             case "marker.delete":
                 if (s.Markers.RemoveAll(m => m.Id == Required(a, "marker_id", refs)) == 0)
                     throw new ArgumentException("Marcador no encontrado"); break;
-            default: ExecuteAdditional(p, s, a, op, refs, prepared?.Assets, webJobs); break;
+            default: ExecuteAdditional(p, s, a, op, refs, prepared?.Assets, webJobs, resourceProjectPath); break;
         }
         if (s.MarkInSeconds is { } start && s.MarkOutSeconds is { } end && end <= start)
             throw new ArgumentException("La marca Out debe ser posterior a In");

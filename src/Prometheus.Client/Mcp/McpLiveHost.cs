@@ -239,6 +239,11 @@ internal sealed class McpLiveHost : IDisposable
         if ((_controller.StartupPending || _controller.RecoveryOpen || _controller.OfflineDialog != null) &&
             !baseRead && !answersPrompt)
             throw new InvalidOperationException("Hay una apertura pendiente. Consulta project_file/recovery_status u offline_status.");
+        if (_controller.Prerender.ManualEditLocked && !baseRead &&
+            !(tool == "editor_runtime" && operation == "prerender_stop") &&
+            !(tool == "export_sequence" && operation is ("status" or "list" or "failures")) &&
+            !(tool == "media_analysis" && operation is ("list" or "status")))
+            throw new InvalidOperationException("La edición está bloqueada por el preprocesado manual. Consulta editor_runtime/prerender_status o usa prerender_stop.");
         if (_controller.AnalysisWork.Active == null) return;
         if (baseRead || tool == "media_analysis" && operation is ("list" or "status" or "cancel") ||
             tool == "editor_runtime" && operation is ("storage_inventory" or "prerender_stop" or "web_storage_review" or "web_storage_cancel") ||
@@ -262,7 +267,7 @@ internal sealed class McpLiveHost : IDisposable
     }
     public object ApplyLocal(JsonElement args)
     {
-        _controller.AnalysisWork.EnsureIdle();
+        EnsureToolAvailable("apply_changelist", args);
         return _changes.Apply(args);
     }
 

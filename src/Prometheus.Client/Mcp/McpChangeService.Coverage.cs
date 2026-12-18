@@ -51,20 +51,20 @@ internal sealed partial class McpChangeService
     ];
 
     private static object? ExecuteCoverage(Project project, JsonElement action, string op, Dictionary<string, string> refs,
-        PreparedChanges? prepared, List<string> webJobs)
+        PreparedChanges? prepared, List<string> webJobs, string? resourceProjectPath)
     {
         var sequence = Sequence(project, action, refs);
         var previous = project.ActiveSequenceId;
         project.ActiveSequenceId = sequence.Id;
         try
         {
-            return CoverageEdit(project, sequence, action, op, refs, prepared, webJobs);
+            return CoverageEdit(project, sequence, action, op, refs, prepared, webJobs, resourceProjectPath);
         }
         finally { project.ActiveSequenceId = previous; }
     }
 
     private static object? CoverageEdit(Project p, Sequence s, JsonElement a, string op,
-        Dictionary<string, string> refs, PreparedChanges? prepared, List<string> webJobs)
+        Dictionary<string, string> refs, PreparedChanges? prepared, List<string> webJobs, string? resourceProjectPath)
     {
         switch (op)
         {
@@ -155,7 +155,7 @@ internal sealed partial class McpChangeService
             case "placeholder.fill_local":
                 var sourcePath = Required(a, "resource_path", refs);
                 var imported = ImportForFill(p, s, refs, prepared, webJobs,
-                    new { resource_path = sourcePath }, "media.import_local");
+                    new { resource_path = sourcePath }, "media.import_local", resourceProjectPath);
                 var replaced = Clip(s, a, refs);
                 PlaceholderService.Replace(p, replaced.Id, imported.Id, OptionalTime(a, "source_in_seconds", 0));
                 AliasMedia(a, refs, replaced.Id, imported.Id, replaced.Id);
@@ -166,7 +166,7 @@ internal sealed partial class McpChangeService
                 if (!WebMediaService.TryUrl(url, out var uri) ||
                     !WebMediaService.CompatibleWithKnownExtension(uri, s.Tracks.Single(track => track.Id == pending.TrackId).Kind))
                     throw new ArgumentException("Enlace incompatible con la pista.");
-                var web = ImportForFill(p, s, refs, prepared, webJobs, new { url }, "media.import_url");
+                var web = ImportForFill(p, s, refs, prepared, webJobs, new { url }, "media.import_url", resourceProjectPath);
                 var sourceIn = OptionalTime(a, "source_in_seconds", 0);
                 if (WebMediaService.IsPending(web))
                 {
@@ -249,14 +249,14 @@ internal sealed partial class McpChangeService
     }
 
     private static Asset ImportForFill(Project p, Sequence s, Dictionary<string, string> refs,
-        PreparedChanges? prepared, List<string> jobs, object fields, string op)
+        PreparedChanges? prepared, List<string> jobs, object fields, string op, string? resourceProjectPath)
     {
         var values = JsonSerializer.SerializeToElement(fields).EnumerateObject().ToDictionary(item => item.Name, item => item.Value);
         foreach (var key in values.Keys.ToArray())
             values[key] = JsonSerializer.SerializeToElement(Resolve(values[key].GetString()!, refs));
         values["result"] = JsonSerializer.SerializeToElement("fill");
         var aliases = new Dictionary<string, string>();
-        ExecuteAdditionalInSequence(p, s, JsonSerializer.SerializeToElement(values), op, aliases, prepared?.Assets, jobs);
+        ExecuteAdditionalInSequence(p, s, JsonSerializer.SerializeToElement(values), op, aliases, prepared?.Assets, jobs, resourceProjectPath);
         return p.Assets.Single(asset => asset.Id == aliases["$fill.asset_id"]);
     }
 

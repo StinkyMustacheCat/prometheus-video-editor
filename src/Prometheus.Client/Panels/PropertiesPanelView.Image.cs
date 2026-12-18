@@ -168,6 +168,7 @@ public partial class PropertiesPanelView
             AddImageSlider(body, editor, "top", "Arriba %", 0, 95);
             AddImageSlider(body, editor, "right", "Derecha %", 0, 95);
             AddImageSlider(body, editor, "bottom", "Abajo %", 0, 95);
+            AddImageSwitch(body, editor, "center", "Centrar contenido");
         }
         else if (effect.EffectId == ImageGeometryEffect.PixelizeId)
             AddImageSlider(body, editor, "block", "Bloque px", 2, 256);
@@ -380,6 +381,7 @@ public partial class PropertiesPanelView
         var value = new TextBlock { Text = ImageDisplay(key, slider.Value), FontSize = 10,
             TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(value, 2); row.Children.Add(value);
+        AddNumberEntry(slider, value, parameterName: label);
         editor.Sliders[key] = slider;
         editor.Values[key] = value;
         slider.ValueChanged += (_, _) => { value.Text = ImageDisplay(key, slider.Value); ScheduleImageEdit(); };

@@ -13,6 +13,7 @@ internal sealed class ProjectHistory
 {
     private const string Header = "Fecha,Revision,Origen,Accion,Detalle";
     private static readonly AsyncLocal<string?> Origin = new();
+    internal static bool IsMcpOrigin => Origin.Value?.StartsWith("MCP", StringComparison.Ordinal) == true;
     private readonly object _queueLock = new();
     private readonly object _writeLock = new();
     private readonly List<string> _unsaved = new();
