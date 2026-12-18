@@ -85,6 +85,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private long _mediaEngineFrameVersion;
     private double _decodedMediaEngineTime = double.NaN;
     private long _decodedMediaEngineVersion;
+    private double _observedMediaEngineTime = double.NaN;
     private BasicColorSettings _renderedColor = BasicColorSettings.Neutral;
     private ExposureSettings _renderedExposure = ExposureSettings.Neutral;
     private LevelsSettings _renderedLevels = LevelsSettings.Neutral;
@@ -163,6 +164,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 _mediaEngineFrameTime = double.NaN;
                 _decodedMediaEngineTime = double.NaN;
                 _decodedMediaEngineVersion = _mediaEngineFrameVersion;
+                _observedMediaEngineTime = double.NaN;
             }
             DetachDrawingSurface();
             return true;
@@ -932,6 +934,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 if (!_wasPlaying) _engine.Play();
                 if (difference > 0.25)
                 {
+                    _observedMediaEngineTime = double.NaN;
                     _pendingSeekSeconds = seconds;
                     _engine.CurrentTime = seconds;
                     _wasPlaying = playing;
@@ -942,6 +945,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                      Math.Abs(_presentedTime - seconds) > 1.0 / 60.0) &&
                      (double.IsNaN(_pendingSeekSeconds) || Math.Abs(_pendingSeekSeconds - seconds) > 1.0 / 60.0))
             {
+                _observedMediaEngineTime = double.NaN;
                 _pendingSeekSeconds = seconds;
                 _engine.CurrentTime = seconds;
                 _engine.Play();
@@ -980,20 +984,25 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         lock (_gpuGate)
         {
             if (_disposed || !_wasPlaying || _engine == null) return;
-            ReceiveMediaEngineFrame();
+            ReceiveMediaEngineFrame(transfer: false);
         }
     }
 
-    private void ReceiveMediaEngineFrame()
+    private void ReceiveMediaEngineFrame(bool transfer = true)
     {
-        // S_FALSE indicates that the engine has no new frame to transfer.
-        if (_engine?.OnVideoStreamTick_(out var frameTime) != SharpGen.Runtime.Result.Ok) return;
-        var seconds = frameTime / 10_000_000.0;
-        if (!double.IsNaN(_pendingSeekSeconds) && Math.Abs(seconds - _pendingSeekSeconds) > 0.20) return;
+        if (_engine == null) return;
+        if (_engine.OnVideoStreamTick_(out var frameTime) == SharpGen.Runtime.Result.Ok)
+        {
+            var seconds = frameTime / 10_000_000.0;
+            if (double.IsNaN(_pendingSeekSeconds) || Math.Abs(seconds - _pendingSeekSeconds) <= 0.20)
+                _observedMediaEngineTime = seconds;
+        }
+        if (!transfer || double.IsNaN(_observedMediaEngineTime)) return;
         _engine.TransferVideoFrame(_decodeSurface!, null,
             new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
-        _decodedMediaEngineTime = seconds;
+        _decodedMediaEngineTime = _observedMediaEngineTime;
         _decodedMediaEngineVersion++;
+        _observedMediaEngineTime = double.NaN;
         _pendingSeekSeconds = double.NaN;
     }
 
