@@ -288,6 +288,7 @@ internal static class ProcessingService
         return new {
             version = typeof(ProcessingService).Assembly.GetName().Version?.ToString(3),
             hardware,
+            optimization_profile = ApuOptimizationProfile.Describe(),
             installed_components = Installed(),
             external_overrides = new[] { "PROMETHEUS_SAM2_BACKEND", "PROMETHEUS_SAM2_TRACK_BACKEND", "PROMETHEUS_WHISPER_BACKEND",
                 "PROMETHEUS_EXPORT_BACKEND", "PROMETHEUS_CPU_THREADS", "PROMETHEUS_SAM2_SCRIPT", "PROMETHEUS_SAM2_TRACK_SCRIPT",
