@@ -23,6 +23,7 @@ internal static class McpReadService
         var scope = McpJson.String(args, "scope") ?? "summary";
         if (scope == "processing") return ProcessingService.Describe();
         if (scope == "playback") return controller.Transport.Diagnostics.Describe();
+        if (scope == "memory") return MemoryDiagnostics.Enabled ? MemoryDiagnostics.Describe() : new { enabled = false };
         var sequence = project.ActiveSequence;
         var offset = Math.Max(0, McpJson.Int(args, "offset", 0));
         var limit = Math.Clamp(McpJson.Int(args, "limit", 250), 1, 1000);

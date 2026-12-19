@@ -244,6 +244,7 @@ public sealed class GpuGroupSurface : IDisposable
         _effectBuffer = _device.CreateBuffer(352, BindFlags.ConstantBuffer);
         _blend = _device.CreateBlendState(BlendDescription.AlphaBlend);
         _opaque = _device.CreateBlendState(BlendDescription.Opaque);
+        if (MemoryDiagnostics.Enabled) MemoryDiagnostics.GroupOpened();
     }
 
     public async Task AttachAsync(Compositor compositor, CompositionDrawingSurface drawingSurface)
@@ -263,6 +264,7 @@ public sealed class GpuGroupSurface : IDisposable
                     Height = Height,
                     Format = PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm
                 });
+            MemoryDiagnostics.ImageImported();
             _drawingSurface = drawingSurface;
             _compositor = compositor;
         }
@@ -700,10 +702,10 @@ public sealed class GpuGroupSurface : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            var imported = _imported as IDisposable;
+            if (MemoryDiagnostics.Enabled) MemoryDiagnostics.GroupClosed();
+            var imported = _imported;
             _imported = null;
-            if (_pendingPresentation.IsCompleted) imported?.Dispose();
-            else _ = _pendingPresentation.ContinueWith(_ => imported?.Dispose(), TaskScheduler.Default);
+            CompositionImageLifetime.Release(imported, _pendingPresentation);
             foreach (var input in _inputs.Values) input.Dispose();
             foreach (var group in _groups.Values) group.Dispose();
             _spareGroup?.Dispose();

@@ -131,17 +131,17 @@ public sealed class MgtLiveGpuSurface : IGpuFrameSource, IDisposable
             new PlatformHandle(SharedHandle, KnownPlatformGraphicsExternalImageHandleTypes.D3D11TextureGlobalSharedHandle),
             new PlatformGraphicsExternalImageProperties { Width = Width, Height = Height,
                 Format = PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm });
+        MemoryDiagnostics.ImageImported();
         _drawingSurface = drawingSurface;
         _surfaceGeneration = 0;
     }
 
     public void Detach()
     {
-        var imported = _imported as IDisposable;
-        if (_pendingPresentation.IsCompleted) imported?.Dispose();
-        else _ = _pendingPresentation.ContinueWith(_ => imported?.Dispose(), TaskScheduler.Default);
+        var imported = _imported;
         _imported = null;
         _drawingSurface = null;
+        CompositionImageLifetime.Release(imported, _pendingPresentation);
     }
 
     internal void ResetSceneForClip()

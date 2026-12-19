@@ -209,7 +209,7 @@ static object Error(JsonElement? id, int code, string message) => new
 static readonly (string name, string description, object inputSchema)[] Tools =
 [
     ("get_state", "Consulta el estado compacto del proyecto abierto en Prometheus Avalonia.",
-        Schema(new { scope = new { type = "string", @enum = new[] { "summary", "project", "media_pool", "sequence", "selection", "io", "tracks", "gaps", "links", "transcriptions", "processing", "playback" } },
+        Schema(new { scope = new { type = "string", @enum = new[] { "summary", "project", "media_pool", "sequence", "selection", "io", "tracks", "gaps", "links", "transcriptions", "processing", "playback", "memory" }, description = "memory requiere PROMETHEUS_O3_MEMORY_TRACE=1." },
             track_ids = new { type = "array", items = new { type = "string" } },
             track_id = new { type = "string", description = "Filtro opcional de pista para gaps." },
             folder_id = new { type = new[] { "string", "null" }, description = "En media_pool: omitir para todos, null para Sin carpeta, o ID de carpeta." },

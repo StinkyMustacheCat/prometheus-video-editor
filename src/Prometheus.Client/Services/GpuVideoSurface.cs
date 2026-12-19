@@ -75,6 +75,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private ICompositionImportedGpuImage? _imported;
     private CompositionDrawingSurface? _drawingSurface;
     private volatile bool _disposed;
+    private bool _memoryDiagnosticRegistered;
     private readonly object _gpuGate = new();
     private Task _pendingPresentation = Task.CompletedTask;
     private long _frameGeneration;
@@ -192,10 +193,9 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
 
     private void DetachDrawingSurface()
     {
-        var imported = _imported as IDisposable;
+        var imported = _imported;
         _imported = null;
-        if (_pendingPresentation.IsCompleted) imported?.Dispose();
-        else _ = _pendingPresentation.ContinueWith(_ => imported?.Dispose(), TaskScheduler.Default);
+        CompositionImageLifetime.Release(imported, _pendingPresentation);
         _drawingSurface = null;
         _surfaceFrameGeneration = 0;
     }
@@ -602,6 +602,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 _engine.CurrentTime = Math.Max(0, initialSeconds);
                 _engine.Play();
             }
+            if (MemoryDiagnostics.Enabled) { MemoryDiagnostics.VideoOpened(); _memoryDiagnosticRegistered = true; }
         }
         catch
         {
@@ -737,6 +738,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                     Height = Height,
                     Format = PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm
                 });
+            MemoryDiagnostics.ImageImported();
             _drawingSurface = drawingSurface;
         }
     }
@@ -1440,6 +1442,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            if (_memoryDiagnosticRegistered) { MemoryDiagnostics.VideoClosed(); _memoryDiagnosticRegistered = false; }
             DetachDrawingSurface();
             _resource?.Dispose(); _dxgiSurface?.Dispose(); _mutex?.Dispose(); _texture?.Dispose();
             _decodeSurface?.Dispose(); _decodeView?.Dispose(); _decodeTexture?.Dispose(); _targetView?.Dispose();
