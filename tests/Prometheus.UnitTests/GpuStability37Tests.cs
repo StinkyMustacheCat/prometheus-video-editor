@@ -318,14 +318,22 @@ public class GpuStability37Tests
 
         Render("first");
         group.RenderOffscreen([], _ => null);
+        Assert.Equal((long)32 * 32 * 4 * group.GroupTextureCount, group.SpareGroupBytes);
         Render("second");
         Assert.Equal(1, group.ReusedGroupTargets);
+        Assert.Equal(0, group.SpareGroupBytes);
         using var afterReuse = group.ReadbackBitmap();
         Assert.Equal(0, afterReuse.GetPixel(16, 16).Alpha);
         group.AllowSpareGroup = false;
         group.RenderOffscreen([], _ => null);
         Render("third");
         Assert.Equal(1, group.ReusedGroupTargets);
+        group.AllowSpareGroup = true;
+        group.RenderOffscreen([], _ => null);
+        Assert.True(group.SpareGroupBytes > 0);
+        Assert.True(group.ReleaseSpareGroup());
+        Assert.Equal(0, group.SpareGroupBytes);
+        Assert.False(group.ReleaseSpareGroup());
     }
 
     private static void Run(params string[] arguments)

@@ -14,6 +14,8 @@ internal static class MemoryDiagnostics
     private static int _groupSurfaces;
     private static int _importedImages;
     private static int _failedImageDisposals;
+    private static int _cachedDrawings;
+    private static long _cachedDrawingBytes;
 
     internal static void VideoOpened() => Interlocked.Increment(ref _videoSurfaces);
     internal static void VideoClosed() => Interlocked.Decrement(ref _videoSurfaces);
@@ -22,6 +24,18 @@ internal static class MemoryDiagnostics
     internal static void ImageImported() { if (Enabled) Interlocked.Increment(ref _importedImages); }
     internal static void ImageDisposed() { if (Enabled) Interlocked.Decrement(ref _importedImages); }
     internal static void ImageDisposalFailed() { if (Enabled) Interlocked.Increment(ref _failedImageDisposals); }
+    internal static void DrawingCached(long bytes)
+    {
+        if (!Enabled) return;
+        Interlocked.Increment(ref _cachedDrawings);
+        Interlocked.Add(ref _cachedDrawingBytes, bytes);
+    }
+    internal static void DrawingRemoved(long bytes)
+    {
+        if (!Enabled) return;
+        Interlocked.Decrement(ref _cachedDrawings);
+        Interlocked.Add(ref _cachedDrawingBytes, -bytes);
+    }
 
     internal static object Describe()
     {
@@ -55,6 +69,7 @@ internal static class MemoryDiagnostics
             working_set_bytes = process.WorkingSet64, handles = process.HandleCount,
             active_video_surfaces = Volatile.Read(ref _videoSurfaces), active_group_surfaces = Volatile.Read(ref _groupSurfaces),
             imported_images = Volatile.Read(ref _importedImages), failed_image_disposals = Volatile.Read(ref _failedImageDisposals),
+            cached_drawings = Volatile.Read(ref _cachedDrawings), cached_drawing_bytes = Interlocked.Read(ref _cachedDrawingBytes),
             adapters, dxgi_error = dxgiError };
     }
 }

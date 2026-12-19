@@ -146,9 +146,11 @@ public partial class MonitorPanelView : UserControl
         SequenceFrame.SizeChanged += (_, _) => UpdateGizmo();
         ViewportHost.SizeChanged += (_, _) => FitSequenceFrame();
         NestedLayerHost.SizeChanged += (_, _) => { if (_attached) ShowTime(_requestedTime); };
+        _idleCacheTimer.Tick += SampleIdleCache;
         AttachedToVisualTree += (_, _) =>
         {
             _attached = true;
+            if (_strictPreviewCache || _reuseDrawingSurfaces) _idleCacheTimer.Start();
             PreviewUserSettings.Changed += SyncPreviewSettings;
             ChromaColorPicker.StateChanged += UpdateChromaPickState;
             UpdateChromaPickState();
@@ -161,6 +163,7 @@ public partial class MonitorPanelView : UserControl
         DetachedFromVisualTree += (_, _) =>
         {
             _attached = false;
+            _idleCacheTimer.Stop();
             PreviewUserSettings.Changed -= SyncPreviewSettings;
             ResetDynamicPreview();
             CancelGizmoGesture();

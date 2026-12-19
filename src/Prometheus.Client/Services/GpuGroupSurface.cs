@@ -172,6 +172,20 @@ public sealed class GpuGroupSurface : IDisposable
     private readonly bool _lazyGroupTextures;
     private GroupTargets? _spareGroup;
     internal bool AllowSpareGroup { get; set; }
+    internal long SpareGroupBytes
+    {
+        get { lock (_gpuGate) return (long)Width * Height * 4 * (_spareGroup?.TextureCount ?? 0); }
+    }
+    internal bool ReleaseSpareGroup()
+    {
+        lock (_gpuGate)
+        {
+            if (_spareGroup == null || _disposed) return false;
+            _spareGroup.Dispose();
+            _spareGroup = null;
+            return true;
+        }
+    }
     internal int ReusedGroupTargets { get; private set; }
     internal int GroupTargetCount => _groups.Count + (_spareGroup == null ? 0 : 1);
     internal int GroupTextureCount => _groups.Values.Sum(group => group.TextureCount) + (_spareGroup?.TextureCount ?? 0);

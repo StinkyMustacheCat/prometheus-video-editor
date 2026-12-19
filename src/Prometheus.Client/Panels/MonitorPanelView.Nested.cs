@@ -79,6 +79,7 @@ public partial class MonitorPanelView
         }
     }
 
+    private readonly bool _groupOnlyPresentation = Environment.GetEnvironmentVariable("PROMETHEUS_O3_GROUP_ONLY_PRESENTATION") == "1";
     private readonly List<NestedLayer> _nestedLayers = new();
     private readonly record struct SourceKey(string AssetId, string Path, int Edge, bool FrameLocked, DateTime Modified);
     private readonly List<(string ClipId, SourceKey Key, MgtLiveGpuSurface Surface)> _idleMgtScenes = new();
@@ -521,20 +522,25 @@ public partial class MonitorPanelView
                 gpu.ConfigureMediaEnginePolling(gpu.SourceFrameRate ?? stream?.NominalFps.Seconds ?? 0);
             }
             gpu?.PauseForWarmup();
-            var element = ElementComposition.GetElementVisual(host);
-            for (var attempt = 0; element == null && attempt < 20; attempt++)
+            CompositionSurfaceVisual? visual = null;
+            // All preview frames are published by the group compositor. Hidden readers can stay offscreen.
+            if (!_groupOnlyPresentation)
             {
-                await Task.Delay(50, cancellation);
-                element = ElementComposition.GetElementVisual(host);
+                var element = ElementComposition.GetElementVisual(host);
+                for (var attempt = 0; element == null && attempt < 20; attempt++)
+                {
+                    await Task.Delay(50, cancellation);
+                    element = ElementComposition.GetElementVisual(host);
+                }
+                var compositor = element?.Compositor ?? throw new InvalidOperationException("No hay compositor para una capa.");
+                drawing = compositor.CreateDrawingSurface();
+                visual = compositor.CreateSurfaceVisual();
+                visual.Surface = drawing;
+                visual.Opacity = 0;
+                ElementComposition.SetElementChildVisual(host, visual);
+                if (gpu != null) await gpu.AttachAsync(compositor, drawing);
+                else await mgt!.AttachAsync(compositor, drawing);
             }
-            var compositor = element?.Compositor ?? throw new InvalidOperationException("No hay compositor para una capa.");
-            drawing = compositor.CreateDrawingSurface();
-            var visual = compositor.CreateSurfaceVisual();
-            visual.Surface = drawing;
-            visual.Opacity = 0;
-            ElementComposition.SetElementChildVisual(host, visual);
-            if (gpu != null) await gpu.AttachAsync(compositor, drawing);
-            else await mgt!.AttachAsync(compositor, drawing);
             if (mgt != null) mgt.SubtitleScene = SubtitleRenderPlan.Request(project, layer.Clip);
             var entry = new NestedLayer { Path = path, AssetId = asset.Id, ClipId = layer.Clip.Id, PreviewEdge = edge, FrameLocked = frameLocked,
                 SourceWriteTimeUtc = sourceWriteTime, PreviewProxy = input.Proxy,
@@ -601,6 +607,7 @@ public partial class MonitorPanelView
         ResetPrewarm();
         ResetDynamicPreview();
         ReleaseActiveLayers();
+        if (!_attached) while (ReleaseIdleDrawing()) { }
         foreach (var scene in _idleMgtScenes) RetireMgt(scene.Surface);
         _idleMgtScenes.Clear();
         foreach (var reader in _idleVideoReaders) reader.Surface.Dispose();
@@ -613,7 +620,7 @@ public partial class MonitorPanelView
 
     private void ReleaseActiveLayers(bool retainSources = false)
     {
-        ReleaseGroupLayer();
+        ReleaseGroupLayer(retainDrawing: true);
         foreach (var layer in _nestedLayers)
         {
             if (retainSources) RetainLayerSource(layer);
