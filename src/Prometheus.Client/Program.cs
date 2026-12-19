@@ -16,7 +16,7 @@ sealed class Program
             return RecoverableExport.WorkerEntry(folder, mode == "overwrite");
         if (args is ["--graphics-diagnostics", var report])
             return GraphicsDiagnostics.Write(report);
-        ApuOptimizationProfile.Apply();
+        HardwareOptimizationProfile.Apply();
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
