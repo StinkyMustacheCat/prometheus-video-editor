@@ -1,4 +1,4 @@
-# Instalador WinForms de Prometheus 3.24.0
+# Instalador WinForms de Prometheus 3.24.0 (histórico)
 
 El árbol de código se archiva desde el commit publicado. El editor, MGT, MCP, el runtime de .NET y FFmpeg se incorporan desde la compilación 3.24.0 ya verificada. SAM, Whisper y yt-dlp se obtienen desde las direcciones fijas de `RuntimeLock.json`. Cada instalación comprueba tamaño y SHA-256 antes de utilizar un archivo.
 

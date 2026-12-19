@@ -1,6 +1,6 @@
-# Fuentes y procedencia de terceros en 3.24.0
+# Fuentes y procedencia de terceros en Prometheus 4
 
-Los ZIP `Prometheus-3.24.0-ThirdPartySources-*.zip` están en la [publicación de componentes](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/runtime-v3.24.0). Contienen fuentes correspondientes, recetas y registros de procedencia. El manifiesto incluye sus sumas SHA-256.
+Los ZIP `Prometheus-3.24.0-ThirdPartySources-01.zip` y `Prometheus-3.24.0-ThirdPartySources-02.zip` acompañan esta entrega. Se conserva su nombre y se verifica su SHA-256 contra el registro histórico de publicación. La comparación del inventario de la versión 4 con el portable 3.24.0 de referencia encuentra los mismos binarios de terceros del runtime; los 15 cambios del runtime corresponden a 12 transiciones MGT y 3 scripts del propio proyecto. Se incluye código de Prometheus 4 y sus recetas de compilación.
 
 | Componente distribuido | Procedencia incluida |
 | --- | --- |
@@ -19,3 +19,7 @@ Los registros históricos de FFmpeg, PyAV y NVIDIA se conservan en `Base-3.19.9/
 Los componentes incorporados a través de bibliotecas auxiliares mantuvieron su correspondencia mediante hashes de binarios o de sus secciones ejecutables. La validación comprueba precedencia y contenido. Una reconstrucción byte por byte de cada biblioteca nativa queda fuera de este registro.
 
 [Licencias de terceros](../licenses/TERCEROS.md) · [Licencia GPLv3](https://www.gnu.org/licenses/gpl-3.0.en.html) · [Publicación](PUBLICACION.md)
+
+## Referencias de distribución
+
+Consulta el texto GPL incluido y las instrucciones de procedencia de [FFmpeg](https://ffmpeg.org/legal.html). El informe de auditoría de licencias de esta entrega identifica los inventarios y las verificaciones realizadas.

@@ -12,7 +12,7 @@ Consulta `get_catalog` para conocer las operaciones y parámetros exactos de la 
 
 El nombre histórico del servidor en el protocolo es `prometheus-v3-2`; la versión se lee del ensamblado. No es el número de versión de la aplicación. El esquema actual de proyectos sigue siendo `2.0.0`; tampoco equivale a la versión del producto.
 
-En 3.22.2, `get_state` con `scope: "processing"` devuelve hardware, selección por función y último motor comprobado, sin cargar modelos. Comparte los datos de Ajustes → Procesamiento y conserva las once herramientas existentes.
+En Prometheus 4, `get_state` con `scope: "processing"` devuelve hardware, selección por función, perfil de optimización y último motor comprobado sin cargar modelos. Comparte los datos de Ajustes → Procesamiento. El puente presenta las 17 herramientas enumeradas anteriormente.
 
 Desde 3.22.3, `media_analysis` abre la ventana de progreso para `whisper` y `sam_track`. Solo se admite uno de estos análisis a la vez. Prometheus pausa el transporte y bloquea las órdenes de edición durante el análisis. El usuario puede cancelarlo en la ventana y MCP puede consultar su `job_id` o cancelar con `operation: "cancel"`. Espera un estado final antes de editar o iniciar otro análisis. Las consultas de estado, catálogo e inspección siguen disponibles.
 
@@ -38,7 +38,7 @@ El servidor abre el canal local antes de ofrecer la recuperación. `get_state` i
 
 ## Liberar y recuperar descargas web
 
-En Prometheus 3.58, `editor_runtime/web_storage_review` revisa las descargas del proyecto guardado. Devuelve `plan_id`, `eligible_bytes`, rutas, tamaño, `entry_id` y estado de cada archivo. La revisión se comparte conceptualmente con Almacenamiento → Descargas web y se pagina con `offset` y `limit`. Consultar el estado no elimina archivos.
+En Prometheus 4, `editor_runtime/web_storage_review` revisa las descargas del proyecto guardado. Devuelve `plan_id`, `eligible_bytes`, rutas, tamaño, `entry_id` y estado de cada archivo. La revisión se comparte conceptualmente con Almacenamiento → Descargas web y se pagina con `offset` y `limit`. Consultar el estado no elimina archivos.
 
 - `eligible` permite incluir el archivo en `web_storage_release`. Indica `plan_id` y los `entry_ids` revisados. Si hay ediciones pendientes, el proyecto se guarda antes de eliminar los archivos. Los medios importados, externos o vinculados a otro proyecto o trabajo se protegen.
 - `unverified` identifica una descarga antigua. `web_storage_verify` compara el origen con el archivo local. Los enlaces directos se verifican mientras se reciben, sin ocupar otra copia en disco. El verificador de otros servicios requiere espacio para una descarga temporal. Solo se habilita la limpieza después de verificar los bytes. Vuelve a pedir la revisión tras verificar.

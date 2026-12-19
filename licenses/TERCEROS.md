@@ -1,4 +1,4 @@
-# Componentes de terceros de Prometheus 3.24.0
+# Componentes de terceros de Prometheus 4 (4.0.0)
 
 Prometheus usa GPL-3.0-or-later. Cada dependencia conserva sus condiciones, titulares y avisos originales; la licencia del editor no sustituye las de los componentes.
 

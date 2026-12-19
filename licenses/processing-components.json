@@ -1,5 +1,5 @@
 {
-  "version": "3.22.2",
+  "version": "4.0.0",
   "source": "AMD APU 3.21.2 USB portable; runtime components retained unchanged",
   "components": [
     {
@@ -977,5 +977,6 @@
       "path": "Runtime/sam2/onnx/vision_encoder.onnx_data",
       "sha256": "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456"
     }
-  ]
+  ],
+  "inventory_origin_version": "3.22.2"
 }

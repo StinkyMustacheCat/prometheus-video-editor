@@ -1,6 +1,6 @@
 # Cambios
 
-## 4.0.0-rc.1
+## 4.0.0 — Prometheus 4
 
 - Reproducción: se evita repetir búsquedas de MediaEngine mientras la anterior sigue pendiente. En el perfil NVIDIA, el lector de respaldo recupera las fuentes de alta frecuencia que dejan de entregar imágenes tras una búsqueda.
 - Composición y memoria: se selecciona automáticamente el conjunto de optimizaciones de reutilización, presupuesto y liberación de recursos verificado en una GPU NVIDIA dedicada con memoria y CPU suficientes. Se conserva el perfil AMD UMA y los ajustes explícitos.

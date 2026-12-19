@@ -1,15 +1,11 @@
-# Instalación y componentes
+# Instalación y uso de Prometheus 4
 
-1. Descarga y ejecuta `Prometheus-3.24.0-Setup.exe` desde la [versión de GitHub](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/v3.24.0). Elige la carpeta de instalación.
-2. Mantén la conexión durante la descarga de SAM, Whisper y yt-dlp. Las versiones y sumas de esos componentes están fijadas en el instalador. Si la conexión falla, puedes volver a intentar en la misma ubicación para reutilizar las descargas verificadas.
-3. Abre Prometheus desde el menú Inicio. La carpeta `CodigoFuente` de la instalación conserva el código comprimido y su commit. Los modelos de SAM y Whisper se usan localmente después de instalar.
-4. Consulta **Ajustes → Procesamiento** para comprobar los adaptadores y la ruta de cada función. Mantén actualizado el controlador del fabricante correspondiente. No se instala un controlador desde este paquete.
-5. En un Windows recién instalado, CEF y algunas bibliotecas de IA pueden necesitar Microsoft Visual C++ Redistributable x64. Se incluye el instalador original firmado en `Prerequisitos/vc_redist.x64.exe`; ejecútalo si falta ese componente. Durante la preparación no se instaló ni modificó el runtime del sistema.
+1. Descarga todas las partes numeradas `Prometheus-4-Portable.zip.001`, `.002` y sucesivas, junto con `Reconstruir-Portable.ps1` y el manifiesto de partes. Mantén los archivos en una misma carpeta.
+2. Ejecuta `Reconstruir-Portable.ps1` con PowerShell. El script comprueba el tamaño y SHA-256 de cada parte, reconstruye un ZIP único y verifica su huella. Extrae la carpeta `Prometheus-4`.
+3. Ejecuta `Abrir Prometheus 4.cmd` en la raíz extraída. La primera ejecución puede tardar mientras inicializa componentes locales. También puedes usar `Prometheus.Client.exe`.
+4. Si Windows requiere Visual C++ Redistributable x64, usa `Prerequisitos/vc_redist.x64.exe`, incluido con su firma original de Microsoft. La instalación de ese prerrequisito es opcional según el equipo.
+5. Consulta Ajustes → Procesamiento y prueba el monitor con los medios reales del proyecto. Los runtimes y modelos están incluidos para las funciones locales. Las descargas web requieren conexión y permisos sobre el contenido.
 
-Se necesita espacio para el programa extraído, las descargas durante la instalación y las cachés de trabajo. El instalador comprueba el espacio antes de comenzar y quita sus descargas temporales cuando termina correctamente.
+El paquete es autocontenido respecto a .NET 10.0.15 y requiere Windows x64, servicios multimedia y soporte Direct3D 11. Se recomienda una unidad SSD con al menos 30 GB libres si conservas a la vez las partes, el ZIP reconstruido y el portable extraído. El editor necesita espacio adicional para sus cachés y medios de trabajo.
 
-El programa incluye .NET 10.0.15 y requiere los servicios gráficos y multimedia de Windows. La carpeta debe permitir escritura. Algunas cachés y recursos se guardan en `Prometheus` en la raíz del disco de la aplicación. Los ajustes de interfaz se guardan en los datos locales del usuario. [Alcance y limitaciones](LIMITACIONES.md)
-
-No sobrescribas tu proyecto ni elimines sus carpetas de assets para actualizar. Conserva una copia de los proyectos antes de abrirlos con una versión nueva.
-
-No hay cookies, sesiones web ni cuentas preconfiguradas. Las cookies son opcionales y se configuran en Ajustes → Descargas web. Los vídeos restringidos pueden requerir una cuenta autorizada; no se ofrece una autenticación universal del navegador.
+El lanzador utiliza un perfil propio de esta extraída carpeta. Para actualizar, conserva una copia de proyectos y medios antes de abrirlos con Prometheus 4. La entrega contiene el código y los avisos mediante los archivos de fuentes publicados junto al portable. [Guía](GUIA_PROMETHEUS_4.md) · [Licencias](../licenses/TERCEROS.md) · [MCP](MCP.md)

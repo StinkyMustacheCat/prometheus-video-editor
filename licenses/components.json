@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "release": "3.22.2",
+  "release": "4.0.0",
   "components": [
     {
       "ecosystem": "NuGet",
@@ -5643,5 +5643,6 @@
       "role": "self-contained-runtime / SDK implicit download"
     }
   ],
-  "native_inventory": "native-components.json"
+  "native_inventory": "native-components.json",
+  "inventory_origin_version": "3.22.2"
 }

@@ -1,8 +1,7 @@
-# Publicación de Prometheus 3.24.0
+# Publicación de Prometheus 4 (4.0.0)
 
-La rama `release/3.24.0` y las etiquetas `v3.24.0` y `runtime-v3.24.0` apuntan al mismo commit. La compilación se distribuye como preliminar. La prueba de esta versión en 7320U, 5300U y equipos híbridos continúa pendiente.
+El conjunto de entrega contiene un ZIP64 portable dividido por bytes en partes numeradas, su manifiesto y la herramienta de reconstrucción. Todas las partes pertenecen al mismo archivo. Cada parte tiene un máximo de 1.950.000.000 bytes, por debajo del límite de 2 GiB de GitHub Releases. [Documentación de GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
 
-1. Publica primero [los componentes de instalación](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/runtime-v3.24.0). Adjunta los paquetes `.tar.gz` fijados en el inventario del instalador, los dos ZIP de fuentes de terceros, su manifiesto y sus sumas. yt-dlp se descarga directamente de su proveedor en GitHub.
-2. Verifica tamaños y SHA-256 remotos y prueba el instalador completo en una ubicación limpia. Publica después [Prometheus 3.24.0](https://github.com/StinkyMustacheCat/prometheus-video-editor/releases/tag/v3.24.0) con `Prometheus-3.24.0-Setup.exe`, su manifiesto y sus sumas.
+Publica el conjunto completo de la carpeta `Publicar`, con las partes del portable, el script de reconstrucción, las sumas, el archivo de código de Prometheus 4 y los ZIP de fuentes de terceros. Conserva los nombres de las partes y de las fuentes históricas. Añade el informe de validación y las notas de versión de la entrega. Después de cargar los archivos, comprueba nuevamente las sumas descargadas y reconstruye el ZIP desde una carpeta limpia.
 
-El código de Prometheus y el del instalador quedan en el repositorio. El EXE incluye también una copia comprimida del árbol del commit. Los avisos se instalan junto al producto y las fuentes correspondientes de terceros se ofrecen junto a las dependencias. [Procedencia y fuentes](FUENTES_TERCEROS.md) · [Manifiesto de componentes](../tools/Installer/RuntimeLock.json)
+El instalador WinForms de 3.24.0 tiene un procedimiento histórico y un conjunto fijado de dependencias. La entrega actual es el portable de Prometheus 4. La matriz de hardware indica las pruebas físicas realizadas en cada revisión. [Fuentes y procedencia](FUENTES_TERCEROS.md) · [Licencias](../licenses/TERCEROS.md) · [Alcance](LIMITACIONES.md)
