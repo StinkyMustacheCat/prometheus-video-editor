@@ -1,5 +1,5 @@
 {
-  "version": "4.0.0-beta.1",
+  "version": "4.0.0-rc.1",
   "release_track": "prerelease",
   "source_repository_prepared": true,
   "public_binary_release_ready": false,
@@ -8,10 +8,10 @@
   "self_contained_runtime": "10.0.15",
   "asset_limit_bytes_exclusive": 2147483648,
   "binary_release_receipt": "Use the local verification report and file manifest for this candidate.",
-  "tested_hardware": "Ryzen 3 7320U, Radeon 610M, 8 GB, Windows x64",
-  "hardware_pending_for_stable": ["NVIDIA validation of this candidate", "Ryzen 5300U", "hybrid GPU"],
+  "tested_hardware": "AMD Ryzen 3 7320U / Radeon 610M / 8 GiB (beta O6); AMD Ryzen 9 3900 / NVIDIA RTX 3060 12 GiB / 32 GiB (RC1 candidate), Windows x64",
+  "hardware_pending_for_stable": ["Physical retest of the final merged RC1 on Ryzen 7320U", "Ryzen 5300U", "hybrid GPU"],
   "distribution_requirements": [
-    "Validate the candidate on the second PC and reconcile the NVIDIA branch.",
+    "Complete local candidate verification and archive its evidence.",
     "Prepare pinned runtime payloads and matching third-party sources.",
     "Validate a complete installer download and publish release checksums alongside assets."
   ]

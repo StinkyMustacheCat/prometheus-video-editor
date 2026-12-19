@@ -1,5 +1,11 @@
 # Cambios
 
+## 4.0.0-rc.1
+
+- Reproducción: se evita repetir búsquedas de MediaEngine mientras la anterior sigue pendiente. En el perfil NVIDIA, el lector de respaldo recupera las fuentes de alta frecuencia que dejan de entregar imágenes tras una búsqueda.
+- Composición y memoria: se selecciona automáticamente el conjunto de optimizaciones de reutilización, presupuesto y liberación de recursos verificado en una GPU NVIDIA dedicada con memoria y CPU suficientes. Se conserva el perfil AMD UMA y los ajustes explícitos.
+- Se han validado los codificadores H.264 y HEVC en el hardware NVIDIA, la recuperación de exportaciones y SAM/Whisper con CUDA en el equipo de referencia.
+
 ## 3.53.0
 
 - Ajustes incluye Almacenamiento y limpieza. Muestra tamaños del proyecto, medios externos, recursos, cachés y espacio libre por unidad.
