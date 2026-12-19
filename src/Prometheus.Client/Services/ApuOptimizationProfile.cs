@@ -48,7 +48,7 @@ internal static class ApuOptimizationProfile
             }
 
             foreach (var flag in Flags)
-                if (Environment.GetEnvironmentVariable(flag) == null)
+                if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(flag)))
                     Environment.SetEnvironmentVariable(flag, "1");
 
             _applied = true;
@@ -65,6 +65,6 @@ internal static class ApuOptimizationProfile
     {
         applied = _applied,
         reason = _reason,
-        flags = Flags.ToDictionary(flag => flag, flag => Environment.GetEnvironmentVariable(flag) ?? "0")
+        flags = Flags.ToDictionary(flag => flag, flag => Environment.GetEnvironmentVariable(flag) == "1" ? "1" : "0")
     };
 }
