@@ -141,6 +141,8 @@ internal sealed class McpMediaWorkService(ProjectController controller)
             job.Work = controller.AnalysisWork.Begin("Transcripción Whisper", clip, "Preparando el audio…");
         else if (kind == "sam_track")
             job.Work = controller.AnalysisWork.Begin("Seguimiento SAM", clip, "Preparando el vídeo…");
+        else if (kind == "sam_seed")
+            job.Work = controller.AnalysisWork.Begin("Selección SAM", clip, "Preparando el fotograma…", showDialog: false);
         return Register(job, run);
     }
 
@@ -162,7 +164,12 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         {
             await using (job.Work)
             {
-                try { job.Result = await action(); job.Work?.Complete(); }
+                try
+                {
+                    if (job.Work != null) await job.Work.WaitForPreparationAsync();
+                    job.Result = await action();
+                    job.Work?.Complete();
+                }
                 catch (Exception error) { job.Work?.Fail(error); throw; }
             }
             job.Progress = 1;
@@ -276,7 +283,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         var fps = project.Sequences.Single(sequence => sequence.Id == job.SequenceId).Fps.Seconds;
         return async () =>
         {
-            var token = job.Cancellation.Token;
+            var token = job.Token;
             var frame = await Task.Run(() =>
             {
                 using var gpu = new GpuVideoSurface(job.Path, still: still, initialSeconds: sourceTime, exactDecode: !still);
@@ -286,6 +293,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
             }, token);
             job.Stage = "segmenting";
             job.Progress = 0.15;
+            job.Work?.Report("segmenting", "Calculando máscara SAM…", job.Progress);
             await using var worker = new Sam2Bridge();
             await worker.PrepareAsync(frame.Width, frame.Height, frame.Bgra, token);
             var mask = await worker.PredictAsync(points.Select(point => (

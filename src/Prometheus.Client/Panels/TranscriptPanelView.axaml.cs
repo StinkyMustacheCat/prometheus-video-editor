@@ -303,6 +303,7 @@ public partial class TranscriptPanelView : UserControl
                 throw new InvalidOperationException("El motor Whisper local no está disponible.");
             var stream = LocalMediaService.AudioOrdinal(asset, audio, path);
             var work = session = controller.AnalysisWork.Begin("Transcripción Whisper", audio, "Preparando el audio…");
+            await work.WaitForPreparationAsync();
             var result = await WhisperTranscriptionService.TranscribeAsync(path, audio,
                 "Whisper · " + asset.Name, work.Token, work, stream);
             work.Token.ThrowIfCancellationRequested();

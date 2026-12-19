@@ -151,6 +151,7 @@ public partial class MonitorPanelView : UserControl
         {
             _attached = true;
             if (_strictPreviewCache || _reuseDrawingSurfaces) _idleCacheTimer.Start();
+            if (ProjectController.Instance is { } analysisController) analysisController.AnalysisWork.Changed += OnHeavyAnalysisChanged;
             PreviewUserSettings.Changed += SyncPreviewSettings;
             ChromaColorPicker.StateChanged += UpdateChromaPickState;
             UpdateChromaPickState();
@@ -164,6 +165,7 @@ public partial class MonitorPanelView : UserControl
         {
             _attached = false;
             _idleCacheTimer.Stop();
+            if (ProjectController.Instance is { } analysisController) analysisController.AnalysisWork.Changed -= OnHeavyAnalysisChanged;
             PreviewUserSettings.Changed -= SyncPreviewSettings;
             ResetDynamicPreview();
             CancelGizmoGesture();
@@ -494,6 +496,7 @@ public partial class MonitorPanelView : UserControl
         {
             if (_layerProjectId != project?.Id)
             {
+                if (_layerProjectId != null) StopSamSelection();
                 ReleaseNestedLayers();
                 _layerProjectId = project?.Id;
             }

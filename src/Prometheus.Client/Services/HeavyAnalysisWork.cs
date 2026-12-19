@@ -12,7 +12,7 @@ namespace Prometheus.Client.Services;
 // reservation are managed on the UI thread. Workers report progress independently.
 internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transport)
 {
-    internal const string BusyMessage = "Hay un análisis en curso. Espera a que termine o cancélalo en la ventana de progreso.";
+    internal const string BusyMessage = "Hay un análisis en curso. Espera a que termine o cancélalo antes de continuar.";
     internal Session? Active { get; private set; }
     internal event Action? Changed;
     private readonly List<Job> _recent = new();
@@ -70,7 +70,7 @@ internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transpor
         if (Active != null && Active != permitted) throw new InvalidOperationException(BusyMessage);
     }
 
-    internal Session Begin(string title, Clip clip, string initialStage)
+    internal Session Begin(string title, Clip clip, string initialStage, bool showDialog = true)
     {
         EnsureIdle();
         var session = new Session(this, title, clip.Id, initialStage);
@@ -78,8 +78,11 @@ internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transpor
         try
         {
             Changed?.Invoke();
-            transport.Pause();
-            session.Show(owner, title, clip);
+            if (showDialog)
+            {
+                transport.Pause();
+                session.Show(owner, title, clip);
+            }
             return session;
         }
         catch
@@ -101,6 +104,10 @@ internal sealed class HeavyAnalysisWork(Window owner, PlaybackTransport transpor
         private AnalysisProgressDialog? _dialog;
         private Task? _dialogClosed;
         private Task? _cancelling;
+        private Task _preparation = Task.CompletedTask;
+
+        internal void DeferStartUntil(Task release) => _preparation = Task.WhenAll(_preparation, release);
+        internal Task WaitForPreparationAsync() => _preparation.WaitAsync(Token);
 
         internal string Id { get; } = Guid.NewGuid().ToString("N");
         private string? _error;

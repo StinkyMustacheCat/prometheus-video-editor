@@ -242,11 +242,24 @@ public sealed class Sam2Bridge : IAsyncDisposable
         await _gate.WaitAsync();
         try
         {
-            _worker?.Dispose();
-            _worker = null;
-            _preparedFrame = null;
+            if (_worker is { } worker)
+            {
+                try
+                {
+                    // A worker may have started immediately before cancellation. Wait for its
+                    // native model allocations to be released before opening a replacement.
+                    ExternalProcess.Kill(worker);
+                    try { await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)); }
+                    catch (TimeoutException)
+                    {
+                        ExternalProcess.Kill(worker);
+                        await worker.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(2));
+                    }
+                }
+                finally { worker.Dispose(); _worker = null; }
+            }
         }
-        finally { _gate.Release(); }
+        finally { _preparedFrame = null; _gate.Release(); }
         // Queued callers still release the managed gate after observing cancellation.
     }
 }

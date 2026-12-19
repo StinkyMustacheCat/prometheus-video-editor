@@ -287,8 +287,22 @@ public sealed class Sam2VideoBridge : IDisposable
         KillWorker();
         lock (_gate)
         {
-            _worker?.Dispose();
-            _worker = null;
+            if (_worker is { } worker)
+            {
+                try
+                {
+                    KillWorker();
+                    if (!worker.WaitForExit(5000))
+                    {
+                        KillWorker();
+                        if (!worker.WaitForExit(2000))
+                            Trace.TraceWarning("SAM video worker did not exit after cancellation.");
+                    }
+                }
+                catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+                { Trace.TraceWarning("SAM video worker retirement: {0}", error.Message); }
+                finally { worker.Dispose(); _worker = null; }
+            }
         }
     }
 }

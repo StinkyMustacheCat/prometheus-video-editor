@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -20,6 +21,7 @@ namespace Prometheus.Client.Panels;
 public partial class MonitorPanelView
 {
     private Sam2Bridge? _samBridge;
+    private Task _samRetirement = Task.CompletedTask;
     private CancellationTokenSource? _samDelay;
     private readonly SemaphoreSlim _samInteractionGate = new(1, 1);
     private WriteableBitmap? _samMaskBitmap;
@@ -56,22 +58,22 @@ public partial class MonitorPanelView
 
     private void OnSamToolChanged()
     {
-        ClearSamMaskOverlay();
-        CancelSamPreparation();
-        ++_samRequest;
         if (!SamToolEnabled || !_attached)
         {
+            StopSamSelection();
             if (_attached && ShapeToolEnabled) RefreshShapeOutline();
             return;
         }
+        ClearSamMaskOverlay();
+        CancelSamPreparation();
+        ++_samRequest;
         if (!Sam2Bridge.IsAvailable)
         {
             ProjectController.Instance!.SamToolEnabled = false;
             ProjectController.Instance.ReportStatus("No se encontró el motor local SAM 2.1");
             return;
         }
-        _samBridge ??= new Sam2Bridge();
-        _ = WarmSamAsync(_samBridge);
+        if (EnsureSamBridge() is { } bridge) _ = WarmSamAsync(bridge);
         ScheduleSamPreparation();
         ProjectController.Instance?.ReportStatus("SAM: clic selecciona · Mayús+clic añade · Alt+clic resta · clic derecho abre acciones");
     }
@@ -86,12 +88,34 @@ public partial class MonitorPanelView
 
     private async Task WarmSamAsync(Sam2Bridge bridge)
     {
-        try { await bridge.WarmupAsync(); }
+        try
+        {
+            await _samRetirement;
+            if (!ReferenceEquals(_samBridge, bridge) || !SamToolEnabled || !_attached ||
+                ProjectController.Instance?.AnalysisWork.Active != null) return;
+            await bridge.WarmupAsync();
+        }
         catch (Exception ex)
         {
-            if (_attached && SamToolEnabled)
+            if (_attached && SamToolEnabled && ReferenceEquals(_samBridge, bridge))
                 ProjectController.Instance?.ReportStatus("SAM: " + ex.Message);
         }
+    }
+
+    private Sam2Bridge? EnsureSamBridge()
+    {
+        if (!_attached || !SamToolEnabled || ProjectController.Instance?.AnalysisWork.Active != null || !Sam2Bridge.IsAvailable)
+            return null;
+        return _samBridge ??= new Sam2Bridge();
+    }
+
+    private void OnHeavyAnalysisChanged()
+    {
+        if (!_attached || ProjectController.Instance?.AnalysisWork.Active is not { } work) return;
+        CancelSamPreparation();
+        ++_samRequest;
+        ReleaseSamWorker();
+        work.DeferStartUntil(_samRetirement);
     }
 
     private (NestedRenderLayer Layer, GpuVideoSurface Gpu, string Key)? VisibleSamSource()
@@ -131,15 +155,18 @@ public partial class MonitorPanelView
             await Task.Delay(220, cancellation);
             if (request != _samRequest || cancellation.IsCancellationRequested) return;
             var source = VisibleSamSource();
-            if (source == null || _samBridge == null) return;
+            var bridge = EnsureSamBridge();
+            if (source == null || bridge == null) return;
+            await _samRetirement.WaitAsync(cancellation);
             await _samInteractionGate.WaitAsync(cancellation);
             try
             {
-                if (source.Value.Key == _samPreparedKey || cancellation.IsCancellationRequested) return;
+                if (source.Value.Key == _samPreparedKey || cancellation.IsCancellationRequested ||
+                    !ReferenceEquals(_samBridge, bridge)) return;
                 var frame = source.Value.Gpu.CaptureAnalysisFrame();
-                await _samBridge.PrepareAsync(frame.Width, frame.Height, frame.Bgra);
+                await bridge.PrepareAsync(frame.Width, frame.Height, frame.Bgra);
                 if (request != _samRequest || cancellation.IsCancellationRequested ||
-                    !SamToolEnabled) return;
+                    !SamToolEnabled || !ReferenceEquals(_samBridge, bridge)) return;
                 _samPreparedKey = source.Value.Key;
                 _samPreparedWidth = frame.Width;
                 _samPreparedHeight = frame.Height;
@@ -200,19 +227,23 @@ public partial class MonitorPanelView
     private async Task SelectSamMaskAsync(string key, double normalizedX, double normalizedY,
         PreviewRectangle rect, bool additive, bool negative)
     {
-        if (_samBridge == null) return;
+        var bridge = EnsureSamBridge();
+        if (bridge == null) return;
         try
         {
+            await _samRetirement;
             await _samInteractionGate.WaitAsync();
             try
             {
+                if (!ReferenceEquals(_samBridge, bridge) || !SamToolEnabled) return;
                 var source = VisibleSamSource();
                 if (source == null || source.Value.Key != key) return;
                 if (_samPreparedKey != key)
                 {
                     ProjectController.Instance?.ReportStatus("SAM: preparando el fotograma…");
                     var frame = source.Value.Gpu.CaptureAnalysisFrame();
-                    await _samBridge.PrepareAsync(frame.Width, frame.Height, frame.Bgra);
+                    await bridge.PrepareAsync(frame.Width, frame.Height, frame.Bgra);
+                    if (!ReferenceEquals(_samBridge, bridge) || !SamToolEnabled || VisibleSamSource()?.Key != key) return;
                     _samPreparedKey = key;
                     _samPreparedWidth = frame.Width;
                     _samPreparedHeight = frame.Height;
@@ -240,12 +271,15 @@ public partial class MonitorPanelView
                         region.Y * _samPreparedHeight, true) }
                         .Concat(region.NegativePoints.Select(p =>
                             (p.X * _samPreparedWidth, p.Y * _samPreparedHeight, false))).ToArray();
-                    region.Mask = await _samBridge.PredictAsync(prompts);
+                    var updated = await bridge.PredictAsync(prompts);
+                    if (!ReferenceEquals(_samBridge, bridge) || !SamToolEnabled || VisibleSamSource()?.Key != key) return;
+                    region.Mask = updated;
                 }
                 else
                 {
-                    mask = await _samBridge.PredictAsync([
+                    mask = await bridge.PredictAsync([
                         (normalizedX * _samPreparedWidth, normalizedY * _samPreparedHeight, true)]);
+                    if (!ReferenceEquals(_samBridge, bridge) || !SamToolEnabled || VisibleSamSource()?.Key != key) return;
                     _samRegions.Add(new SamSelectionRegion(normalizedX, normalizedY, mask));
                 }
                 var union = new byte[checked(_samPreparedWidth * _samPreparedHeight)];
@@ -262,7 +296,11 @@ public partial class MonitorPanelView
             }
             finally { _samInteractionGate.Release(); }
         }
-        catch (Exception ex) { ProjectController.Instance?.ReportStatus("SAM: " + ex.Message); }
+        catch (Exception ex)
+        {
+            if (ReferenceEquals(_samBridge, bridge) && SamToolEnabled)
+                ProjectController.Instance?.ReportStatus("SAM: " + ex.Message);
+        }
     }
 
     private void ShowSamMask(Sam2MaskFrame mask, PreviewRectangle rect, string key,
@@ -537,6 +575,7 @@ public partial class MonitorPanelView
         {
             var work = session = controller.AnalysisWork.Begin("Seguimiento SAM", clip, "Preparando el vídeo…");
             CancelSamPreparation();
+            await work.WaitForPreparationAsync();
             var (track, repairing) = await Task.Run(() =>
             {
                 var snapshot = ProjectStore.Clone(sourceProject);
@@ -670,10 +709,25 @@ public partial class MonitorPanelView
         CancelSamPreparation();
         ++_samRequest;
         ClearSamMaskOverlay();
+        ReleaseSamWorker();
+    }
+
+    private void ReleaseSamWorker()
+    {
         var bridge = _samBridge;
         _samBridge = null;
         _samPreparedKey = null;
         _samPreparedWidth = _samPreparedHeight = 0;
-        if (bridge != null) _ = bridge.DisposeAsync();
+        if (bridge != null)
+        {
+            var retirement = RetireBridgeAsync(bridge);
+            _samRetirement = _samRetirement.IsCompletedSuccessfully ? retirement : Task.WhenAll(_samRetirement, retirement);
+        }
+    }
+
+    private static async Task RetireBridgeAsync(Sam2Bridge bridge)
+    {
+        try { await bridge.DisposeAsync(); }
+        catch (Exception error) { Trace.TraceWarning("SAM worker retirement: {0}", error.Message); }
     }
 }

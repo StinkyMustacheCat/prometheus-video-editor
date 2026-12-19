@@ -58,8 +58,10 @@ class PackedFrames:
         rgb = np.ascontiguousarray(bgra[:, :, [2, 1, 0]])
         image = torch.from_numpy(rgb).to(self.device).permute(2, 0, 1)[None].float()
         image = functional.interpolate(image, size=(self.image_size, self.image_size),
-                                       mode="bilinear", align_corners=False)[0] / 255.0
-        return (image - self.mean) / self.std
+                                       mode="bilinear", align_corners=False)[0]
+        image.div_(255.0)
+        image.sub_(self.mean)
+        return image.div_(self.std)
 
 
 @contextmanager
