@@ -83,19 +83,57 @@ public sealed class GpuGroupSurface : IDisposable
         public void Dispose() { Mutex.Dispose(); View.Dispose(); Texture.Dispose(); }
     }
 
+    private sealed class GroupTexture : IDisposable
+    {
+        public ID3D11Texture2D Texture { get; }
+        public ID3D11RenderTargetView Target { get; }
+        public ID3D11ShaderResourceView View { get; }
+
+        public GroupTexture(ID3D11Device device, int width, int height)
+        {
+            Texture = device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm,
+                (uint)width, (uint)height, 1, 1, BindFlags.RenderTarget | BindFlags.ShaderResource));
+            try
+            {
+                Target = device.CreateRenderTargetView(Texture);
+                try { View = device.CreateShaderResourceView(Texture); }
+                catch { Target.Dispose(); throw; }
+            }
+            catch { Texture.Dispose(); throw; }
+        }
+
+        public void Dispose() { View.Dispose(); Target.Dispose(); Texture.Dispose(); }
+    }
+
     private sealed class GroupTargets : IDisposable
     {
-        public required ID3D11Texture2D Raw { get; init; }
-        public required ID3D11RenderTargetView RawTarget { get; init; }
-        public required ID3D11ShaderResourceView RawView { get; init; }
-        public required ID3D11Texture2D Processed { get; init; }
-        public required ID3D11RenderTargetView ProcessedTarget { get; init; }
-        public required ID3D11ShaderResourceView ProcessedView { get; init; }
-        public void Dispose()
+        private readonly ID3D11Device _device;
+        private readonly int _width;
+        private readonly int _height;
+        private readonly GroupTexture _raw;
+        private GroupTexture? _processed;
+
+        public GroupTargets(ID3D11Device device, int width, int height, bool allocateProcessed)
         {
-            RawView.Dispose(); RawTarget.Dispose(); Raw.Dispose();
-            ProcessedView.Dispose(); ProcessedTarget.Dispose(); Processed.Dispose();
+            _device = device;
+            _width = width;
+            _height = height;
+            _raw = new GroupTexture(device, width, height);
+            try { if (allocateProcessed) _processed = new GroupTexture(device, width, height); }
+            catch { _raw.Dispose(); throw; }
         }
+
+        // Neutral groups only need the raw image. Transitions and effect passes
+        // allocate the second texture the first time it is actually accessed.
+        private GroupTexture ProcessedTexture => _processed ??= new GroupTexture(_device, _width, _height);
+        public ID3D11Texture2D Raw => _raw.Texture;
+        public ID3D11RenderTargetView RawTarget => _raw.Target;
+        public ID3D11ShaderResourceView RawView => _raw.View;
+        public ID3D11Texture2D Processed => ProcessedTexture.Texture;
+        public ID3D11RenderTargetView ProcessedTarget => ProcessedTexture.Target;
+        public ID3D11ShaderResourceView ProcessedView => ProcessedTexture.View;
+        public int TextureCount => _processed == null ? 1 : 2;
+        public void Dispose() { _processed?.Dispose(); _raw.Dispose(); }
     }
 
     private readonly ID3D11Device _device;
@@ -131,10 +169,12 @@ public sealed class GpuGroupSurface : IDisposable
     private readonly Dictionary<string, GroupTargets> _groups = new();
     private readonly bool _reuseGroupTargetsByDepth;
     private readonly bool _skipNeutralGroupEffect;
+    private readonly bool _lazyGroupTextures;
     private GroupTargets? _spareGroup;
     internal bool AllowSpareGroup { get; set; }
     internal int ReusedGroupTargets { get; private set; }
     internal int GroupTargetCount => _groups.Count + (_spareGroup == null ? 0 : 1);
+    internal int GroupTextureCount => _groups.Values.Sum(group => group.TextureCount) + (_spareGroup?.TextureCount ?? 0);
     private ICompositionImportedGpuImage? _imported;
     private CompositionDrawingSurface? _drawingSurface;
     private Compositor? _compositor;
@@ -174,7 +214,7 @@ public sealed class GpuGroupSurface : IDisposable
 
     public GpuGroupSurface(int width, int height) : this(width, height, observeAdapter: true) { }
 
-    internal GpuGroupSurface(int width, int height, bool observeAdapter, bool? reuseGroupTargetsByDepth = null, bool? skipNeutralGroupEffect = null)
+    internal GpuGroupSurface(int width, int height, bool observeAdapter, bool? reuseGroupTargetsByDepth = null, bool? skipNeutralGroupEffect = null, bool? lazyGroupTextures = null)
     {
         Width = Math.Max(1, width);
         Height = Math.Max(1, height);
@@ -182,6 +222,8 @@ public sealed class GpuGroupSurface : IDisposable
             Environment.GetEnvironmentVariable("PROMETHEUS_O2_GROUP_TARGET_REUSE") == "1";
         _skipNeutralGroupEffect = skipNeutralGroupEffect ??
             Environment.GetEnvironmentVariable("PROMETHEUS_O2_SKIP_NEUTRAL_GROUP_EFFECT") == "1";
+        _lazyGroupTextures = lazyGroupTextures ??
+            Environment.GetEnvironmentVariable("PROMETHEUS_O3_LAZY_GROUP_TEXTURES") == "1";
         D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
             out _device, out _, out _context).CheckError();
@@ -490,18 +532,7 @@ public sealed class GpuGroupSurface : IDisposable
             ReusedGroupTargets++;
             return spare;
         }
-        ID3D11Texture2D Texture() => _device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm,
-            (uint)Width, (uint)Height, 1, 1, BindFlags.RenderTarget | BindFlags.ShaderResource));
-        var raw = Texture(); var processed = Texture();
-        var group = new GroupTargets
-        {
-            Raw = raw,
-            RawTarget = _device.CreateRenderTargetView(raw),
-            RawView = _device.CreateShaderResourceView(raw),
-            Processed = processed,
-            ProcessedTarget = _device.CreateRenderTargetView(processed),
-            ProcessedView = _device.CreateShaderResourceView(processed)
-        };
+        var group = new GroupTargets(_device, Width, Height, allocateProcessed: !_lazyGroupTextures);
         _groups.Add(id, group);
         return group;
     }

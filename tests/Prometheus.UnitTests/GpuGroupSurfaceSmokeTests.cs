@@ -22,9 +22,11 @@ public class GpuGroupSurfaceSmokeTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SequentialSiblingGroupsReuseDepthTargetsWithoutChangingPixels(bool skipNeutralGroupEffect)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void SequentialSiblingGroupsReuseDepthTargetsWithoutChangingPixels(bool skipNeutralGroupEffect, bool lazyGroupTextures)
     {
         if (!OperatingSystem.IsWindows()) return;
         const int width = 64, height = 36;
@@ -37,8 +39,8 @@ public class GpuGroupSurfaceSmokeTests
         using (var second = MakeTexture(new Color4(.06f, .35f, .2f, .5f)))
         using (var firstResource = first.QueryInterface<IDXGIResource>())
         using (var secondResource = second.QueryInterface<IDXGIResource>())
-        using (var control = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: false, skipNeutralGroupEffect: false))
-        using (var candidate = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: true, skipNeutralGroupEffect: skipNeutralGroupEffect))
+        using (var control = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: false, skipNeutralGroupEffect: false, lazyGroupTextures: false))
+        using (var candidate = new GpuGroupSurface(width, height, observeAdapter: false, reuseGroupTargetsByDepth: true, skipNeutralGroupEffect: skipNeutralGroupEffect, lazyGroupTextures: lazyGroupTextures))
         {
             var track = new Track { Kind = "video" };
             NestedRenderNode Leaf(string id, double opacity)
@@ -54,11 +56,23 @@ public class GpuGroupSurfaceSmokeTests
             }
             var nodes = new[]
             {
-                Group("outer-a", [Group("a1", [Leaf("first-a", .8)]), Group("a2", [Leaf("second-a", .6)], true)]),
-                Group("outer-b", [Group("b1", [Leaf("second-b", .7)]), Group("b2", [Leaf("first-b", .9)])], true)
+                Group("outer-a", [Group("a1", [Leaf("first-a", .8)]), Group("a2", [Leaf("second-a", .6)])]),
+                Group("outer-b", [Group("b1", [Leaf("second-b", .7)]), Group("b2", [Leaf("first-b", .9)])])
             };
             GpuFrameReference? Source(string id) => new(id.StartsWith("first", StringComparison.Ordinal)
                 ? firstResource.SharedHandle : secondResource.SharedHandle, width, height, 0, 1, true);
+            // First compose only neutral groups, then enable effects at both depths.
+            control.RenderOffscreen(nodes, Source);
+            candidate.RenderOffscreen(nodes, Source);
+            var neutralExpected = new byte[width * height * 4];
+            var neutralActual = new byte[neutralExpected.Length];
+            control.CopyFrameBgra(neutralExpected);
+            candidate.CopyFrameBgra(neutralActual);
+            Assert.Equal(neutralExpected, neutralActual);
+            Assert.Equal(12, control.GroupTextureCount);
+            Assert.Equal(lazyGroupTextures && skipNeutralGroupEffect ? 2 : 4, candidate.GroupTextureCount);
+            MonochromeEffect.Set(nodes[0].Children[1].Clip, true);
+            MonochromeEffect.Set(nodes[1].Clip, true);
             foreach (var order in new[] { nodes, nodes.Reverse().ToArray(), nodes })
             {
                 control.RenderOffscreen(order, Source);
@@ -70,7 +84,11 @@ public class GpuGroupSurfaceSmokeTests
                 Assert.Equal(expected, actual);
                 Assert.Equal(6, control.GroupTargetCount);
                 Assert.Equal(2, candidate.GroupTargetCount);
+                Assert.Equal(4, candidate.GroupTextureCount);
             }
+            candidate.RenderOffscreen([], Source);
+            Assert.Equal(0, candidate.GroupTargetCount);
+            Assert.Equal(0, candidate.GroupTextureCount);
         }
 
         ID3D11Texture2D MakeTexture(Color4 color)

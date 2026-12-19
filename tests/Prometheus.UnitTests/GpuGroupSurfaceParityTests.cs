@@ -36,9 +36,9 @@ public class GpuGroupSurfaceParityTests
         using (var second = MakeTexture(44))
         using (var firstResource = first.QueryInterface<IDXGIResource>())
         using (var secondResource = second.QueryInterface<IDXGIResource>())
-        using (var control = new GpuGroupSurface(width, height, false, false, false))
-        using (var reuse = new GpuGroupSurface(width, height, false, true, false))
-        using (var neutral = new GpuGroupSurface(width, height, false, true, true))
+        using (var control = new GpuGroupSurface(width, height, false, false, false, lazyGroupTextures: false))
+        using (var reuse = new GpuGroupSurface(width, height, false, true, false, lazyGroupTextures: false))
+        using (var neutral = new GpuGroupSurface(width, height, false, true, true, lazyGroupTextures: true))
         {
             var shape = new ShapeMask { Kind = "polygon", Points = [new(.173, .133), new(.811, .777), new(.221, .911)] };
             foreach (var surface in new[] { control, reuse, neutral })
