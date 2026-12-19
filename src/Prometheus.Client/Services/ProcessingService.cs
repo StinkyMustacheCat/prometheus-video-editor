@@ -254,7 +254,11 @@ internal static class ProcessingService
         foreach (var path in new[] { Path.Combine(RuntimeDependencies.SamRoot, "sam2.1_hiera_small.pt"),
             Path.Combine(RuntimeDependencies.SamRoot, "onnx", "vision_encoder.onnx"),
             Path.Combine(RuntimeDependencies.WhisperRoot, "model", "model.bin"),
-            Path.Combine(AppContext.BaseDirectory, "Runtime", "processing_runtime.py") })
+            Path.Combine(AppContext.BaseDirectory, "Runtime", "processing_runtime.py"),
+            Path.Combine(AppContext.BaseDirectory, "Runtime", "sam2_bridge.py"),
+            Path.Combine(AppContext.BaseDirectory, "Runtime", "sam2_onnx.py"),
+            Path.Combine(AppContext.BaseDirectory, "Runtime", "sam2_track.py"),
+            Path.Combine(AppContext.BaseDirectory, "Runtime", "whisper_bridge.py") })
         {
             var file = new FileInfo(path);
             text += "|" + path + ":" + (file.Exists ? file.Length + ":" + file.LastWriteTimeUtc.Ticks : "missing");
@@ -284,6 +288,7 @@ internal static class ProcessingService
         return new {
             version = typeof(ProcessingService).Assembly.GetName().Version?.ToString(3),
             hardware,
+            optimization_profile = HardwareOptimizationProfile.Describe(),
             installed_components = Installed(),
             external_overrides = new[] { "PROMETHEUS_SAM2_BACKEND", "PROMETHEUS_SAM2_TRACK_BACKEND", "PROMETHEUS_WHISPER_BACKEND",
                 "PROMETHEUS_EXPORT_BACKEND", "PROMETHEUS_CPU_THREADS", "PROMETHEUS_SAM2_SCRIPT", "PROMETHEUS_SAM2_TRACK_SCRIPT",

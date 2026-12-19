@@ -1064,22 +1064,6 @@ public partial class TimelineCanvasControl
         HorizontalOffsetSeconds = Math.Max(0, _playheadSeconds - width * 0.2 / _zoomPixelsPerSecond);
     }
 
-    public void RippleDeleteSelectedGap()
-    {
-        if (_selection.CurrentGap != null && _sequence != null)
-        {
-            var gap = _selection.CurrentGap;
-            _selection.Clear();
-
-            CommitRequested?.Invoke(p =>
-            {
-                CollisionEngine.RippleDeleteGap(p.ActiveSequence!, gap.TrackId, gap.StartSeconds, gap.EndSeconds);
-            }, "Cerrar espacio vacío (Ripple Delete Gap)");
-
-            InvalidateVisual();
-        }
-    }
-
     public void DeleteSelectedClips()
     {
         if (_selection.SelectedClipIds.Count > 0 && _sequence != null)

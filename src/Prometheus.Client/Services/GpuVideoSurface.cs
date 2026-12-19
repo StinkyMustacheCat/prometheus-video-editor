@@ -75,12 +75,22 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     private ICompositionImportedGpuImage? _imported;
     private CompositionDrawingSurface? _drawingSurface;
     private volatile bool _disposed;
+    private bool _memoryDiagnosticRegistered;
     private readonly object _gpuGate = new();
     private Task _pendingPresentation = Task.CompletedTask;
     private long _frameGeneration;
     private long _surfaceFrameGeneration;
     private double _presentedTime;
     private bool _wasPlaying;
+    private double _mediaEngineFrameTime = double.NaN;
+    private long _mediaEngineFrameVersion;
+    private double _decodedMediaEngineTime = double.NaN;
+    private long _decodedMediaEngineVersion;
+    private double _observedMediaEngineTime = double.NaN;
+    private readonly MediaEnginePollingPolicy _mediaEnginePolling = new();
+    private string? _nativeReaderFallback;
+    private bool _opaqueSoftwareReader;
+    private int _softwareSourceLongEdge;
     private BasicColorSettings _renderedColor = BasicColorSettings.Neutral;
     private ExposureSettings _renderedExposure = ExposureSettings.Neutral;
     private LevelsSettings _renderedLevels = LevelsSettings.Neutral;
@@ -113,6 +123,22 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal bool HasReusableMovAlpha => MovAlphaSourceLongEdge > 0;
     internal int MovAlphaSourceLongEdge { get; private set; }
     internal long SoftwareFrameVersion => _uploadedSoftwareFrame;
+    internal (double Seconds, long Version)? SoftwareFrame => _softwareReader is { } reader &&
+        double.IsFinite(reader.FrameTime) && _uploadedSoftwareFrame == reader.FrameVersion
+            ? (reader.FrameTime, _uploadedSoftwareFrame) : null;
+    internal const string NativeStallFallbackReason = "Native preview stalled at high frame rate";
+    internal string? NativeReaderFallback => _nativeReaderFallback;
+    internal bool UsesOpaqueSoftwareReader => _softwareReader != null && _opaqueSoftwareReader;
+    private bool CanReuseOpaqueSoftwarePreview => UsesOpaqueSoftwareReader &&
+        Math.Max(Width, Height) < _softwareSourceLongEdge &&
+        Environment.GetEnvironmentVariable("PROMETHEUS_O1_SOFTWARE_PLAYBACK") == "1";
+    internal (double Seconds, long Version)? MediaEngineFrame => _engine != null && double.IsFinite(_mediaEngineFrameTime)
+        ? (_mediaEngineFrameTime, _mediaEngineFrameVersion) : null;
+    internal bool ShouldPollMediaEngine => !_disposed && _engine != null && _wasPlaying && _mediaEnginePolling.Active;
+    internal bool HighRateNativePreview => !_disposed && _engine != null && _wasPlaying &&
+        _mediaEnginePolling.NominalFrameRate >= 50 && (long)_sourceWidth * _sourceHeight > 1920 * 1080;
+    internal bool HighRateNativeStalled => ShouldPollMediaEngine && _mediaEnginePolling.SustainedStall && HighRateNativePreview;
+    internal void ConfigureMediaEnginePolling(double framesPerSecond) => _mediaEnginePolling.SetFrameRate(framesPerSecond);
     internal long PreviewCacheBytes => PreviewCacheBudget.VideoBytes(Width, Height, _sourceWidth, _sourceHeight,
         _softwareReader != null);
     public IntPtr SharedHandle { get; private set; }
@@ -141,6 +167,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         if (_disposed || _engine == null) return;
         _engine.Pause();
         _wasPlaying = false;
+        _mediaEnginePolling.Reset();
         if (_frameGeneration == 0) _pendingSeekSeconds = double.NaN;
     }
 
@@ -148,12 +175,17 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     {
         lock (_gpuGate)
         {
-            if (_disposed || _softwareReader != null && !HasReusableMovAlpha) return false;
+            if (_disposed || (_softwareReader != null && !HasReusableMovAlpha && !CanReuseOpaqueSoftwarePreview)) return false;
             PauseForWarmup();
+            if (CanReuseOpaqueSoftwarePreview) _softwareReader!.ResetForReuse();
             if (_engine != null)
             {
                 _pendingSeekSeconds = double.NaN;
                 _presentedTime = double.NegativeInfinity;
+                _mediaEngineFrameTime = double.NaN;
+                _decodedMediaEngineTime = double.NaN;
+                _decodedMediaEngineVersion = _mediaEngineFrameVersion;
+                _observedMediaEngineTime = double.NaN;
             }
             DetachDrawingSurface();
             return true;
@@ -162,10 +194,9 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
 
     private void DetachDrawingSurface()
     {
-        var imported = _imported as IDisposable;
+        var imported = _imported;
         _imported = null;
-        if (_pendingPresentation.IsCompleted) imported?.Dispose();
-        else _ = _pendingPresentation.ContinueWith(_ => imported?.Dispose(), TaskScheduler.Default);
+        CompositionImageLifetime.Release(imported, _pendingPresentation);
         _drawingSurface = null;
         _surfaceFrameGeneration = 0;
     }
@@ -254,10 +285,11 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             return saturate(mapped);
         }
         float4 PSMain(VertexOut input) : SV_Target {
-            if (input.uv.x < cropLeft || input.uv.x > 1.0 - cropRight ||
-                input.uv.y < cropTop || input.uv.y > 1.0 - cropBottom)
+            float2 contentUv = input.uv + geometryPadding.yz;
+            if (contentUv.x < cropLeft || contentUv.x > 1.0 - cropRight ||
+                contentUv.y < cropTop || contentUv.y > 1.0 - cropBottom)
                 return float4(0, 0, 0, 0);
-            float2 sampleUv = input.uv;
+            float2 sampleUv = contentUv;
             if (flipHorizontal > 0.5) sampleUv.x = 1.0 - sampleUv.x;
             if (flipVertical > 0.5) sampleUv.y = 1.0 - sampleUv.y;
             float2 originalUv = sampleUv;
@@ -268,13 +300,13 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             if (geometryPadding.x > 2.5) { sampleUv = float2(sampleUv.y, 1.0 - sampleUv.x); originalUv = float2(originalUv.y, 1.0 - originalUv.x); }
             else if (geometryPadding.x > 1.5) { sampleUv = 1.0 - sampleUv; originalUv = 1.0 - originalUv; }
             else if (geometryPadding.x > 0.5) { sampleUv = float2(1.0 - sampleUv.y, sampleUv.x); originalUv = float2(1.0 - originalUv.y, originalUv.x); }
-            float blurMask = MaskAt(10, input.uv);
+            float blurMask = MaskAt(10, contentUv);
             float4 pixel = lerp(originalTexture.Sample(sourceSampler, sampleUv),
                 sourceTexture.Sample(sourceSampler, sampleUv), blurMask);
             if (pixelBlock > 1.5 && maskFlags[2].y > 0.5) {
                 float4 originalPixel = lerp(originalTexture.Sample(sourceSampler, originalUv),
                     sourceTexture.Sample(sourceSampler, originalUv), blurMask);
-                pixel = lerp(originalPixel, pixel, MaskAt(9, input.uv));
+                pixel = lerp(originalPixel, pixel, MaskAt(9, contentUv));
             }
             float3 straight = pixel.a > 0.00001 ? pixel.rgb / pixel.a : float3(0, 0, 0);
             if (keyExtras2.y > 1.5) straight = MatchHlgPreview(straight);
@@ -298,48 +330,48 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             rgb = (straight - 0.5) * contrast + 0.5 + brightness;
             float luminance = dot(rgb, float3(0.2126, 0.7152, 0.0722));
             rgb = luminance.xxx + (rgb - luminance.xxx) * saturation;
-            rgb = lerp(before, rgb, MaskAt(0, input.uv));
+            rgb = lerp(before, rgb, MaskAt(0, contentUv));
             before = rgb;
             rgb = rgb * exp2(exposureStops) + exposureBlack;
-            rgb = lerp(before, rgb, MaskAt(1, input.uv));
+            rgb = lerp(before, rgb, MaskAt(1, contentUv));
             before = rgb;
             rgb = pow(saturate((rgb - levelsBlack) / max(0.01, levelsWhite - levelsBlack)),
                 1.0 / max(0.1, levelsGamma));
-            rgb = lerp(before, rgb, MaskAt(2, input.uv));
+            rgb = lerp(before, rgb, MaskAt(2, contentUv));
             before = rgb;
             float warmth = clamp((6500.0 - temperature) / 5500.0, -1.0, 1.0);
             rgb *= float3(1.0 + warmth * 0.12 + tint * 0.04,
                           1.0 - abs(warmth) * 0.03 - tint * 0.06,
                           1.0 - warmth * 0.12 + tint * 0.04);
-            rgb = lerp(before, rgb, MaskAt(3, input.uv));
+            rgb = lerp(before, rgb, MaskAt(3, contentUv));
             before = rgb;
             float tonalLuma = dot(saturate(rgb), float3(0.2126, 0.7152, 0.0722));
             rgb += shadows * 0.30 * (1.0 - tonalLuma) * (1.0 - tonalLuma);
             rgb += highlights * 0.30 * tonalLuma * tonalLuma;
-            rgb = lerp(before, rgb, MaskAt(4, input.uv));
+            rgb = lerp(before, rgb, MaskAt(4, contentUv));
             before = rgb;
             float angle = radians(hueDegrees);
             float3 axis = normalize(float3(1.0, 1.0, 1.0));
             rgb = rgb * cos(angle) + cross(axis, rgb) * sin(angle) +
                   axis * dot(axis, rgb) * (1.0 - cos(angle));
-            rgb = lerp(before, rgb, MaskAt(5, input.uv));
+            rgb = lerp(before, rgb, MaskAt(5, contentUv));
             before = rgb;
             float chroma = max(rgb.r, max(rgb.g, rgb.b)) - min(rgb.r, min(rgb.g, rgb.b));
             float finishLuma = dot(rgb, float3(0.2126, 0.7152, 0.0722));
             rgb = finishLuma.xxx + (rgb - finishLuma.xxx) *
                   max(0.0, 1.0 + vibrance * (1.0 - saturate(chroma)) * 0.5);
-            rgb = lerp(before, rgb, MaskAt(6, input.uv));
+            rgb = lerp(before, rgb, MaskAt(6, contentUv));
             before = rgb;
             if (monochrome > 0.5) {
                 float gray = dot(rgb, float3(0.2126, 0.7152, 0.0722));
                 rgb = gray.xxx;
             }
-            rgb = lerp(before, rgb, MaskAt(8, input.uv));
+            rgb = lerp(before, rgb, MaskAt(8, contentUv));
             before = rgb;
-            float2 edgeUv = (input.uv - 0.5) * 2.0;
+            float2 edgeUv = (contentUv - 0.5) * 2.0;
             float edge = smoothstep(0.35, 0.95, length(edgeUv) * 0.70710678);
             rgb *= 1.0 - vignette * edge;
-            rgb = lerp(before, rgb, MaskAt(7, input.uv));
+            rgb = lerp(before, rgb, MaskAt(7, contentUv));
             before = rgb;
             if (sharpenAmount > 0.001) {
                 float2 step = 1.0 / float2(max(1.0, geometryPadding.x > 0.5 ? sourceWidth : renderWidth),
@@ -351,28 +383,28 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 float3 average = neighbors.a > 0.00001 ? neighbors.rgb / neighbors.a : float3(0, 0, 0);
                 rgb += sharpenAmount * (straight - average);
             }
-            rgb = lerp(before, rgb, MaskAt(12, input.uv));
+            rgb = lerp(before, rgb, MaskAt(12, contentUv));
             if (keyEnabled > 0.5 && spillAmount > 0) {
                 float keyValue = dot(rgb, spillColor) / max(0.001, dot(spillColor, 1.0.xxx));
                 float otherValue = dot(rgb, 1.0.xxx - spillColor) /
                     max(0.001, dot(1.0.xxx - spillColor, 1.0.xxx));
                 rgb -= spillColor * max(0, keyValue - otherValue) * spillAmount *
-                    (1 - keyAlpha) * MaskAt(11, input.uv);
+                    (1 - keyAlpha) * MaskAt(11, contentUv);
             }
             before = rgb;
             if (lutEnabled > 0.5) rgb = LutSample(rgb);
-            rgb = lerp(before, rgb, MaskAt(14, input.uv));
-            keyAlpha = lerp(1.0, keyAlpha, MaskAt(11, input.uv));
+            rgb = lerp(before, rgb, MaskAt(14, contentUv));
+            keyAlpha = lerp(1.0, keyAlpha, MaskAt(11, contentUv));
             float samAlpha = keyExtras2.z > 0.5 ?
-                samMaskTexture.Sample(sourceSampler, input.uv).r : 1.0;
-            samAlpha *= MaskAt(15, input.uv);
+                samMaskTexture.Sample(sourceSampler, contentUv).r : 1.0;
+            samAlpha *= MaskAt(15, contentUv);
             float alpha = pixel.a * keyAlpha * samAlpha;
             float3 premul = saturate(rgb) * alpha;
             if (glowAmount > 0.001) {
                 float4 bloom = glowTexture.Sample(sourceSampler,
                     sampleUv);
                 bloom *= keyAlpha * samAlpha;
-                float effectiveGlow = glowAmount * MaskAt(13, input.uv);
+                float effectiveGlow = glowAmount * MaskAt(13, contentUv);
                 float outAlpha = saturate(alpha + bloom.a * effectiveGlow * (1 - alpha));
                 premul = min(saturate(premul + bloom.rgb * effectiveGlow), outAlpha.xxx);
                 alpha = outAlpha;
@@ -402,7 +434,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         new Vector4(sourceWidth, sourceHeight, (float)geometry.PixelBlock, geometry.FlipHorizontal ? 1 : 0),
         new Vector4(geometry.FlipVertical ? 1 : 0, (float)geometry.CropLeft,
             (float)geometry.CropTop, (float)geometry.CropRight),
-        new Vector4((float)geometry.CropBottom, displayRotation / 90, 0, 0),
+        new Vector4((float)geometry.CropBottom, displayRotation / 90,
+            (float)geometry.CropOffsetX, (float)geometry.CropOffsetY),
         new Vector4((float)filter.BlurRadius, (float)filter.KeyRed, (float)filter.KeyGreen, (float)filter.KeyBlue),
         new Vector4((float)filter.Tolerance, (float)filter.Softness, (float)filter.Spill,
             filter.ChromaEnabled ? 1 : 0),
@@ -432,7 +465,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     }
 
     public GpuVideoSurface(string path, bool still = false, int previewLongEdge = 0,
-        double initialSeconds = 0, bool exactDecode = false)
+        double initialSeconds = 0, bool exactDecode = false, string? nativeReaderFallbackHint = null)
     {
         _still = still;
         D3D11CreateDevice(null, DriverType.Hardware,
@@ -445,7 +478,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             using var multithread = _device.QueryInterface<ID3D11Multithread>();
             multithread.SetMultithreadProtected(true);
             var extension = Path.GetExtension(path).ToLowerInvariant();
-            VideoMetadata? videoMetadata = !still && (exactDecode || extension is ".mov" or ".webm" or ".mkv" or ".ts" or ".m2ts" or ".mts")
+            VideoMetadata? videoMetadata = !still && (nativeReaderFallbackHint != null || exactDecode || extension is ".mov" or ".webm" or ".mkv" or ".ts" or ".m2ts" or ".mts")
                 ? ReadVideoMetadata(path) : null;
             SourceFrameRate = videoMetadata?.Fps;
             if (still)
@@ -467,6 +500,11 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             // Media Foundation may report TS as ready without yielding a frame at the clip's local start.
             else if (videoMetadata is { } metadata && (metadata.Alpha || metadata.MpegTransportStream))
                 OpenSoftware(path, metadata, previewLongEdge);
+            else if (nativeReaderFallbackHint != null)
+            {
+                _nativeReaderFallback = nativeReaderFallbackHint;
+                OpenSoftware(path, videoMetadata!.Value, previewLongEdge);
+            }
             else
             {
                 try
@@ -479,8 +517,11 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 catch (Exception error) when (error is SharpGen.Runtime.SharpGenException or InvalidOperationException
                     or IOException or NotSupportedException)
                 {
+                    _nativeReaderFallback = error.GetType().Name + ": " + error.Message;
                     ReleaseMediaFoundation();
-                    OpenSoftware(path, videoMetadata ?? ReadVideoMetadata(path), previewLongEdge);
+                    var fallbackMetadata = videoMetadata ?? ReadVideoMetadata(path);
+                    SourceFrameRate = fallbackMetadata.Fps;
+                    OpenSoftware(path, fallbackMetadata, previewLongEdge);
                 }
             }
 
@@ -562,6 +603,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 _engine.CurrentTime = Math.Max(0, initialSeconds);
                 _engine.Play();
             }
+            if (MemoryDiagnostics.Enabled) { MemoryDiagnostics.VideoOpened(); _memoryDiagnosticRegistered = true; }
         }
         catch
         {
@@ -645,6 +687,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         if (metadata.Width <= 0 || metadata.Height <= 0)
             throw new InvalidDataException("No se encontró una pista de vídeo que se pueda reproducir.");
 
+        _opaqueSoftwareReader = !metadata.Alpha;
+        _softwareSourceLongEdge = Math.Max(metadata.Width, metadata.Height);
         _displayRotation = metadata.Rotation;
         _hlgInput = metadata.Hlg && !metadata.Alpha;
         Width = metadata.Width;
@@ -658,7 +702,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         _softwareReader = new FfmpegVideoReader(path, width, height, metadata.Fps ?? 30,
             alpha: metadata.Alpha, timed: !metadata.Alpha || metadata.Vp9Alpha || HasReusableMovAlpha,
             decoder: metadata.Vp9Alpha ? "libvpx-vp9" : metadata.MovAlphaDecoder,
-            packedMovAlpha: HasReusableMovAlpha, sourcePremultiplied: metadata.Premultiplied);
+            packedMovAlpha: HasReusableMovAlpha, sourcePremultiplied: metadata.Premultiplied,
+            highRateStallRecovery: _nativeReaderFallback == NativeStallFallbackReason);
     }
 
     private void ReleaseMediaFoundation()
@@ -694,6 +739,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                     Height = Height,
                     Format = PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm
                 });
+            MemoryDiagnostics.ImageImported();
             _drawingSurface = drawingSurface;
         }
     }
@@ -915,12 +961,16 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         lock (_gpuGate)
         {
             if (_disposed || _mutex == null || _decodeSurface == null) return false;
+            if (!playing) _mediaEnginePolling.Reset();
             var difference = _engine == null ? 0 : Math.Abs(_engine.CurrentTime - seconds);
             if (_engine != null && playing)
             {
                 if (!_wasPlaying) _engine.Play();
-                if (difference > 0.25)
+                // MediaEngine seeks asynchronously. Reissuing while a seek is in
+                // progress prevents the decoder from reaching the requested frame.
+                if (difference > 0.25 && !_engine.IsSeeking)
                 {
+                    _observedMediaEngineTime = double.NaN;
                     _pendingSeekSeconds = seconds;
                     _engine.CurrentTime = seconds;
                     _wasPlaying = playing;
@@ -931,6 +981,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                      Math.Abs(_presentedTime - seconds) > 1.0 / 60.0) &&
                      (double.IsNaN(_pendingSeekSeconds) || Math.Abs(_pendingSeekSeconds - seconds) > 1.0 / 60.0))
             {
+                _observedMediaEngineTime = double.NaN;
                 _pendingSeekSeconds = seconds;
                 _engine.CurrentTime = seconds;
                 _engine.Play();
@@ -938,33 +989,59 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 return false;
             }
             _wasPlaying = playing;
-            long frameTime = 0;
-            var hasFrame = _still && _frameGeneration == 0 || _engine?.OnVideoStreamTick(out frameTime) == true;
-            if (hasFrame && _engine != null && !double.IsNaN(_pendingSeekSeconds))
-            {
-                // MediaEngine can yield a decoded frame from before an asynchronous seek.
-                // Keep the previous frame visible until the decoded presentation time catches up.
-                if (Math.Abs(frameTime / 10_000_000.0 - _pendingSeekSeconds) > 0.20) return false;
-                _pendingSeekSeconds = double.NaN;
-            }
-            if (!hasFrame && !double.IsNaN(_pendingSeekSeconds)) return false;
+            if (_engine != null) ReceiveMediaEngineFrame();
+            if (!double.IsNaN(_pendingSeekSeconds)) return false;
+            var hasFrame = _still && _frameGeneration == 0 ||
+                _engine != null && _decodedMediaEngineVersion != _mediaEngineFrameVersion;
+            if (playing && _engine != null)
+                _mediaEnginePolling.Observe(seconds, hasFrame ? _decodedMediaEngineTime : _mediaEngineFrameTime);
+            if (_engine != null && !playing && !_engine.IsPaused) _engine.Pause();
             if (!hasFrame && (_frameGeneration == 0 || !RenderSettingsChanged()))
                 return _frameGeneration > 0;
-            if (hasFrame && _engine != null) _engine.TransferVideoFrame(_decodeSurface, null,
-                new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
-            if (hasFrame && _engine != null && !playing) _engine.Pause();
             GpuTextureSync.Acquire(_mutex!, 0);
             try
             {
                 DrawColor(_targetView!, Width, Height);
             }
             finally { _mutex!.ReleaseSync(releaseKey); }
+            if (hasFrame && _engine != null)
+            {
+                _mediaEngineFrameTime = _decodedMediaEngineTime;
+                _mediaEngineFrameVersion = _decodedMediaEngineVersion;
+            }
             _presentedTime = seconds;
             RememberRenderSettings();
             _frameGeneration++;
             return true;
 
         }
+    }
+
+    internal void PollMediaEngineDuringPresentation()
+    {
+        lock (_gpuGate)
+        {
+            if (_disposed || !_wasPlaying || _engine == null) return;
+            ReceiveMediaEngineFrame(transfer: false);
+        }
+    }
+
+    private void ReceiveMediaEngineFrame(bool transfer = true)
+    {
+        if (_engine == null) return;
+        if (_engine.OnVideoStreamTick_(out var frameTime) == SharpGen.Runtime.Result.Ok)
+        {
+            var seconds = frameTime / 10_000_000.0;
+            if (double.IsNaN(_pendingSeekSeconds) || Math.Abs(seconds - _pendingSeekSeconds) <= 0.20)
+                _observedMediaEngineTime = seconds;
+        }
+        if (!transfer || double.IsNaN(_observedMediaEngineTime)) return;
+        _engine.TransferVideoFrame(_decodeSurface!, null,
+            new Vortice.RawRect(0, 0, _sourceWidth, _sourceHeight), null);
+        _decodedMediaEngineTime = _observedMediaEngineTime;
+        _decodedMediaEngineVersion++;
+        _observedMediaEngineTime = double.NaN;
+        _pendingSeekSeconds = double.NaN;
     }
 
     private bool RenderSettingsChanged() =>
@@ -1092,7 +1169,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
 
     private readonly record struct VideoMetadata(int Rotation, bool Hlg, bool SdrBt601, bool Alpha,
         int Width, int Height, double? Fps, bool Vp9Alpha, bool MpegTransportStream,
-        string? MovAlphaDecoder, bool Premultiplied);
+        string? MovAlphaDecoder, bool Premultiplied, bool OpaqueH264);
 
     private static bool HasAlphaPixelFormat(string? format) =>
         format?.StartsWith("yuva", StringComparison.Ordinal) == true ||
@@ -1102,6 +1179,14 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal static bool IsPackedMovAlpha(string path, string? codec, string? format) =>
         (codec is "prores" or "qtrle") && HasAlphaPixelFormat(format) &&
         Path.GetExtension(path).Equals(".mov", StringComparison.OrdinalIgnoreCase);
+
+    internal static (int Width, int Height) ProbeOpaqueFrameSize(string path)
+    {
+        var metadata = ReadVideoMetadata(path);
+        if (!metadata.OpaqueH264) return default;
+        return metadata.Rotation is 90 or 270
+            ? (metadata.Height, metadata.Width) : (metadata.Width, metadata.Height);
+    }
 
     private static VideoMetadata ReadVideoMetadata(string path)
     {
@@ -1143,18 +1228,10 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         var fps = LocalMediaService.ReadVideoRate(stream)?.Seconds;
         var sdrBt601 = matrix is "smpte170m" or "bt470bg" or "fcc" ||
             (matrix is null or "unknown" && Math.Max(width, height) < 720);
-        double degrees = 0;
-        if (stream.TryGetProperty("side_data_list", out var sideData))
-            foreach (var entry in sideData.EnumerateArray())
-                if (entry.TryGetProperty("rotation", out var rotation) && rotation.TryGetDouble(out degrees)) break;
-        if (degrees == 0 && stream.TryGetProperty("tags", out var tags) &&
-            tags.TryGetProperty("rotate", out var tag))
-            double.TryParse(tag.GetString(), System.Globalization.CultureInfo.InvariantCulture, out degrees);
-        var normalized = ((degrees % 360) + 360) % 360;
-        var quarterTurns = (int)Math.Round(normalized / 90) % 4;
-        var displayRotation = Math.Abs(normalized - quarterTurns * 90) > 1 ? 0 : quarterTurns * 90;
+        var displayRotation = LocalMediaService.ReadDisplayRotation(stream);
         return new(displayRotation, hlg, sdrBt601, alpha, width, height, fps, vp9Alpha,
-            mpegTransportStream, movAlphaDecoder, premultiplied);
+            mpegTransportStream, movAlphaDecoder, premultiplied,
+            !alpha && codecName == "h264" && pixelFormat is "yuv420p" or "yuvj420p" or "yuv420p10le" or "yuv422p");
     }
 
     private GpuLutTexture? GetLutTexture()
@@ -1368,6 +1445,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
         {
             if (_disposed) return;
             _disposed = true;
+            if (_memoryDiagnosticRegistered) { MemoryDiagnostics.VideoClosed(); _memoryDiagnosticRegistered = false; }
             DetachDrawingSurface();
             _resource?.Dispose(); _dxgiSurface?.Dispose(); _mutex?.Dispose(); _texture?.Dispose();
             _decodeSurface?.Dispose(); _decodeView?.Dispose(); _decodeTexture?.Dispose(); _targetView?.Dispose();

@@ -1,5 +1,5 @@
 {
-  "version": "3.22.2",
+  "version": "4.0.0",
   "source": "AMD APU 3.21.2 USB portable; runtime components retained unchanged",
   "components": [
     {
@@ -371,7 +371,7 @@
       "id": "colorama",
       "version": "0.4.6",
       "location": "Runtime/sam2/track-cpu",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Environment :: Console",
@@ -394,7 +394,26 @@
         "Homepage, https://github.com/tartley/colorama"
       ],
       "homepage": null,
-      "metadata_sha256": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc"
+      "metadata_sha256": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc",
+      "notices": [
+        {
+          "file": "licenses/processing/sam2/track-cpu/colorama-0.4.6.dist-info/licenses/LICENSE.txt",
+          "sha256": "3525b361643e12a9c6c0b7f6ee2d447c171ecb21af1245a24c9f7d3cb4382e8b"
+        }
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/sam2/track-cpu/colorama-0.4.6.dist-info/METADATA",
+        "metadata_sha256": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc",
+        "notice_files": [
+          {
+            "file": "licenses/processing/sam2/track-cpu/colorama-0.4.6.dist-info/licenses/LICENSE.txt",
+            "sha256": "3525b361643e12a9c6c0b7f6ee2d447c171ecb21af1245a24c9f7d3cb4382e8b"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "id": "filelock",
@@ -483,7 +502,7 @@
       "id": "Jinja2",
       "version": "3.1.6",
       "location": "Runtime/sam2/track-cpu",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Environment :: Web Environment",
@@ -503,7 +522,26 @@
         "Source, https://github.com/pallets/jinja/"
       ],
       "homepage": null,
-      "metadata_sha256": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8"
+      "metadata_sha256": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8",
+      "notices": [
+        {
+          "file": "licenses/processing/sam2/track-cpu/jinja2-3.1.6.dist-info/licenses/LICENSE.txt",
+          "sha256": "648f89f9f453977f9ad8af2b1f06fb313c49b9b73a33f485ab5b436975a04186"
+        }
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/sam2/track-cpu/jinja2-3.1.6.dist-info/METADATA",
+        "metadata_sha256": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8",
+        "notice_files": [
+          {
+            "file": "licenses/processing/sam2/track-cpu/jinja2-3.1.6.dist-info/licenses/LICENSE.txt",
+            "sha256": "648f89f9f453977f9ad8af2b1f06fb313c49b9b73a33f485ab5b436975a04186"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "id": "MarkupSafe",
@@ -563,7 +601,7 @@
       "id": "networkx",
       "version": "3.5",
       "location": "Runtime/sam2/track-cpu",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
@@ -588,13 +626,32 @@
         "Source Code, https://github.com/networkx/networkx"
       ],
       "homepage": null,
-      "metadata_sha256": "18b28258a7a706532cc5e97549a0f1beb39ba7b299c085904367c4930d4f8b94"
+      "metadata_sha256": "18b28258a7a706532cc5e97549a0f1beb39ba7b299c085904367c4930d4f8b94",
+      "notices": [
+        {
+          "file": "licenses/processing/sam2/track-cpu/networkx-3.5.dist-info/licenses/LICENSE.txt",
+          "sha256": "668745f186bba0fe0fbe9589977a893ed17c855f8af1e2e66ede08ea4c1d2183"
+        }
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/sam2/track-cpu/networkx-3.5.dist-info/METADATA",
+        "metadata_sha256": "18b28258a7a706532cc5e97549a0f1beb39ba7b299c085904367c4930d4f8b94",
+        "notice_files": [
+          {
+            "file": "licenses/processing/sam2/track-cpu/networkx-3.5.dist-info/licenses/LICENSE.txt",
+            "sha256": "668745f186bba0fe0fbe9589977a893ed17c855f8af1e2e66ede08ea4c1d2183"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "id": "omegaconf",
       "version": "2.3.1",
       "location": "Runtime/sam2/track-cpu",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [
         "Programming Language :: Python :: 3.6",
         "Programming Language :: Python :: 3.7",
@@ -607,7 +664,26 @@
       ],
       "project_urls": [],
       "homepage": "https://github.com/omry/omegaconf",
-      "metadata_sha256": "24dc07ea1b801810c63c386cc47376727a774cce4493bfddf6454fe8335eb84e"
+      "metadata_sha256": "24dc07ea1b801810c63c386cc47376727a774cce4493bfddf6454fe8335eb84e",
+      "notices": [
+        {
+          "file": "licenses/processing/sam2/track-cpu/omegaconf-2.3.1.dist-info/licenses/LICENSE",
+          "sha256": "333716e4c55a322cd93bc57f74f796ff411adf9a75b259bf37ad24e15a77d3ce"
+        }
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/sam2/track-cpu/omegaconf-2.3.1.dist-info/METADATA",
+        "metadata_sha256": "24dc07ea1b801810c63c386cc47376727a774cce4493bfddf6454fe8335eb84e",
+        "notice_files": [
+          {
+            "file": "licenses/processing/sam2/track-cpu/omegaconf-2.3.1.dist-info/licenses/LICENSE",
+            "sha256": "333716e4c55a322cd93bc57f74f796ff411adf9a75b259bf37ad24e15a77d3ce"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "id": "pillow",
@@ -764,7 +840,7 @@
       "id": "setuptools",
       "version": "78.1.0",
       "location": "Runtime/sam2/track-cpu",
-      "license": null,
+      "license": "MIT",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
@@ -782,7 +858,29 @@
         "Changelog, https://setuptools.pypa.io/en/stable/history.html"
       ],
       "homepage": null,
-      "metadata_sha256": "4444a6b549a8ebb02e1739f4375af7756c841f96f0c31077a183273c7462bd10"
+      "metadata_sha256": "4444a6b549a8ebb02e1739f4375af7756c841f96f0c31077a183273c7462bd10",
+      "notices": [
+        {
+          "file": "licenses/processing/sam2/track-cpu/setuptools-78.1.0.dist-info/licenses/LICENSE",
+          "sha256": "e7749fa8c07ca368021bbe1c5ca25bd4db4a618aedc394b686fb4f781e6f6a28"
+        }
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/sam2/track-cpu/setuptools-78.1.0.dist-info/METADATA",
+        "metadata_sha256": "4444a6b549a8ebb02e1739f4375af7756c841f96f0c31077a183273c7462bd10",
+        "notice_files": [
+          {
+            "file": "licenses/processing/sam2/track-cpu/setuptools-78.1.0.dist-info/licenses/LICENSE",
+            "sha256": "e7749fa8c07ca368021bbe1c5ca25bd4db4a618aedc394b686fb4f781e6f6a28"
+          }
+        ],
+        "source_urls": [
+          "https://pypi.org/project/setuptools/78.1.0/"
+        ],
+        "note": "MIT del proyecto; se conservan avisos de dependencias vendorizadas del runtime."
+      }
     },
     {
       "id": "sympy",
@@ -977,5 +1075,6 @@
       "path": "Runtime/sam2/onnx/vision_encoder.onnx_data",
       "sha256": "260fd1f0a34e72a3dc79a739e563b4facc0ba75504818b433a1f808e66637456"
     }
-  ]
+  ],
+  "inventory_origin_version": "3.22.2"
 }

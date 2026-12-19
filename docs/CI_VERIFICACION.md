@@ -1,5 +1,10 @@
 # Comprobación de la selección de CI
 
+## Prometheus 4
+
+La campaña de la versión precursora 4.0.0-rc.1 aprobó 703/703 pruebas .NET en dos configuraciones, 5/5 Python y verificación física del portable NVIDIA. Los resultados de la compilación final 4.0.0 se incluyen en el informe entregado.
+
+
 ## Prometheus 3.23.6
 
 Una copia limpia de los archivos de Git restauró los paquetes en modo bloqueado y compiló la solución en Release con .NET 8.0.427. La compilación terminó con cero advertencias y cero errores.

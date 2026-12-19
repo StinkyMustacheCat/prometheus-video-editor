@@ -1,15 +1,11 @@
-# Estado de publicación de Prometheus 3.53.0
+# Publicación de Prometheus 4 (4.0.0)
 
-La integración de código 3.53.0 en `main` no es una publicación estable ni binaria. No se creó una etiqueta `v3.53.0`, no se publicó un release y no se adjuntó ningún instalador, portable, archivo ZIP o dependencia. El único paquete verificado de esta versión pertenece a la auditoría local; no hay una URL pública de descarga.
+**Estado:** prerelease 4.0.0 autorizada para pruebas el 19 de diciembre de 2026. La versión estable permanece bloqueada hasta completar las pruebas físicas de hardware pendientes; `public_binary_release_ready` continúa en `false`.
 
-La rama `release/3.31.0`, la etiqueta `v3.31.0` y los releases existentes se conservan sin cambios. No descargues el instalador 3.24.0 esperando que contenga código 3.53.0.
+El conjunto de entrega contiene un ZIP64 portable dividido por bytes en partes numeradas, su manifiesto y la herramienta de reconstrucción. Todas las partes pertenecen al mismo archivo. Cada parte tiene un máximo de 1.950.000.000 bytes, por debajo del límite de 2 GiB de GitHub Releases. [Documentación de GitHub](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
 
-Antes de una futura publicación binaria:
+Publica el conjunto completo de la carpeta `Publicar`, con las partes del portable, el script de reconstrucción, las sumas, el archivo de código de Prometheus 4 y los ZIP de fuentes de terceros. Conserva los nombres de las partes y de las fuentes históricas. Añade el informe de validación y las notas de versión de la entrega. Después de cargar los archivos, comprueba nuevamente las sumas descargadas y reconstruye el ZIP desde una carpeta limpia.
 
-1. Resolver el bloqueo crítico de exportación PRPROJ con clips incluidos en varios grupos de vínculo, o documentar una decisión de aceptación y el impacto para los usuarios.
-2. Corregir y ejecutar completamente la prueba MCP heredada, incluidas rutas FFmpeg/FFprobe, preparación de marcas, exportación y cancelación.
-3. Probar en Windows limpio y en Ryzen 7320U, Ryzen 5300U y hardware híbrido.
-4. Preparar y verificar los artefactos, sus fuentes de terceros, manifiestos y sumas; probar la descarga completa desde un entorno limpio.
-5. Actualizar `docs/release-readiness.json` con la evidencia de esa publicación. La publicación automatizada debe permanecer deshabilitada mientras `public_binary_release_ready` sea `false`.
+El instalador WinForms de 3.24.0 tiene un procedimiento histórico y un conjunto fijado de dependencias. La entrega actual es el portable de Prometheus 4. La matriz de hardware indica las pruebas físicas realizadas en cada revisión. [Fuentes y procedencia](FUENTES_TERCEROS.md) · [Licencias](../licenses/TERCEROS.md) · [Alcance](LIMITACIONES.md)
 
-El código y los archivos de licencia permanecen en el repositorio. La inclusión de fuentes y avisos en una futura distribución debe seguir [procedencia y fuentes](FUENTES_TERCEROS.md), el [manifiesto de componentes](../tools/Installer/RuntimeLock.json) y el inventario [de licencias](../licenses/TERCEROS.md).
+La suite de pruebas .NET pasó 703/703. El smoke MCP actualizado pasó en el portable final con exportación y prueba web local; los resultados físicos siguen limitados a Ryzen 9 3900 / RTX 3060 y no cubren las configuraciones de hardware pendientes indicadas en `release-readiness.json`.

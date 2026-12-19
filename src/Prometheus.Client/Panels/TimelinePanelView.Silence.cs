@@ -150,13 +150,16 @@ public partial class TimelinePanelView
             ClearReview();
             analyze.IsEnabled = preset.IsEnabled = options.IsEnabled = false;
             status.Text = "Analizando audio…";
+            using var run = CancellationTokenSource.CreateLinkedTokenSource(cancellation.Token);
+            using var job = controller.AnalysisWork.Track("Analizar silencios", run.Cancel, clipId: audio.Id);
+            job.Report("analyzing", status.Text);
             try
             {
                 var settings = new SilenceSettings((double)(threshold.Value ?? -36), (double)(minimum.Value ?? 0.50m),
                     (double)(before.Value ?? 0.12m), (double)(after.Value ?? 0.18m));
                 var cuts = await SilenceAnalysisService.AnalyzeAsync(path!, stream.Ordinal, audio,
-                    Math.Max(1, sequence.Fps.Seconds), settings, cancellation.Token);
-                if (cancellation.IsCancellationRequested) return;
+                    Math.Max(1, sequence.Fps.Seconds), settings, run.Token);
+                run.Token.ThrowIfCancellationRequested();
                 reviewed = cuts.Select(c => (c, new CheckBox { IsChecked = true,
                     Content = $"{Clock(c.Start)}  –  {Clock(c.End)}   ·   {c.Duration:0.##} s" })).ToArray();
                 foreach (var (_, choice) in reviewed)
@@ -165,9 +168,18 @@ public partial class TimelinePanelView
                     rows.Children.Add(choice);
                 }
                 UpdateReview();
+                job.Complete(new { cuts, count = cuts.Count, total_seconds = cuts.Sum(cut => cut.Duration) });
             }
-            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-            catch (Exception error) { if (!cancellation.IsCancellationRequested) status.Text = error.Message; }
+            catch (OperationCanceledException) when (run.IsCancellationRequested)
+            {
+                job.Cancelled();
+                if (!cancellation.IsCancellationRequested) status.Text = "Análisis cancelado.";
+            }
+            catch (Exception error)
+            {
+                job.Fail(error);
+                if (!cancellation.IsCancellationRequested) status.Text = error.Message;
+            }
             finally
             {
                 analyzing = false;

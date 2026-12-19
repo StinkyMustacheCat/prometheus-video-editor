@@ -81,7 +81,8 @@ public static class LinkShelfService
         }, "Devolver referencias a pendientes");
     }
 
-    public static async Task<int> InsertBatchAtAsync(ProjectController controller, IEnumerable<string> ids, double at)
+    public static async Task<int> InsertBatchAtAsync(ProjectController controller, IEnumerable<string> ids, double at,
+        bool waitForDownload = true)
     {
         var projectId = controller.CurrentProject.Id;
         var sequenceId = controller.CurrentProject.ActiveSequence?.Id;
@@ -108,7 +109,7 @@ public static class LinkShelfService
         var tasks = new List<Task<Asset?>>();
         foreach (var plan in plans)
         {
-            tasks.Add(InsertAtAsync(controller, plan.Id, cursor));
+            tasks.Add(InsertAtAsync(controller, plan.Id, cursor, waitForDownload: waitForDownload));
             cursor += plan.Duration;
         }
         var results = await Task.WhenAll(tasks);
@@ -121,7 +122,7 @@ public static class LinkShelfService
             _ = WebShelfMetadataService.ProbeAsync(controller, item.Id);
     }
 
-    public static async Task<Asset?> PromoteAsync(ProjectController controller, string id)
+    public static async Task<Asset?> PromoteAsync(ProjectController controller, string id, bool waitForDownload = true)
     {
         var item = controller.CurrentProject.LinkShelf.FirstOrDefault(x => x.Id == id);
         if (item == null) return null;
@@ -130,19 +131,12 @@ public static class LinkShelfService
         if (item.Kind == "web")
         {
             asset = await WebMediaService.ImportAsync(controller, item.Source, knownMetadata: item.WebMetadata,
-                knownDuration: item.DurationSeconds);
+                knownDuration: item.DurationSeconds, waitForDownload: waitForDownload);
         }
         else
         {
             if (!File.Exists(item.Source)) { controller.ReportStatus("Archivo de la bandeja no disponible"); return null; }
-            asset = controller.CurrentProject.Assets.FirstOrDefault(a => string.Equals(a.Source.Uri, item.Source, StringComparison.OrdinalIgnoreCase));
-            if (asset == null)
-            {
-                asset = await LocalMediaService.ProbeAsync(item.Source);
-                if (controller.CurrentProject.Id != projectId) return null;
-                var imported = asset;
-                controller.UndoRedo.Commit(p => p.Assets.Add(imported), "Importar referencia local");
-            }
+            asset = await controller.ImportLocalAsync(item.Source, "Importar referencia local");
         }
         if (controller.CurrentProject.Id != projectId) return null;
         if (asset == null) return null;
@@ -168,7 +162,7 @@ public static class LinkShelfService
     }
 
     public static async Task<Asset?> InsertAtAsync(ProjectController controller, string id, double at,
-        double sourceIn = 0, double? sourceOut = null)
+        double sourceIn = 0, double? sourceOut = null, bool waitForDownload = true)
     {
         var item = controller.CurrentProject.LinkShelf.FirstOrDefault(x => x.Id == id);
         if (item == null || controller.CurrentProject.ActiveSequence == null) return null;
@@ -179,8 +173,7 @@ public static class LinkShelfService
             total is > 0 && (sourceIn >= total || sourceOut > total + 1.0 / 60))
         { controller.ReportStatus("El tramo debe estar dentro de la duración del medio"); return null; }
         var selectedDuration = sourceOut - sourceIn;
-        var projectId = controller.CurrentProject.Id;
-        var sequenceId = controller.CurrentProject.ActiveSequence!.Id;
+
         if (item.Kind == "web")
         {
             WebMediaService.TryUrl(item.Source, out var uri);
@@ -188,30 +181,29 @@ public static class LinkShelfService
                 .Contains(Path.GetExtension(uri.AbsolutePath).ToLowerInvariant()) ? "audio" : "video";
             var trackId = EnsureBaseTrack(controller, kind);
             return await WebMediaService.ImportAsync(controller, item.Source, trackId, Math.Max(0, at),
-                item.WebMetadata, item.DurationSeconds, sourceIn, selectedDuration);
+                item.WebMetadata, item.DurationSeconds, sourceIn, selectedDuration, waitForDownload: waitForDownload);
         }
         if (!File.Exists(item.Source)) { controller.ReportStatus("Archivo de la bandeja no disponible"); return null; }
-        var asset = controller.CurrentProject.Assets.FirstOrDefault(a =>
-            string.Equals(a.Source.Uri, item.Source, StringComparison.OrdinalIgnoreCase));
-        if (asset == null) asset = await LocalMediaService.ProbeAsync(item.Source);
-        if (controller.CurrentProject.Id != projectId || controller.CurrentProject.ActiveSequence?.Id != sequenceId) return null;
-        if (asset.Streams.Any(s => s.Kind is "video" or "audio") && asset.Streams.All(s => s.Kind != "image") &&
-            sourceOut > (asset.RecommendedDuration?.Seconds ?? double.MaxValue) + 1.0 / 60)
-        { controller.ReportStatus("El Final supera la duración del archivo"); return null; }
-        var imported = asset;
         try
         {
-            controller.UndoRedo.Commit(p =>
-            {
-                if (p.Assets.All(a => a.Id != imported.Id)) p.Assets.Add(imported);
-                var sequence = p.ActiveSequence!;
-                var kind = imported.Streams.Any(s => s.Kind is "video" or "image") ? "video" : "audio";
-                var track = sequence.Tracks.Where(t => t.Kind == kind && !t.Locked)
-                    .OrderBy(t => t.Order).FirstOrDefault() ?? CollisionEngine.AddTrack(sequence, kind);
-                ImportPlacement.PlaceAsset(p, imported.Id, track.Id, at, sourceIn, selectedDuration);
-                MarkPlaced(p, item.Source);
-            }, "Insertar referencia sin solapamiento");
-            controller.ReportStatus("Referencia colocada en la línea de tiempo: " + imported.Name);
+            var imported = await controller.ImportLocalAsync(item.Source, "Insertar referencia sin solapamiento",
+                accepts: asset =>
+                {
+                    if (asset.Streams.Any(s => s.Kind is "video" or "audio") && asset.Streams.All(s => s.Kind != "image") &&
+                        sourceOut > (asset.RecommendedDuration?.Seconds ?? double.MaxValue) + 1.0 / 60)
+                        throw new ArgumentException("El Final supera la duración del archivo");
+                    return true;
+                },
+                place: (p, imported) =>
+                {
+                    var sequence = p.ActiveSequence!;
+                    var kind = imported.Streams.Any(s => s.Kind is "video" or "image") ? "video" : "audio";
+                    var track = sequence.Tracks.Where(t => t.Kind == kind && !t.Locked)
+                        .OrderBy(t => t.Order).FirstOrDefault() ?? CollisionEngine.AddTrack(sequence, kind);
+                    ImportPlacement.PlaceAsset(p, imported.Id, track.Id, at, sourceIn, selectedDuration);
+                    MarkPlaced(p, item.Source);
+                });
+            if (imported != null) controller.ReportStatus("Referencia colocada en la línea de tiempo: " + imported.Name);
             return imported;
         }
         catch (Exception ex) { controller.ReportStatus("No se pudo insertar la referencia: " + ex.Message); return null; }

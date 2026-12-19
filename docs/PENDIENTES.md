@@ -1,4 +1,7 @@
-# Pendientes después de 3.24.0
+# Investigaciones históricas posteriores a 3.24.0
+
+Referencia técnica archivada. La entrega Prometheus 4 cierra el alcance funcional existente.
+
 
 ## ProRes 4444 con alfa por Vulkan
 

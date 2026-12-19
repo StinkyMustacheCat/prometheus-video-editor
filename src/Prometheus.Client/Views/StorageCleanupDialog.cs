@@ -54,7 +54,7 @@ internal sealed class StorageCleanupDialog : Window
     private bool _busy;
     private bool _cleaning;
 
-    internal StorageCleanupDialog(ProjectController controller)
+    internal StorageCleanupDialog(ProjectController controller, bool showWebDownloads = false)
     {
         _controller = controller;
         Title = "Almacenamiento y limpieza";
@@ -68,8 +68,10 @@ internal sealed class StorageCleanupDialog : Window
         var tabs = new TabControl { Items =
         {
             new TabItem { Header = "Resumen", Content = new ScrollViewer { Content = Panel(_space, _overview) } },
-            new TabItem { Header = "Limpiar caché", Content = new ScrollViewer { Content = Panel(_checks, _pause, details) } }
+            new TabItem { Header = "Limpiar caché", Content = new ScrollViewer { Content = Panel(_checks, _pause, details) } },
+            new TabItem { Header = "Descargas web", Content = new WebDownloadStoragePanel(controller) }
         } };
+        if (showWebDownloads) tabs.SelectedIndex = 2;
         var close = ButtonFor("Cerrar");
         close.Click += (_, _) => Close();
         _refresh.Click += async (_, _) => await RefreshAsync();

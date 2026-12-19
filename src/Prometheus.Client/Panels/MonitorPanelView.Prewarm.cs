@@ -78,9 +78,12 @@ public partial class MonitorPanelView
             .DistinctBy(layer => (layer.Clip.Id, UsesFrameLockedPreview(project, layer)))
             .Select(layer => DescribePreviewInput(project, layer)).OfType<PreviewInput>().ToList();
         var needed = candidates.Select(item => item.Key).ToHashSet();
-        foreach (var layer in active)
+        var activeKeys = active.Select(layer => DescribePreviewInput(project, layer)?.Key).OfType<string>().ToHashSet();
+        needed.UnionWith(activeKeys);
+        if (_strictPreviewCache)
         {
-            if (DescribePreviewInput(project, layer) is { } input) needed.Add(input.Key);
+            foreach (var prepared in _preparedLayers) prepared.Speculative = !activeKeys.Contains(LayerKey(prepared));
+            TrimPreviewCache();
         }
         foreach (var expired in _warmupFailures.Where(pair => pair.Value <= DateTime.UtcNow).ToArray())
             _warmupFailures.Remove(expired.Key);
@@ -116,6 +119,21 @@ public partial class MonitorPanelView
         }
     }
 
+    private bool CanReserveSpeculativeReader(Project project, PreviewInput input)
+    {
+        // Reusing an idle reader transfers an existing reservation.
+        var asset = SubtitleRenderPlan.Asset(project, input.Layer.Clip);
+        if (asset == null || input.Proxy) return PreviewCacheBytes < _previewCacheLimit;
+        var key = new SourceKey(asset.Id, input.Path, input.Edge, input.FrameLocked, File.GetLastWriteTimeUtc(input.Path));
+        if (_idleVideoReaders.Any(item => item.Key == key) || _idleMgtScenes.Any(item => item.Key == key)) return true;
+        var stream = asset.Streams.Find(item => item.Id == input.Layer.Clip.StreamId) ??
+            asset.Streams.Find(item => item.Kind is "video" or "image");
+        if (stream?.Width is not int width || stream.Height is not int height || width <= 0 || height <= 0)
+            return PreviewCacheBytes < _previewCacheLimit;
+        var bytes = PreviewCacheBudget.EstimateReader(width, height, input.Edge, asset.Source.Kind == "mgt");
+        return bytes <= Math.Max(0, _previewCacheLimit - PreviewCacheBytes);
+    }
+
     private void StartPrewarm(Project project, PreviewInput input, HashSet<string>? required = null)
     {
         var path = input.Path;
@@ -123,7 +141,13 @@ public partial class MonitorPanelView
         var key = input.Key;
         if (_warmingLayers.ContainsKey(key) || _preparedLayers.Any(item => LayerKey(item) == key)) return;
         if (_warmupFailures.TryGetValue(key, out var until) && DateTime.UtcNow < until) return;
-        if (required == null && (_previewCacheLimit == 0 || PreviewCacheBytes >= _previewCacheLimit)) return;
+        if (required == null && (_strictPreviewCache
+            ? !CanReserveSpeculativeReader(project, input)
+            : _previewCacheLimit == 0 || PreviewCacheBytes >= _previewCacheLimit))
+        {
+            if (_strictPreviewCache) _transport?.Diagnostics.Current?.Count("cache_preflight_skipped");
+            return;
+        }
         if (_preparedLayers.Count + _warmingLayers.Count >= MaxPreparedLayers)
         {
             if (required == null) return;

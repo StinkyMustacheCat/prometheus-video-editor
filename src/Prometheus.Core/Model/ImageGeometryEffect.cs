@@ -4,9 +4,20 @@ using System.Linq;
 namespace Prometheus.Core.Model;
 
 public readonly record struct ImageGeometrySettings(bool FlipHorizontal, bool FlipVertical,
-    double CropLeft, double CropTop, double CropRight, double CropBottom, double PixelBlock)
+    double CropLeft, double CropTop, double CropRight, double CropBottom, double PixelBlock, bool CenterCrop = false)
 {
     public static ImageGeometrySettings Neutral => new(false, false, 0, 0, 0, 0, 0);
+    public double CropOffsetX => CenterCrop ? (CropLeft - CropRight) / 2 : 0;
+    public double CropOffsetY => CenterCrop ? (CropTop - CropBottom) / 2 : 0;
+
+    public (double X, double Y)? MapCenteredCrop(double x, double y)
+    {
+        if (!CenterCrop) return (x, y);
+        x += CropOffsetX;
+        y += CropOffsetY;
+        return x >= CropLeft && x < 1 - CropRight && y >= CropTop && y < 1 - CropBottom
+            ? (x, y) : null;
+    }
 }
 
 public static class ImageGeometryEffect
@@ -26,7 +37,7 @@ public static class ImageGeometryEffect
         var effect = new EffectInstance { EffectId = id };
         if (id == CropId)
         {
-            foreach (var key in new[] { "left", "top", "right", "bottom" }) Number(effect, key, 0);
+            foreach (var key in new[] { "left", "top", "right", "bottom", "center" }) Number(effect, key, 0);
         }
         else if (id == PixelizeId) Number(effect, "block", 16);
         clip.Effects.Add(effect);
@@ -51,6 +62,7 @@ public static class ImageGeometryEffect
             clip.Effects.Any(e => e.EffectId == FlipHorizontalId && e.Enabled),
             clip.Effects.Any(e => e.EffectId == FlipVerticalId && e.Enabled),
             left / 100, top / 100, right / 100, bottom / 100,
-            pixel == null ? 0 : Math.Clamp(ReadNumber(pixel, "block", 16), 2, 256));
+            pixel == null ? 0 : Math.Clamp(ReadNumber(pixel, "block", 16), 2, 256),
+            crop != null && ReadNumber(crop, "center", 0) > 0.5);
     }
 }

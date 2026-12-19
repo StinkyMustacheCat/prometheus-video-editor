@@ -43,6 +43,7 @@ public partial class PropertiesPanelView : UserControl
     {
         InitializeComponent();
         InitializeTransitionControls();
+        InitializeNumericEntries();
         SetupMaskTarget();
         DragDrop.SetAllowDrop(this, true);
         AddHandler(DragDrop.DragOverEvent, InspectorDragOver);

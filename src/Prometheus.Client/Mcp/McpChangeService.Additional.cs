@@ -28,7 +28,7 @@ internal sealed partial class McpChangeService
         foreach (var action in actions.EnumerateArray())
         {
             var op = McpJson.String(action, "op");
-            if (op == "media.import_local")
+            if (op is "media.import_local" or "placeholder.fill_local")
             {
                 var requested = McpJson.String(action, "resource_path")
                     ?? throw new ArgumentException("media.import_local requiere resource_path");
@@ -58,16 +58,16 @@ internal sealed partial class McpChangeService
     }
 
     private static void ExecuteAdditional(Project p, Sequence s, JsonElement a, string op,
-        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs)
+        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs, string? resourceProjectPath)
     {
         var originalSequenceId = p.ActiveSequenceId;
         p.ActiveSequenceId = s.Id;
-        try { ExecuteAdditionalInSequence(p, s, a, op, refs, prepared, webJobs); }
+        try { ExecuteAdditionalInSequence(p, s, a, op, refs, prepared, webJobs, resourceProjectPath); }
         finally { p.ActiveSequenceId = originalSequenceId; }
     }
 
     private static void ExecuteAdditionalInSequence(Project p, Sequence s, JsonElement a, string op,
-        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs)
+        Dictionary<string, string> refs, IReadOnlyDictionary<string, Asset>? prepared, List<string> webJobs, string? resourceProjectPath)
     {
         if (ExecuteProductionEdit(p, s, a, op, refs)) return;
         switch (op)
@@ -77,11 +77,11 @@ internal sealed partial class McpChangeService
                 var path = Path.GetFullPath(Required(a, "resource_path", refs));
                 if (prepared == null || !prepared.TryGetValue(path, out var probed))
                     throw new InvalidOperationException("El archivo requiere preparación antes de evaluar el lote");
-                var asset = p.Assets.FirstOrDefault(x => x.Source.Kind == "local" &&
-                    string.Equals(x.Source.Uri, path, StringComparison.OrdinalIgnoreCase));
+                var asset = MediaPoolOperations.FindFile(p, path, resourceProjectPath);
                 if (asset == null)
                 {
                     asset = JsonSerializer.Deserialize<Asset>(JsonSerializer.Serialize(probed))!;
+                    ProjectController.ApplyImportCanvas(p, asset.Id, SourceCanvas.Read(asset), McpJson.Bool(a, "adapt_canvas"));
                     p.Assets.Add(asset);
                 }
                 var trackId = Optional(a, "track_id", refs);
@@ -455,6 +455,13 @@ internal sealed partial class McpChangeService
     {
         var (_, _, effect) = FindEffect(s, a, refs);
         var id = Required(a, "parameter_id", refs);
+        if (effect.EffectId == ImageGeometryEffect.CropId && id == "center")
+        {
+            var enabled = McpJson.Number(a, "number");
+            if (enabled is not (0 or 1)) throw new ArgumentException("Para centrar el recorte, number debe ser 0 o 1.");
+            ImageGeometryEffect.Number(effect, id, enabled);
+            return;
+        }
         if (!effect.Parameters.TryGetValue(id, out var value))
             throw new ArgumentException("Parámetro del efecto no encontrado");
         if (a.TryGetProperty("number", out _))
@@ -568,12 +575,7 @@ internal sealed partial class McpChangeService
     private static void Link(Sequence s, JsonElement a, Dictionary<string, string> refs)
     {
         var ids = Ids(a, "clip_ids", refs).Distinct().ToArray();
-        if (ids.Length < 2 || ids.Any(id => !s.Clips.Any(c => c.Id == id)))
-            throw new ArgumentException("Se requieren dos o más medios existentes");
-        if (ids.Any(id => s.LinkGroups.Any(g => g.ClipIds.Contains(id))))
-            throw new InvalidOperationException("Desvincula los medios antes de crear otro vínculo");
-        foreach (var id in ids) Unlocked(s, s.Clips.Single(c => c.Id == id));
-        s.LinkGroups.Add(new LinkGroup { ClipIds = ids.ToList() });
+        ClipLinkOperations.Link(s, ids);
     }
 
     private static void Unlink(Sequence s, JsonElement a, Dictionary<string, string> refs)

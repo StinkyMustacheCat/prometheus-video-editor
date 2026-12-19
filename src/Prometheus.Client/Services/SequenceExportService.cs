@@ -18,7 +18,7 @@ public enum ExportEncoder { Automatic, Gpu, Cpu }
 public sealed record GpuExportOptions(bool UseMarkedRange, int VideoBitrateMbps, int AudioBitrateKbps,
     ExportFormat Format = ExportFormat.Mp4, ExportEncoder Encoder = ExportEncoder.Automatic,
     bool AllowOffline = false, bool Overwrite = true, bool Recoverable = false, bool Resume = false,
-    int? Width = null, int? Height = null);
+    int? Width = null, int? Height = null, ExportTimeRange? Range = null);
 
 public sealed record ExportInspection(double StartSeconds, double EndSeconds,
     IReadOnlyList<ExportMediaWarning> Warnings, IReadOnlyList<string> Issues)
@@ -56,10 +56,10 @@ public static class SequenceExportService
         cancellation.ThrowIfCancellationRequested();
         var sequence = project.ActiveSequence;
         var issues = new List<string>();
-        var start = options.UseMarkedRange ? sequence?.MarkInSeconds ?? 0 : 0;
-        var end = options.UseMarkedRange ? sequence?.MarkOutSeconds ?? 0 : sequence?.DurationSeconds ?? 0;
+        var range = ExportTimeRange.Resolve(sequence, options.UseMarkedRange, options.Range);
+        var (start, end) = (range.StartSeconds, range.EndSeconds);
         if (sequence == null) issues.Add("No hay montaje activo.");
-        else if (options.UseMarkedRange && (sequence.MarkInSeconds == null || sequence.MarkOutSeconds == null))
+        else if (options.Range == null && options.UseMarkedRange && (sequence.MarkInSeconds == null || sequence.MarkOutSeconds == null))
             issues.Add("Marca entrada y salida para exportar un tramo.");
         else if (!double.IsFinite(start) || !double.IsFinite(end) || start < 0 || end <= start ||
             end > sequence.DurationSeconds + 0.001 || end - start > 12 * 3600)
@@ -226,7 +226,8 @@ public static class SequenceExportService
         Sequence sequence, ExportEncoder requested, int videoRate, string tempVideo,
         double timelineStart, int firstFrame, int frames, Action<double>? report,
         Action? validateProject, CancellationToken cancellation, bool independentSegment = false,
-        ExportFormat format = ExportFormat.Mp4, string? requiredBackend = null, long? byteLimit = null)
+        ExportFormat format = ExportFormat.Mp4, string? requiredBackend = null, long? byteLimit = null,
+        string? coveringClipId = null)
     {
         var fps = sequence.Fps.Seconds;
         var hevc = format == ExportFormat.Hevc;
@@ -310,7 +311,7 @@ public static class SequenceExportService
                 {
                     cancellation.ThrowIfCancellationRequested();
                     validateProject?.Invoke();
-                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation);
+                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation, coveringClipId);
                     try
                     {
                         renderer.WithOutputTexture((device, context, texture) =>
@@ -417,7 +418,7 @@ public static class SequenceExportService
                 {
                     cancellation.ThrowIfCancellationRequested();
                     validateProject?.Invoke();
-                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation);
+                    await renderer.RenderAsync(timelineStart + (firstFrame + i) / fps, cancellation, coveringClipId);
                     renderer.CopyFrameBgra(bytes);
                     if (alpha) UnpremultiplyBgra(bytes);
                     await input.WriteAsync(bytes, cancellation);

@@ -22,6 +22,8 @@ internal sealed class McpLiveHost : IDisposable
     private readonly McpExportService _export;
     private readonly McpMediaWorkService _mediaWork;
     private readonly McpPremiereService _premiere;
+    private readonly McpMediaManagement _management;
+    private readonly McpRuntimeService _runtime;
     public bool HasPremiereDelivery => _premiere.IsExporting;
     public Task CancelPremiereDeliveryAsync() => _premiere.CancelActiveAsync();
     private readonly CancellationTokenSource _stop = new();
@@ -35,9 +37,11 @@ internal sealed class McpLiveHost : IDisposable
     {
         _controller = controller;
         _changes = new McpChangeService(controller);
-        _export = new McpExportService(controller);
+        _runtime = new McpRuntimeService(controller);
+        _export = new McpExportService(controller, _runtime);
         _mediaWork = new McpMediaWorkService(controller);
         _premiere = new McpPremiereService(controller);
+        _management = new McpMediaManagement(controller);
     }
 
     public void Start()
@@ -89,14 +93,21 @@ internal sealed class McpLiveHost : IDisposable
                         });
                         response = await capture;
                     }
-                    else if (tool == "project_file")
+                    else if (tool is "project_file" or "media_relink" or "link_shelf" or "editor_runtime" or "editor_history")
                     {
                         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                         deadline.CancelAfter(TimeSpan.FromSeconds(40));
                         var operation = await Dispatcher.UIThread.InvokeAsync<Task<object>>(() =>
                         {
                             EnsureToolAvailable(tool, args);
-                            return ProjectHistory.WithOrigin(client, () => McpProjectFileService.ExecuteAsync(_controller, args, deadline.Token));
+                            return ProjectHistory.WithOrigin(client, () => tool switch
+                            {
+                                "media_relink" => _management.RelinkAsync(args, deadline.Token),
+                                "link_shelf" => _management.LinksAsync(args),
+                                "editor_runtime" => _runtime.ExecuteAsync(args, deadline.Token),
+                                "editor_history" => McpEditorService.HistoryAsync(_controller, args, deadline.Token),
+                                _ => McpProjectFileService.ExecuteAsync(_controller, args, deadline.Token)
+                            });
                         });
                         response = await operation;
                     }
@@ -199,8 +210,9 @@ internal sealed class McpLiveHost : IDisposable
                 "apply_changelist" => McpJson.String(args, "mode") == "review"
                     ? Review(args, prepared) : _changes.Apply(args, prepared),
                 "editor_action" => McpEditorService.Action(_controller, args),
-                "editor_history" => McpEditorService.History(_controller, args),
+
                 "media_analysis" => _mediaWork.Execute(args),
+                "web_media" => _management.Web(args),
                 _ => throw new ArgumentException("Herramienta no disponible: " + tool)
             };
             LogMessage?.Invoke(tool + " · correcto");
@@ -215,12 +227,28 @@ internal sealed class McpLiveHost : IDisposable
 
     private void EnsureToolAvailable(string tool, JsonElement args)
     {
-        if (_controller.AnalysisWork.Active == null) return;
         var operation = McpJson.String(args, "operation");
-        if (tool is "client_connected" or "get_state" or "inspect_clip" or "get_catalog" ||
-            tool == "media_analysis" && operation is ("status" or "cancel") ||
-            tool == "export_sequence" && operation is ("status" or "cancel" or "list" or "failures" or "ack_failure") ||
-            tool == "project_file" && operation == "recoveries" ||
+        var baseRead = tool is "client_connected" or "get_state" or "inspect_clip" or "get_catalog" ||
+            tool == "project_file" && McpProjectFileService.IsReadOnly(operation) ||
+            tool == "editor_history" && operation is ("list" or "notifications") ||
+            tool == "editor_runtime" && operation is ("processing_status" or "prerender_status" or "web_storage_status") ||
+            tool == "web_media" && operation == "status" ||
+            tool == "media_relink" && operation == "missing" ||
+            tool == "editor_action" && McpJson.String(args, "id") is ("preview.status" or "state.current_time" or "state.selected_clip" or "state.active_sequence");
+        var answersPrompt = tool == "project_file" && operation is ("dismiss_recovery" or "continue_offline" or "cancel_offline");
+        if ((_controller.StartupPending || _controller.RecoveryOpen || _controller.OfflineDialog != null) &&
+            !baseRead && !answersPrompt)
+            throw new InvalidOperationException("Hay una apertura pendiente. Consulta project_file/recovery_status u offline_status.");
+        if (_controller.Prerender.ManualEditLocked && !baseRead &&
+            !(tool == "editor_runtime" && operation == "prerender_stop") &&
+            !(tool == "export_sequence" && operation is ("status" or "list" or "failures")) &&
+            !(tool == "media_analysis" && operation is ("list" or "status")))
+            throw new InvalidOperationException("La edición está bloqueada por el preprocesado manual. Consulta editor_runtime/prerender_status o usa prerender_stop.");
+        if (_controller.AnalysisWork.Active == null) return;
+        if (baseRead || tool == "media_analysis" && operation is ("list" or "status" or "cancel") ||
+            tool == "editor_runtime" && operation is ("storage_inventory" or "prerender_stop" or "web_storage_review" or "web_storage_cancel") ||
+            tool == "web_media" && operation == "cancel" ||
+            tool == "export_sequence" && operation is ("status" or "cancel" or "list" or "failures" or "ack_failure" or "review_cleanup") ||
             tool == "premiere_interchange" && operation is ("inspect" or "status" or "cancel")) return;
         _controller.AnalysisWork.EnsureIdle();
     }
@@ -239,19 +267,18 @@ internal sealed class McpLiveHost : IDisposable
     }
     public object ApplyLocal(JsonElement args)
     {
-        _controller.AnalysisWork.EnsureIdle();
+        EnsureToolAvailable("apply_changelist", args);
         return _changes.Apply(args);
     }
 
     private Task<object> CaptureAsync(JsonElement args)
     {
-        var monitor = PanelRegistry.GetExistingPanelContent("monitor") as MonitorPanelView;
-        if (monitor == null || !monitor.IsVisible)
-            throw new InvalidOperationException("Abre el panel Previsualización para capturar un fotograma");
+
         var mode = McpJson.String(args, "mode") ?? "save_png";
         var at = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("at_seconds", out var time)
             ? time.GetDouble() : (double?)null;
-        return monitor.CaptureForMcpAsync(mode, at, McpJson.String(args, "output_path"));
+        return MonitorPanelView.CaptureForMcpAsync(_controller, mode, at, McpJson.String(args, "output_path"),
+            McpJson.String(args, "background"), McpJson.Bool(args, "overwrite"), _stop.Token);
     }
 
     private object Catalog(JsonElement args)
@@ -287,7 +314,8 @@ internal sealed class McpLiveHost : IDisposable
             effect_scopes = new[] { "clip", "selection", "track" },
             clip_placements = new[] { "empty", "overwrite", "insert" },
             visual_keyframes = Prometheus.Core.Model.KeyframeAnimation.VisualTargets.Keys.ToArray() };
-        var actions = McpChangeService.Actions.Where(a => Matches(a.Op)).Select(a =>
+        var actions = McpChangeService.Actions.Where(a => Matches(a.Op) &&
+            (a.Op != "mgt.import_transition" || MgtTransitionCatalog.ImportEnabled)).Select(a =>
             new { op = a.Op, required = a.Required, optional = a.Optional }).ToArray();
         var editorActions = McpEditorService.ActionIds.Where(Matches).ToArray();
         return kind switch
@@ -301,7 +329,7 @@ internal sealed class McpLiveHost : IDisposable
             "all" => new { effects, transitions, constants, actions, editor_actions = editorActions,
                 supported_tools = new[] { "get_state", "inspect_clip", "get_catalog", "mgt_guide",
                     "evaluate_changelist", "apply_changelist", "editor_action", "editor_history",
-                    "capture_frame", "project_file", "export_sequence", "media_analysis", "premiere_interchange" },
+                    "capture_frame", "project_file", "export_sequence", "media_analysis", "premiere_interchange", "media_relink", "link_shelf", "web_media", "editor_runtime" },
                 dependencies = RuntimeDependencies.Describe(),
                 analysis = new { whisper = WhisperTranscriptionService.IsAvailable, sam_seed = Sam2Bridge.IsAvailable,
                     sam_track = Sam2VideoBridge.IsAvailable, silence = true, alpha_proxy = true } },

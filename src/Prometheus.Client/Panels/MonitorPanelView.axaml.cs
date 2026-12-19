@@ -21,6 +21,7 @@ namespace Prometheus.Client.Panels;
 public partial class MonitorPanelView : UserControl
 {
     private bool _busy;
+    private readonly bool _tracePresentation = Environment.GetEnvironmentVariable("PROMETHEUS_O2_PRESENTATION_TRACE") == "1";
     private CancellationTokenSource? _pendingRender;
     private bool _compositeIncomplete;
     private double _requestedTime;
@@ -145,9 +146,12 @@ public partial class MonitorPanelView : UserControl
         SequenceFrame.SizeChanged += (_, _) => UpdateGizmo();
         ViewportHost.SizeChanged += (_, _) => FitSequenceFrame();
         NestedLayerHost.SizeChanged += (_, _) => { if (_attached) ShowTime(_requestedTime); };
+        _idleCacheTimer.Tick += SampleIdleCache;
         AttachedToVisualTree += (_, _) =>
         {
             _attached = true;
+            if (_strictPreviewCache || _reuseDrawingSurfaces) _idleCacheTimer.Start();
+            if (ProjectController.Instance is { } analysisController) analysisController.AnalysisWork.Changed += OnHeavyAnalysisChanged;
             PreviewUserSettings.Changed += SyncPreviewSettings;
             ChromaColorPicker.StateChanged += UpdateChromaPickState;
             UpdateChromaPickState();
@@ -160,6 +164,8 @@ public partial class MonitorPanelView : UserControl
         DetachedFromVisualTree += (_, _) =>
         {
             _attached = false;
+            _idleCacheTimer.Stop();
+            if (ProjectController.Instance is { } analysisController) analysisController.AnalysisWork.Changed -= OnHeavyAnalysisChanged;
             PreviewUserSettings.Changed -= SyncPreviewSettings;
             ResetDynamicPreview();
             CancelGizmoGesture();
@@ -404,7 +410,8 @@ public partial class MonitorPanelView : UserControl
         var rect = PreviewGeometry.PlaceLayer(SequenceFrame.Width, SequenceFrame.Height,
             entry.Gpu.Width, entry.Gpu.Height, state);
         var point = e.GetPosition(SequenceFrame);
-        var source = PreviewGeometry.MapDisplayPointToSource(rect, state, point.X, point.Y);
+        var displayPoint = PreviewGeometry.MapDisplayPointToSource(rect, state, point.X, point.Y);
+        var source = displayPoint is { } uv ? entry.Gpu.GeometrySettings.MapCenteredCrop(uv.X, uv.Y) : null;
         if (source == null)
         {
             ProjectController.Instance?.ReportStatus("Elige un punto dentro del medio seleccionado");
@@ -467,11 +474,29 @@ public partial class MonitorPanelView : UserControl
         var project = ProjectController.Instance?.CurrentProject;
         var sequence = project?.ActiveSequence;
         var measurement = _transport?.IsPlaying == true ? _transport.Diagnostics.Current : null;
+        if (_tracePresentation && measurement is { PresentationSurfacesRecorded: false })
+        {
+            // Avalonia exposes the concrete window's surface inventory, but its interface
+            // marks that property internal. This optional probe never controls rendering.
+            try
+            {
+                var platform = TopLevel.GetTopLevel(this)?.PlatformImpl;
+                var surfaces = platform?.GetType().GetProperty("Surfaces")?.GetValue(platform) as System.Collections.IEnumerable;
+                measurement.RecordPresentationSurfaces(surfaces?.Cast<object>().Select(surface =>
+                    surface.GetType().FullName ?? surface.GetType().Name).ToArray() ?? []);
+            }
+            catch (Exception error)
+            {
+                measurement.RecordPresentationSurfaces([]);
+                measurement.RecordFailure("presentation_surface_probe", error.Message);
+            }
+        }
         var completed = false;
         try
         {
             if (_layerProjectId != project?.Id)
             {
+                if (_layerProjectId != null) StopSamSelection();
                 ReleaseNestedLayers();
                 _layerProjectId = project?.Id;
             }
@@ -499,12 +524,16 @@ public partial class MonitorPanelView : UserControl
                         _ = RetryNestedWarmupAsync();
                     return;
                 }
+                var renderElapsed = Stopwatch.GetElapsedTime(renderStarted);
                 measurement?.Present(time, sequence!.Fps.Seconds, PreviewLongEdge, PreviewFps,
                     _groupLayer?.Gpu.Width ?? 0, _groupLayer?.Gpu.Height ?? 0,
-                    _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero);
+                    _groupLayer?.Gpu.LastCompositionWork ?? TimeSpan.Zero, renderElapsed,
+                    _lastGroupUpdate, _groupLayer?.Gpu.LastPresentationWait ?? TimeSpan.Zero,
+                    _groupLayer?.Gpu.LastPresentationQueueWait, _groupLayer?.Gpu.LastPresentationServerWait,
+                    _groupLayer?.Gpu.LastPresentationResumeWait);
                 if ((UsesDynamicPreview || UsesAutoPreview) && _transport?.IsPlaying == true && _nestedLayers.Count > 0 &&
                     previewRevision == _previewRevision)
-                    ObserveDynamicPreview(renderStarted, sequence!);
+                    ObserveDynamicPreview(time, renderElapsed, sequence!);
                 _nestedWarmupRetries = 0;
                 PreviewImage.IsVisible = false;
                 SetImage(null, null);

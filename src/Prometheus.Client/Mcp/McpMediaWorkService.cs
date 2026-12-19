@@ -39,9 +39,12 @@ internal sealed class McpMediaWorkService(ProjectController controller)
     public object Execute(JsonElement args) => McpJson.String(args, "operation") switch
     {
         "start" => Start(args),
-        "status" => Describe(Find(args)),
-        "cancel" => Cancel(Find(args)),
-        _ => throw new ArgumentException("operation debe ser start, status o cancel.")
+        "list" => new { active = GUIActive(), jobs = _jobs.Values.Reverse().Select(Describe).ToArray(),
+            auxiliary_jobs = controller.AnalysisWork.AuxiliaryJobs.Select(item => item.Status).ToArray(),
+            recent_editor_jobs = controller.AnalysisWork.Recent.ToArray() },
+        "status" => Status(args, cancel: false),
+        "cancel" => Status(args, cancel: true),
+        _ => throw new ArgumentException("operation debe ser start, list, status o cancel.")
     };
 
     public void CancelAll()
@@ -49,12 +52,30 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         foreach (var job in _jobs.Values.Where(item => item.State == "running").ToArray()) Cancel(job);
     }
 
-    private Job Find(JsonElement args)
-    {
-        var id = McpJson.String(args, "job_id") ?? throw new ArgumentException("Falta job_id.");
-        return _jobs.TryGetValue(id, out var job) ? job : throw new ArgumentException("No existe ese trabajo.");
-    }
+    private HeavyAnalysisWork.Job? GUIActive() => controller.AnalysisWork.Active is { } active
+        ? active.Snapshot(active.IsCancelling ? "cancelling" : "running") : null;
 
+    private object Status(JsonElement args, bool cancel)
+    {
+        var id = McpJson.String(args, "job_id");
+        if (id == null && !cancel) return new { active = GUIActive() };
+        if (id != null && _jobs.TryGetValue(id, out var job))
+            return cancel ? Cancel(job) : Describe(job);
+        if (id != null && controller.AnalysisWork.Active is { } active && active.Id == id)
+        {
+            if (cancel) active.Cancel();
+            return active.Snapshot(active.IsCancelling ? "cancelling" : "running");
+        }
+        var auxiliary = controller.AnalysisWork.AuxiliaryJobs.FirstOrDefault(item => item.Status.Id == id);
+        if (auxiliary != null)
+        {
+            if (cancel) auxiliary.Cancel();
+            return auxiliary.Status;
+        }
+        if (!cancel && controller.AnalysisWork.Recent.FirstOrDefault(item => item.Id == id) is { } finished)
+            return finished;
+        throw new ArgumentException("No existe ese trabajo activo.");
+    }
     private static object Cancel(Job job)
     {
         if (job.State == "running")
@@ -77,6 +98,18 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         var sequence = project.Sequences.FirstOrDefault(item =>
             item.Id == (McpJson.String(args, "sequence_id") ?? project.ActiveSequenceId))
             ?? throw new ArgumentException("Montaje no encontrado.");
+        if (kind == "alpha_proxy" && McpJson.String(args, "asset_id") is { } assetId)
+        {
+            var media = project.Assets.SingleOrDefault(item => item.Id == assetId)
+                ?? throw new ArgumentException("Medio no encontrado en la bandeja.");
+            var original = AlphaPreviewProxy.Original(media)
+                ?? throw new ArgumentException("No hay un MOV original local.");
+            var existing = _jobs.Values.FirstOrDefault(item => item.ProjectId == project.Id && item.Path == original &&
+                item.Kind == kind && item.State is ("running" or "cancelling"));
+            if (existing != null) return Describe(existing);
+            var poolJob = new Job(kind, project.Id, sequence.Id, new Clip { Id = "", AssetId = assetId }, original);
+            return Register(poolJob, PrepareAlphaProxy(poolJob, media));
+        }
         var clipId = McpJson.String(args, "clip_id") ?? controller.SelectedClipId;
         var clip = sequence.Clips.FirstOrDefault(item => item.Id == clipId)
             ?? throw new ArgumentException("Indica un clip del montaje.");
@@ -108,6 +141,13 @@ internal sealed class McpMediaWorkService(ProjectController controller)
             job.Work = controller.AnalysisWork.Begin("Transcripción Whisper", clip, "Preparando el audio…");
         else if (kind == "sam_track")
             job.Work = controller.AnalysisWork.Begin("Seguimiento SAM", clip, "Preparando el vídeo…");
+        else if (kind == "sam_seed")
+            job.Work = controller.AnalysisWork.Begin("Selección SAM", clip, "Preparando el fotograma…", showDialog: false);
+        return Register(job, run);
+    }
+
+    private object Register(Job job, Func<Task<object>> run)
+    {
         if (_jobs.Count >= 40)
         {
             var old = _jobs.Values.FirstOrDefault(item => item.State is "completed" or "cancelled" or "failed");
@@ -123,7 +163,15 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         try
         {
             await using (job.Work)
-                job.Result = await action();
+            {
+                try
+                {
+                    if (job.Work != null) await job.Work.WaitForPreparationAsync();
+                    job.Result = await action();
+                    job.Work?.Complete();
+                }
+                catch (Exception error) { job.Work?.Fail(error); throw; }
+            }
             job.Progress = 1;
             job.State = "completed";
             job.Stage = "complete";
@@ -235,7 +283,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         var fps = project.Sequences.Single(sequence => sequence.Id == job.SequenceId).Fps.Seconds;
         return async () =>
         {
-            var token = job.Cancellation.Token;
+            var token = job.Token;
             var frame = await Task.Run(() =>
             {
                 using var gpu = new GpuVideoSurface(job.Path, still: still, initialSeconds: sourceTime, exactDecode: !still);
@@ -245,6 +293,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
             }, token);
             job.Stage = "segmenting";
             job.Progress = 0.15;
+            job.Work?.Report("segmenting", "Calculando máscara SAM…", job.Progress);
             await using var worker = new Sam2Bridge();
             await worker.PrepareAsync(frame.Width, frame.Height, frame.Bgra, token);
             var mask = await worker.PredictAsync(points.Select(point => (
@@ -375,6 +424,7 @@ internal sealed class McpMediaWorkService(ProjectController controller)
         return new { job_id = job.Id, kind = job.Kind, state,
             stage = progress?.Stage ?? job.Stage, progress = progress?.Fraction ?? job.Progress,
             project_id = job.ProjectId, sequence_id = job.SequenceId,
-            clip_id = job.Clip.Id, error = job.Error, result = job.Result };
+            clip_id = string.IsNullOrEmpty(job.Clip.Id) ? null : job.Clip.Id,
+            asset_id = job.Clip.AssetId, error = job.Error, result = job.Result };
     }
 }

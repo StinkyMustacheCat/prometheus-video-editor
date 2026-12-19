@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -151,11 +152,46 @@ public partial class ProjectController
         SetSelectedClip(rootClipId);
         ClipLocateRequested?.Invoke(rootClipId, atSeconds);
     }
+    private WebDownloadStorage? _webDownloads;
+    internal WebDownloadStorage WebDownloads => _webDownloads ??= new(this);
+
+    internal event Action<string, string?, string>? ExportCleanupRequested;
+
+    internal bool IsExportProjectActive(string projectId, string? projectPath) =>
+        CurrentProject.Id == projectId && string.Equals(CurrentProjectPath, projectPath, StringComparison.OrdinalIgnoreCase);
+
+    internal ExportFollowUpResult CompleteExport(string path, string projectId, string? projectPath, ExportFollowUp followUp)
+    {
+        var result = ExportFollowUpActions.Run(path, followUp, IsExportProjectActive(projectId, projectPath));
+        if (followUp.ShowReview && result.Cleanup == "ready")
+            ExportCleanupRequested?.Invoke(projectId, projectPath, path);
+        if (result.RevealError != null || result.PlayError != null)
+            ReportNotice("export-followup:" + path, "Archivo exportado", result.RevealError ?? result.PlayError!);
+        return result;
+    }
+
+    internal void MediaAvailabilityChanged()
+    {
+        _projectStateVersion++;
+        SubtitleRenderPlan.Invalidate(CurrentProject);
+        Transport.RefreshAudio();
+        StateChanged?.Invoke();
+    }
+
     public event Action<string>? StatusMessageRequested;
     public Func<(double Playhead, double Offset, double Zoom)>? CaptureSequenceView { get; set; }
     public void ReportStatus(string message) => StatusMessageRequested?.Invoke(message);
 
     private readonly ProjectHistory _history = new();
+    internal async Task<(int Total, ProjectHistory.Entry[] Entries)> ReadHistoryAsync(int offset, int limit, CancellationToken token)
+    {
+        var projectId = CurrentProject.Id;
+        var path = CurrentProjectPath;
+        var history = await Task.Run(() => _history.Read(path, offset, limit, token), token);
+        if (projectId != CurrentProject.Id || path != CurrentProjectPath)
+            throw new InvalidOperationException("El proyecto cambió al consultar el historial.");
+        return history;
+    }
     internal EditorNotifications Notifications { get; } = new();
 
     internal sealed record HistoryTarget(string ProjectId, string? ProjectPath, int Revision);
@@ -429,7 +465,7 @@ public partial class ProjectController
         StateChanged?.Invoke();
     }
 
-    public async Task<(int Recovered, int Missing)> OpenProjectWithoutDialogAsync(string path, bool discardUnsaved,
+    public async Task<(int Recovered, IReadOnlyList<MissingAssetInfo> Missing)> OpenProjectWithoutDialogAsync(string path, bool discardUnsaved,
         CancellationToken cancellation = default)
     {
         if (IsDirty && !discardUnsaved)
@@ -444,7 +480,7 @@ public partial class ProjectController
         VerifyOpen(guard);
         AdoptProject(project, full, full, recoveryFile: null, dirty: recovered.Count > 0);
         RecordAction("Abrir proyecto", recovered.Count > 0 ? $"{recovered.Count} medios reconectados" : null);
-        return (recovered.Count, report.MissingAssets.Count);
+        return (recovered.Count, report.MissingAssets);
     }
 
     public void SaveProjectToPath(string path)
@@ -461,6 +497,7 @@ public partial class ProjectController
             CopyLutResources(snapshot, ResourceProjectPath, full);
             MgtImageStore.CopyReferenced(snapshot, ResourceProjectPath, full);
             SamMaskTrackStore.CopyReferenced(snapshot, ResourceProjectPath, full);
+            ManagedWebDownload.ProtectExternalReferences(snapshot, full);
             ProjectStore.SaveTransactional(snapshot, full);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

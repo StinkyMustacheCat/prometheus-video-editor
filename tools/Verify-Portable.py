@@ -1,7 +1,7 @@
 """Non-destructive package checks. Does not open the main editor or user projects.
 Usage: python Verify-Portable.py PORTABLE_DIRECTORY [--gpu] [--ai] [--runtime VERSION]
 """
-import argparse,json,os,pathlib,subprocess
+import argparse,json,os,pathlib,subprocess,tempfile
 
 def main():
     p=argparse.ArgumentParser()
@@ -48,8 +48,22 @@ def main():
         result=subprocess.run([str(root/'MgtLive/Prometheus.MgtLive.exe'),'--gpu-probe'],capture_output=True,text=True,timeout=60,env=env,cwd=root)
         assert result.returncode==0,(result.stdout,result.stderr)
         assert 'gpu-ok' in result.stdout,result.stdout
-        sample=root/'Ejemplos MGT/composition.mgt.json'
-        result=subprocess.run([str(root/'MgtLive/Prometheus.MgtLive.exe'),'--client-probe',str(sample)],capture_output=True,text=True,timeout=120,env=env,cwd=root)
+        with tempfile.TemporaryDirectory(prefix='prometheus-mgt-qa-') as temp:
+            sample = root / 'Ejemplos MGT/composition.mgt.json'
+            if not sample.is_file():
+                sample = pathlib.Path(temp) / 'composition.mgt.json'
+                sample.write_text(json.dumps({
+                    'version': 4, 'name': 'Portable QA',
+                    'parameters': [
+                        {'id': 'color', 'label': 'Color', 'type': 'color', 'default': '#ff0000'},
+                        {'id': 'title', 'label': 'Title', 'type': 'text', 'default': 'QA'}
+                    ],
+                    'html': '<div id="box"><span id="title"></span></div>',
+                    'css': '#box{position:absolute;left:10%;top:20%;width:80%;height:60%;background:red;text-align:center} #title{position:absolute;left:45%;top:45%;font-size:30px}',
+                    'render': "ctx.root.querySelector('#box').style.backgroundColor=ctx.params.color; ctx.root.querySelector('#title').textContent=ctx.params.title;",
+                    'recommended': {'duration': 6, 'aspect': 'horizontal'}
+                }), encoding='utf-8')
+            result=subprocess.run([str(root/'MgtLive/Prometheus.MgtLive.exe'),'--client-probe',str(sample)],capture_output=True,text=True,timeout=120,env=env,cwd=root)
         assert result.returncode==0,(result.stdout,result.stderr)
         assert 'cross-process-gpu-ok' in result.stdout,result.stdout
         print('PASS CEF GPU texture, alpha, live parameters and cross-process sharing')

@@ -129,6 +129,8 @@ public partial class TimelinePanelView : UserControl
         _transport = controller.Transport;
         _transport.PositionChanged += OnTransportPositionChanged;
         _transport.PlayingChanged += UpdatePlayIcon;
+        _transport.SettingsChanged += SyncTransportSettings;
+        SyncTransportSettings();
         _controller.StateChanged += RefreshFromProject;
         _controller.ClipSelectionChanged += RefreshTransitionSelection;
         _controller.ClipLocateRequested += (clipId, at) =>
@@ -228,7 +230,7 @@ public partial class TimelinePanelView : UserControl
         LoopToggle.IsCheckedChanged += (_, _) => { if (_transport != null) _transport.LoopEnabled = LoopToggle.IsChecked == true; };
         PreviewSpeedBox.SelectionChanged += (_, _) =>
         {
-            var speeds = new[] { 0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0 };
+            var speeds = PreviewSpeeds;
             if (_transport != null && PreviewSpeedBox.SelectedIndex >= 0 && PreviewSpeedBox.SelectedIndex < speeds.Length)
                 _transport.SetPreviewSpeed(speeds[PreviewSpeedBox.SelectedIndex]);
         };
@@ -297,7 +299,7 @@ public partial class TimelinePanelView : UserControl
                 TimelineCanvas.ZoomPixelsPerSecond = TimelineCanvas.ZoomPixelsPerSecond;
             };
             panel.Children.Add(unlimitedZoom);
-            panel.Children.Add(new TextBlock { Text = "Eliminar hueco", FontSize = 11, Foreground = Brushes.White });
+            panel.Children.Add(new TextBlock { Text = "Cierre tras recortes", FontSize = 11, Foreground = Brushes.White });
             _gapModePicker = new ComboBox { ItemsSource = new[] { "Por pista", "Clásico · todas las pistas" } };
             _gapModePicker.SelectionChanged += (_, _) =>
             {
@@ -318,6 +320,15 @@ public partial class TimelinePanelView : UserControl
         _gapModePicker!.SelectedIndex = _controller?.CurrentProject.ActiveSequence?.CloseGapAllTracks == true ? 1 : 0;
         _refreshingGapMode = false;
         _timelineSettingsFlyout.ShowAt(TimelineSettingsButton);
+    }
+
+    private static readonly double[] PreviewSpeeds = [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0];
+
+    private void SyncTransportSettings()
+    {
+        if (_transport == null) return;
+        LoopToggle.IsChecked = _transport.LoopEnabled;
+        PreviewSpeedBox.SelectedIndex = Array.IndexOf(PreviewSpeeds, _transport.PreviewSpeed);
     }
 
     private void OnTransportPositionChanged(double time)
@@ -580,6 +591,14 @@ public partial class TimelinePanelView : UserControl
 
         DrawRulerMarks();
         PlayheadHead.ZIndex = 100;
+    }
+
+    internal IReadOnlyCollection<string> AutomationSelection => TimelineCanvas.Selection.SelectedClipIds;
+
+    internal void SelectForAutomation(string[] ids)
+    {
+        TimelineCanvas.Selection.SelectClips(ids);
+        _controller?.SetSelectedClip(ids.FirstOrDefault());
     }
 
     private void OnSelectionChanged()

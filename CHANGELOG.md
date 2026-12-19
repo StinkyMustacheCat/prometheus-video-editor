@@ -1,11 +1,15 @@
 # Cambios
 
+## 4.0.0 — Prometheus 4
+
+- Reproducción: se evita repetir búsquedas de MediaEngine mientras la anterior sigue pendiente. En el perfil NVIDIA, el lector de respaldo recupera las fuentes de alta frecuencia que dejan de entregar imágenes tras una búsqueda.
+- Composición y memoria: se selecciona automáticamente el conjunto de optimizaciones de reutilización, presupuesto y liberación de recursos verificado en una GPU NVIDIA dedicada con memoria y CPU suficientes. Se conserva el perfil AMD UMA y los ajustes explícitos.
+- Se han validado los codificadores H.264 y HEVC en el hardware NVIDIA, la recuperación de exportaciones y SAM/Whisper con CUDA en el equipo de referencia.
+
 ## 3.53.0
 
 - Ajustes incluye Almacenamiento y limpieza. Muestra tamaños del proyecto, medios externos, recursos, cachés y espacio libre por unidad.
 - Puedes limpiar cachés reconocidas y temporales abandonados, además de pausar el prerender automático para evitar que vuelva a ocupar el espacio recién liberado.
-- Limitación conocida: la exportación PRPROJ puede fallar si un clip pertenece a varios grupos de vínculo. Véase [Alcance y limitaciones](docs/LIMITACIONES.md); no se considera resuelta en esta integración.
-- El ensayo MCP heredado completo sigue pendiente; esta rama no constituye una publicación binaria.
 
 ## 3.52.0
 
@@ -161,7 +165,6 @@
 - El tirador de Roll Edit resalta el corte y comparte una sola zona de dibujo y detección del puntero.
 - Velocidad/Duración sigue disponible para el clip señalado y sus medios vinculados. El menú de transición permite elegir el lado del corte.
 - Copiar fotograma ofrece una imagen al portapapeles de Windows. El nombre sugerido al guardar incluye proyecto, montaje y código de tiempo.
-- La prueba de humo MCP comprueba el runtime, el rango de exportación y el MP4 con FFprobe; la espera de inicio tolera arranques lentos y detecta el cierre del editor.
 
 ## 3.24.0 | .NET 10 LTS
 

@@ -1,31 +1,58 @@
 param(
-    [string]$ReleasePath = (Join-Path $PSScriptRoot '..\dist\Prometheus-3.24.0'),
+    [string]$ReleasePath = (Join-Path $PSScriptRoot '..\dist\Prometheus-4.0.0'),
+    [string]$EvidenceDirectory = (Join-Path ([IO.Path]::GetTempPath()) ('Prometheus-MCP-Smoke-' + [Guid]::NewGuid().ToString('N'))),
     [switch]$Web,
     [switch]$Export
 )
 
 $ErrorActionPreference = 'Stop'
-$previousPipe = $env:PROMETHEUS_MCP_PIPE_NAME
-$env:PROMETHEUS_MCP_PIPE_NAME = 'PrometheusV2-Smoke-' + [Guid]::NewGuid().ToString('N')
 $release = [IO.Path]::GetFullPath($ReleasePath)
 $client = Join-Path $release 'Prometheus.Client.exe'
 $bridge = Join-Path $release 'McpBridge\Prometheus.McpBridge.exe'
-$ffmpeg = Join-Path $release 'Runtime\ffmpeg\ffmpeg.exe'
-$ffprobe = Join-Path $release 'Runtime\ffmpeg\ffprobe.exe'
-if (-not (Test-Path -LiteralPath $ffmpeg -PathType Leaf)) { $ffmpeg = Join-Path $release 'ffmpeg.exe' }
-if (-not (Test-Path -LiteralPath $ffprobe -PathType Leaf)) { $ffprobe = Join-Path $release 'ffprobe.exe' }
-$required = @($client, $bridge, $ffmpeg)
-if ($Export) { $required += $ffprobe }
-foreach ($path in $required) {
-    if (-not (Test-Path -LiteralPath $path)) { throw "Falta $path" }
+$runtime = Join-Path $release 'Runtime'
+$ffmpeg = Join-Path $runtime 'ffmpeg\ffmpeg.exe'
+$ffprobe = Join-Path $runtime 'ffmpeg\ffprobe.exe'
+foreach ($path in @($client, $bridge, $ffmpeg, $ffprobe)) {
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "Falta $path" }
 }
-$sample = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-mcp-smoke-" + [Guid]::NewGuid().ToString('N') + '.png')
-$captureFile = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-mcp-capture-" + [Guid]::NewGuid().ToString('N') + '.png')
-$projectFile = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-mcp-project-" + [Guid]::NewGuid().ToString('N') + '.pthproj')
-$exportFile = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-mcp-export-" + [Guid]::NewGuid().ToString('N') + '.mp4')
-$cancelFile = Join-Path ([IO.Path]::GetTempPath()) ("prometheus-mcp-cancel-" + [Guid]::NewGuid().ToString('N') + '.mp4')
-& $ffmpeg -v error -f lavfi -i color=c=red:s=64x64:d=1 -frames:v 1 -y $sample
-if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $sample)) { throw 'No se generó la imagen de prueba' }
+$evidence = [IO.Path]::GetFullPath($EvidenceDirectory)
+if (Test-Path -LiteralPath $evidence) { throw "El directorio de evidencia ya existe: $evidence" }
+$profile = Join-Path $evidence 'perfil'
+New-Item -ItemType Directory -Path $profile | Out-Null
+$previousEnvironment = @{}
+function Set-SmokeEnvironment([string]$name, [string]$value) {
+    $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
+    [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+}
+$directories = @{
+    LOCALAPPDATA='Local'; APPDATA='Roaming'; TEMP='Temp'; TMP='Temp'
+    PROMETHEUS_RECOVERY_ROOT='Recovery'; PROMETHEUS_EXPORT_QUEUE_ROOT='Queue'
+    PROMETHEUS_PRERENDER_CACHE_ROOT='Prerender'; PROMETHEUS_PREVIEW_PROXY_ROOT='Proxies'
+    PROMETHEUS_WAVEFORM_CACHE='Waveforms'; PROMETHEUS_LEGACY_WAVEFORM_CACHE='Waveforms'
+    PROMETHEUS_THUMBNAIL_CACHE_ROOT='Thumbnails'; PROMETHEUS_AUTH_TEMP='Auth'
+}
+foreach ($key in $directories.Keys) {
+    $path = Join-Path $profile $directories[$key]
+    New-Item -ItemType Directory -Force -Path $path | Out-Null
+    Set-SmokeEnvironment $key $path
+}
+$settings = @{
+    PROMETHEUS_PREVIEW_SETTINGS='preview.json'; PROMETHEUS_PRERENDER_SETTINGS_PATH='prerender.json'
+    PROMETHEUS_PROCESSING_SETTINGS_PATH='processing.json'; PROMETHEUS_RECENT_PROJECTS='recent.json'
+    PROMETHEUS_WEB_SETTINGS='web.txt'
+}
+foreach ($key in $settings.Keys) { Set-SmokeEnvironment $key (Join-Path $profile $settings[$key]) }
+Set-SmokeEnvironment 'PROMETHEUS_MCP_PIPE_NAME' ('Prometheus4-Smoke-' + [Guid]::NewGuid().ToString('N'))
+Set-SmokeEnvironment 'PROMETHEUS_RUNTIME_ROOT' $runtime
+Set-SmokeEnvironment 'PROMETHEUS_RECOVERY_INCLUDE_LEGACY' '0'
+Set-SmokeEnvironment 'PYTHONDONTWRITEBYTECODE' '1'
+$sample = Join-Path $evidence 'sample.png'
+$captureFile = Join-Path $evidence 'capture.png'
+$projectFile = Join-Path $evidence 'smoke.pthproj'
+$exportFile = Join-Path $evidence 'export.mp4'
+$cancelFile = Join-Path $evidence 'cancel.mp4'
+$stages = [ordered]@{ startup='not-run'; local_import='not-run'; editing='not-run'; save_reopen='not-run'; recovery='not-run'; export='not-run'; nested='not-run'; placeholder='not-run'; web='not-run'; capture_modes='not-run'; export_cancel='not-run' }
+$stage = 'startup'
 
 function Invoke-Rpc([string]$method, [hashtable]$params) {
     $request = @{ jsonrpc = '2.0'; id = 1; method = $method }
@@ -38,9 +65,9 @@ function Invoke-Rpc([string]$method, [hashtable]$params) {
 }
 function Tool([string]$name, [hashtable]$arguments, [bool]$allowError = $false) {
     $result = Invoke-Rpc 'tools/call' @{ name = $name; arguments = $arguments }
-    $payload = $result.content[0].text
-    if ($result.isError -and -not $allowError) { throw "${name}: $payload" }
-    return $payload | ConvertFrom-Json
+    $value = $result.content[0].text | ConvertFrom-Json
+    if ($result.isError -and -not $allowError) { throw "${name}: $($result.content[0].text)" }
+    return $value
 }
 function Check([bool]$condition, [string]$message) {
     if (-not $condition) { throw $message }
@@ -49,20 +76,26 @@ function Check([bool]$condition, [string]$message) {
 $app = $null
 $server = $null
 try {
-    $app = Start-Process -FilePath $client -PassThru -WindowStyle Hidden
-    $startupDeadline = [DateTime]::UtcNow.AddSeconds(30)
-    while ($true) {
-        if ($app.HasExited) { throw "Prometheus se cerró al arrancar (código $($app.ExitCode))." }
+    Check (@(Get-ChildItem -LiteralPath $env:PROMETHEUS_RECOVERY_ROOT -Force).Count -eq 0) 'El directorio aislado de recuperación debe estar vacío'
+    & $ffmpeg -v error -f lavfi -i color=c=red:s=64x64:d=1 -frames:v 1 -y $sample
+    Check ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $sample)) 'No se generó la imagen de prueba'
+    $app = Start-Process -FilePath $client -WorkingDirectory $release -PassThru -WindowStyle Hidden
+    $ready = $null
+    for ($i = 0; $i -lt 60; $i++) {
+        if ($app.HasExited) { throw "El editor terminó durante el arranque: $($app.ExitCode)" }
         try {
-            $initial = Tool 'get_state' @{ scope = 'summary' }
-            break
+            $ready = Tool 'project_file' @{ operation='recovery_status' }
+            if (-not $ready.startup_pending -and -not $ready.open) { break }
+            if ($ready.open) { throw 'Se abrió una recuperación inesperada en un perfil nuevo' }
+        } catch {
+            if ($ready -and $ready.open) { throw }
         }
-        catch {
-            if ($_.Exception.Message -notlike 'get_state: No se pudo comunicar con Prometheus*' -or
-                [DateTime]::UtcNow -ge $startupDeadline) { throw }
-            Start-Sleep -Milliseconds 250
-        }
+        Start-Sleep -Milliseconds 500
     }
+    $ready | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath (Join-Path $evidence 'startup-recovery.json') -Encoding utf8
+    Check ($null -ne $ready -and -not $ready.startup_pending -and -not $ready.open -and @($ready.recoveries).Count -eq 0) 'El arranque/recuperación aislada no quedó limpio'
+    $stages.startup = 'ok'; $stage = 'local_import'
+    $initial = Tool 'get_state' @{ scope = 'summary' }
     $sequence = Tool 'get_state' @{ scope = 'sequence' }
     $video = @($sequence.tracks | Where-Object { $_.Kind -eq 'video' } | Sort-Object Order)[0]
     $audio = @($sequence.tracks | Where-Object { $_.Kind -eq 'audio' } | Sort-Object Order)[0]
@@ -96,6 +129,7 @@ try {
     $capture = Tool 'capture_frame' @{ mode='save_png'; at_seconds=0; output_path=$captureFile }
     Check ((Test-Path -LiteralPath $captureFile) -and $capture.width -gt 0) 'No se capturó el fotograma'
 
+    $stages.local_import = 'ok'; $stage = 'editing'
     $bad = Tool 'evaluate_changelist' @{ actions=@(@{ op='clip.move'; clip_id=$clip.clip.Id; track_id=$audio.Id; at_seconds=0 }) } $true
     Check ($bad.valid -eq $false) 'Un movimiento incompatible fue aceptado'
 
@@ -114,21 +148,26 @@ try {
     $opened = Tool 'project_file' @{ operation='open'; file_path=$projectFile }
     Check ($opened.project_id -eq $initial.project.Id) 'No se reabrió el mismo proyecto'
 
+    $stages.editing = 'ok'; $stages.save_reopen = 'ok'
     $exportStage = 'not-run'
     if ($Export) {
+        $stage = 'export'
         $beforeExport = Tool 'get_state' @{ scope='summary' }
+        $exportEnd = 12 / [double]$beforeExport.fps
+        Check ($beforeExport.duration_seconds -ge $exportEnd) 'La duración del montaje es insuficiente para el rango de prueba'
         $exportSetup = Tool 'evaluate_changelist' @{ expected_revision=$beforeExport.project.Revision; actions=@(
+            @{ op='sequence.clear_export_range' },
             @{ op='sequence.set_canvas'; width=256; height=256 },
             @{ op='sequence.set_export_in'; at_seconds=0 },
-            @{ op='sequence.set_export_out'; at_seconds=0.2 }
+            @{ op='sequence.set_export_out'; at_seconds=$exportEnd }
         ) }
-        Check ($exportSetup.valid -eq $true) 'No se evaluó el rango de exportación'
+        Check ($exportSetup.valid -eq $true) ('No se evaluó el rango de exportación: ' + ($exportSetup | ConvertTo-Json -Depth 12 -Compress))
         $setupApplied = Tool 'apply_changelist' @{ plan_id=$exportSetup.plan_id; expected_revision=$beforeExport.project.Revision }
-        $preflight = Tool 'export_sequence' @{ operation='preflight'; range='marked'; output_path=$exportFile }
+        $preflight = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile; range='marked' }
         Check ($preflight.ready -eq $true) "Preflight falló: $($preflight.issues -join ', ')"
         $range = Tool 'get_state' @{ scope='io' }
-        Check ($range.clips.Count -eq 1 -and $range.in_seconds -eq 0 -and $range.out_seconds -eq 0.2) 'El scope io no respetó las marcas'
-        $job = Tool 'export_sequence' @{ operation='start'; range='marked'; output_path=$exportFile; expected_revision=$setupApplied.new_revision }
+        Check ($range.clips.Count -eq 1 -and [math]::Abs($range.out_seconds - $exportEnd) -lt 0.0001) 'El scope io no respetó las marcas'
+        $job = Tool 'export_sequence' @{ operation='start'; output_path=$exportFile; range='marked'; expected_revision=$preflight.revision }
         for ($i = 0; $i -lt 90; $i++) {
             Start-Sleep -Milliseconds 500
             $status = Tool 'export_sequence' @{ operation='status'; job_id=$job.job_id }
@@ -137,18 +176,17 @@ try {
         $exportStage = $status.state
         Check ($exportStage -eq 'completed') "Exportación falló: $($status.error)"
         Check (Test-Path -LiteralPath $exportFile) 'No se creó MP4'
-        $probe = & $ffprobe -v error -show_entries stream=codec_type,nb_frames -of csv=p=0 $exportFile
-        Check ($LASTEXITCODE -eq 0) 'FFprobe no pudo leer el MP4 exportado'
+        $probe = & $ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of default=nw=1:nk=1 $exportFile
         $probeText = $probe -join "`n"
-        Check ($probe -contains 'video,12') "Fotogramas exportados inesperados: $probeText"
-        Check ($probeText -match 'audio') 'La exportación no contiene audio'
-        $existing = Tool 'export_sequence' @{ operation='preflight'; range='marked'; output_path=$exportFile }
+        $expectedFrames = 12
+        Check ([string]($probeText.Trim()) -eq [string]$expectedFrames) "Fotogramas exportados inesperados: $probeText; esperados: $expectedFrames"
+                $audioProbe = & $ffprobe -v error -select_streams a:0 -show_entries stream=codec_type -of default=nw=1:nk=1 $exportFile
+        Check ($audioProbe -contains 'audio') 'La exportación no contiene audio'
+        $existing = Tool 'export_sequence' @{ operation='preflight'; output_path=$exportFile; range='marked' }
         Check ($existing.ready -eq $false) 'Preflight permitió reemplazar el archivo sin overwrite'
-        $clearRange = Tool 'evaluate_changelist' @{ actions=@(@{ op='sequence.clear_export_range' }) }
-        $clearedRange = Tool 'apply_changelist' @{ plan_id=$clearRange.plan_id }
-        Check ($clearedRange.applied -eq $true) 'No se limpiaron las marcas antes de editar'
     }
 
+    $stages.export = $exportStage; $stage = 'nested'
     $beforeNested = Tool 'get_state' @{ scope='summary' }
     $nestedPlan = Tool 'evaluate_changelist' @{ expected_revision=$beforeNested.project.Revision; actions=@(
         @{ op='clip.duplicate'; clip_id=$clip.clip.Id; track_id=$video.Id; at_seconds=6; result='dup' },
@@ -170,6 +208,7 @@ try {
     $unnestApply = Tool 'apply_changelist' @{ plan_id=$unnest.plan_id; expected_revision=$beforeUnnest.project.Revision }
     Check ($unnestApply.applied -eq $true) 'No se desanidó'
 
+    $stages.nested = 'ok'; $stage = 'placeholder'
     $beforePlaceholder = Tool 'get_state' @{ scope='summary' }
     $placeholderPlan = Tool 'evaluate_changelist' @{ expected_revision=$beforePlaceholder.project.Revision; actions=@(
         @{ op='media.create_placeholder'; duration_seconds=5; track_id=$video.Id; at_seconds=15; result='ph' },
@@ -180,8 +219,10 @@ try {
     $filled = Tool 'inspect_clip' @{ clip_id=$placeholderApply.references.'$ph' }
     Check ($filled.clip.asset_id -eq $applied.references.'$img.asset_id') 'El espacio reservado no se llenó'
 
+    $stages.placeholder = 'ok'
     $webStage = 'not-run'
     if ($Web) {
+        $stage = 'web'
         $python = (Get-Command python -ErrorAction Stop).Source
         $port = Get-Random -Minimum 18000 -Maximum 26000
         $directory = Split-Path -Parent $sample
@@ -212,6 +253,7 @@ try {
         Check ($againClip.clip.Name -ne 'Preparando medio…') 'El enlace resuelto creó otra cápsula provisional'
     }
 
+    $stages.web = $webStage; $stage = 'capture_modes'
     $addedCapture = Tool 'capture_frame' @{ mode='add_to_media'; at_seconds=0 }
     $afterCapture = Tool 'get_state' @{ scope='project' }
     Check (@($afterCapture.assets | Where-Object { $_.Id -eq $addedCapture.id }).Count -eq 1) 'La captura no se añadió a Medios'
@@ -222,16 +264,21 @@ try {
     $inserted = Tool 'inspect_clip' @{ clip_id=$insertCapture.id }
     Check ($inserted.clip.Id -eq $insertCapture.id) 'La captura insertada no creó clip'
 
+    $stages.capture_modes = 'ok'
     $cancelStage = 'not-run'
     if ($Export) {
+        $stage = 'export_cancel'
         $beforeCancel = Tool 'get_state' @{ scope='summary' }
         $cancelPlan = Tool 'evaluate_changelist' @{ expected_revision=$beforeCancel.project.Revision; actions=@(
+            @{ op='sequence.clear_export_range' },
             @{ op='sequence.set_export_in'; at_seconds=0 },
-            @{ op='sequence.set_export_out'; at_seconds=3 }
+            @{ op='sequence.set_export_out'; at_seconds=[math]::Min(3.0, [double]$beforeCancel.duration_seconds) }
         ) }
         Check ($cancelPlan.valid -eq $true) 'No se pudo preparar exportación para cancelar'
         $cancelSetup = Tool 'apply_changelist' @{ plan_id=$cancelPlan.plan_id; expected_revision=$beforeCancel.project.Revision }
-        $cancelJob = Tool 'export_sequence' @{ operation='start'; range='marked'; output_path=$cancelFile; expected_revision=$cancelSetup.new_revision }
+        $cancelPreflight = Tool 'export_sequence' @{ operation='preflight'; output_path=$cancelFile; range='marked' }
+        Check ($cancelPreflight.ready -eq $true) ('Preflight cancelación falló: ' + ($cancelPreflight | ConvertTo-Json -Depth 12 -Compress))
+        $cancelJob = Tool 'export_sequence' @{ operation='start'; output_path=$cancelFile; range='marked'; expected_revision=$cancelPreflight.revision }
         $cancelRequest = Tool 'export_sequence' @{ operation='cancel'; job_id=$cancelJob.job_id }
         for ($i = 0; $i -lt 40; $i++) {
             Start-Sleep -Milliseconds 250
@@ -243,24 +290,38 @@ try {
         Check (-not (Test-Path -LiteralPath $cancelFile)) 'La exportación cancelada dejó salida final'
     }
 
-    [pscustomobject]@{
-        release=$release; local_import='ok'; effect='ok'; evaluation_read_only='ok';
-        incompatible_move='rejected'; undo_redo='ok'; capture='ok'; project_file='ok';
-        nested='ok'; placeholder='ok'; keyframes='ok'; web=$webStage; export=$exportStage;
-        capture_modes='ok'; export_cancel=$cancelStage
-    } | ConvertTo-Json -Compress
+    $stages.export_cancel = $cancelStage; $stage = 'recovery'
+    # A fixture copied from the smoke test's own saved project belongs only to this profile.
+    $fixture = Join-Path $env:PROMETHEUS_RECOVERY_ROOT 'smoke-recovery.pthproj'
+    $fixtureEvidence = Join-Path $evidence 'recovery-fixture.pthproj'
+    Copy-Item -LiteralPath $projectFile -Destination $fixtureEvidence
+    Copy-Item -LiteralPath $fixtureEvidence -Destination $fixture
+    $recoveries = Tool 'project_file' @{ operation='recoveries' }
+    Check (@($recoveries.recoveries | Where-Object { $_.file_path -eq $fixture }).Count -eq 1) 'No se encontró la copia aislada de prueba'
+    $recovered = Tool 'project_file' @{ operation='recover'; file_path=$fixture; discard_unsaved=$true }
+    Check ($recovered.project_id -eq $initial.project.Id -and $recovered.dirty) 'No se recuperó el proyecto aislado esperado'
+    $recoveredState = Tool 'get_state' @{ scope='summary' }
+    Check ($recoveredState.clip_count -eq 1 -and $recoveredState.asset_count -eq 1 -and -not $recoveredState.startup.offline_request_id) 'El proyecto recuperado está incompleto o pendiente de medios'
+    $recoveredCapture = Join-Path $evidence 'recovered-capture.png'
+    $recoveryFrame = Tool 'capture_frame' @{ mode='save_png'; at_seconds=0; output_path=$recoveredCapture }
+    Check ((Test-Path -LiteralPath $recoveredCapture) -and $recoveryFrame.width -gt 0) 'No se pudo capturar el proyecto recuperado'
+    $recoveredSave = Tool 'project_file' @{ operation='save'; file_path=(Join-Path $evidence 'recovered.pthproj') }
+    Check (-not $recoveredSave.dirty) 'No se guardó el proyecto recuperado'
+    $stages.recovery = 'restored-captured-saved'
+    [pscustomobject]@{ release=$release; version=(Get-Item -LiteralPath (Join-Path $release 'Prometheus.Client.dll')).VersionInfo.ProductVersion; result='passed'; stages=$stages } |
+        ConvertTo-Json -Depth 10 | Tee-Object -FilePath (Join-Path $evidence 'smoke-result.json')
+}
+catch {
+    $stages[$stage] = 'failed'
+    [pscustomobject]@{ release=$release; result='failed'; failed_stage=$stage; error=$_.Exception.Message; stages=$stages } |
+        ConvertTo-Json -Depth 10 | Set-Content -LiteralPath (Join-Path $evidence 'smoke-result.json') -Encoding utf8
+    throw
 }
 finally {
-    $env:PROMETHEUS_MCP_PIPE_NAME = $previousPipe
     if ($server) { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }
-    if ($app) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue }
-    if (Test-Path -LiteralPath $sample) { Remove-Item -LiteralPath $sample -Force }
-    if (Test-Path -LiteralPath $captureFile) { Remove-Item -LiteralPath $captureFile -Force }
-    if (Test-Path -LiteralPath $projectFile) { Remove-Item -LiteralPath $projectFile -Force }
-    if (Test-Path -LiteralPath $exportFile) { Remove-Item -LiteralPath $exportFile -Force }
-    if (Test-Path -LiteralPath $cancelFile) { Remove-Item -LiteralPath $cancelFile -Force }
-    $assets = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $projectFile) (([IO.Path]::GetFileNameWithoutExtension($projectFile)) + '.assets')))
-    $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
-    if ($assets.StartsWith($tempRoot, [StringComparison]::OrdinalIgnoreCase) -and
-        (Test-Path -LiteralPath $assets)) { Remove-Item -LiteralPath $assets -Recurse -Force }
+    if ($app) { Stop-Process -Id $app.Id -ErrorAction SilentlyContinue; $app.WaitForExit(5000) | Out-Null }
+    foreach ($key in $previousEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($key, $previousEnvironment[$key], 'Process')
+    }
+    # Preserve the isolated profile and artifacts as audit evidence.
 }

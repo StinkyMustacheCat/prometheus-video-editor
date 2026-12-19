@@ -148,10 +148,9 @@ public static class PremiereRenderService
 
     internal static Clip[][] NestedPlacements(Sequence sequence, Dictionary<string, Track> tracks)
     {
-        var groups = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (Id: id, Group: group.Id)))
-            .ToDictionary(item => item.Id, item => item.Group);
+        var groups = ClipLinkOperations.Index(ClipLinkOperations.Normalize(sequence, out _));
         return sequence.Clips.Where(clip => NestedMediaOperations.IsNested(clip) && tracks[clip.TrackId].Role != "subtitle")
-            .GroupBy(clip => (clip.AssetId, Link: groups.GetValueOrDefault(clip.Id) ?? clip.Id,
+            .GroupBy(clip => (clip.AssetId, Link: groups.GetValueOrDefault(clip.Id)?.Id ?? clip.Id,
                 clip.TimelineStart, clip.SourceIn, clip.Duration, clip.Speed))
             // Premiere keeps the A/V link through XML when both streams are in the same file.
             .SelectMany(group => group.Count() == 2 && group.Select(clip => tracks[clip.TrackId].Kind).Distinct().Count() == 2

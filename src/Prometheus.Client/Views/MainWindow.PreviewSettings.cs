@@ -106,7 +106,7 @@ public partial class MainWindow
         {
             dynamicNote.Text = quality.SelectedIndex switch
             {
-                PreviewUserSettings.DynamicQualityIndex => "Dinámica adapta la resolución del monitor durante la reproducción.",
+                PreviewUserSettings.DynamicQualityIndex => "Dinámica ajusta la resolución interna del monitor durante la reproducción. Al pausar, muestra la calidad original.",
                 PreviewUserSettings.AutoQualityIndex => "Automática ajusta la composición al monitor y adapta por separado el lector de MOV con alfa. Al pausar vuelve a la calidad original.",
                 _ => null
             };

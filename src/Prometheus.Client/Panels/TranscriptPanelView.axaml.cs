@@ -296,12 +296,14 @@ public partial class TranscriptPanelView : UserControl
         if (selection == null)
         { controller.ReportStatus("Selecciona un clip con audio en la línea de tiempo."); return; }
         var (audio, asset, path) = selection.Value;
+        HeavyAnalysisWork.Session? session = null;
         try
         {
             if (!WhisperTranscriptionService.IsAvailable)
                 throw new InvalidOperationException("El motor Whisper local no está disponible.");
             var stream = LocalMediaService.AudioOrdinal(asset, audio, path);
-            await using var work = controller.AnalysisWork.Begin("Transcripción Whisper", audio, "Preparando el audio…");
+            var work = session = controller.AnalysisWork.Begin("Transcripción Whisper", audio, "Preparando el audio…");
+            await work.WaitForPreparationAsync();
             var result = await WhisperTranscriptionService.TranscribeAsync(path, audio,
                 "Whisper · " + asset.Name, work.Token, work, stream);
             work.Token.ThrowIfCancellationRequested();
@@ -324,13 +326,15 @@ public partial class TranscriptPanelView : UserControl
             Refresh();
             Apply();
             controller.ReportStatus($"Whisper: {result.Document.Words.Count} palabras · {result.Device.ToUpperInvariant()}");
+            work.Complete();
         }
         catch (OperationCanceledException)
         {
             InfoText.Text = "Transcripción cancelada";
             controller.ReportStatus(InfoText.Text);
         }
-        catch (Exception ex) { controller.ReportStatus("Whisper: " + ex.Message); InfoText.Text = ex.Message; }
+        catch (Exception ex) { session?.Fail(ex); controller.ReportStatus("Whisper: " + ex.Message); InfoText.Text = ex.Message; }
+        finally { if (session != null) await session.DisposeAsync(); }
     }
 
     private async System.Threading.Tasks.Task ExportAsync()

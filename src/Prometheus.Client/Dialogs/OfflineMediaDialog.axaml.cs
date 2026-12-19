@@ -101,17 +101,14 @@ public partial class OfflineMediaDialog : Window
         SearchFolderButton.Click += async (_, _) => await SearchFolderAsync();
         KeepOfflineButton.Click += (_, _) => MarkSelectedAsOffline();
 
-        ApplyButton.Click += (_, _) =>
-        {
-            WasCancelled = false;
-            Close();
-        };
+        ApplyButton.Click += (_, _) => Answer(true);
+        CancelButton.Click += (_, _) => Answer(false);
+    }
 
-        CancelButton.Click += (_, _) =>
-        {
-            WasCancelled = true;
-            Close();
-        };
+    internal void Answer(bool proceed)
+    {
+        WasCancelled = !proceed;
+        Close();
     }
 
     private void UpdateSummary()

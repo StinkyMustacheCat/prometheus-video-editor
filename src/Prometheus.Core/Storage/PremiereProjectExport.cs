@@ -86,8 +86,9 @@ public static partial class PremiereProjectExport
             var sample = SampleTicks(montage);
             var placements = new Dictionary<string, XElement>(StringComparer.Ordinal);
             var clipsByTrack = montage.Clips.ToLookup(clip => clip.TrackId);
-            var groups = montage.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (Id: id, Group: group)))
-                .ToDictionary(entry => entry.Id, entry => entry.Group);
+            var links = ClipLinkOperations.Normalize(montage, out var repaired);
+            if (repaired) Warnings.Add(ClipLinkOperations.ExportWarning(montage));
+            var groups = ClipLinkOperations.Index(links);
             var nested = new PremiereNestedExport(montage, _sequenceNames, groups);
             var children = new Dictionary<Sequence, Medium?>();
             var lanes = new List<(Track Track, List<XElement> Items)>();
@@ -172,7 +173,7 @@ public static partial class PremiereProjectExport
                     E("MZ.Sequence.PreviewFrameSizeWidth", montage.Width), E("MZ.Sequence.PreviewFrameSizeHeight", montage.Height),
                     E("MZ.Sequence.VideoTimeDisplayFormat", 108), E("Monitor.ProgramZoomOut", end),
                     E("MZ.WorkInPoint", 0), E("MZ.WorkOutPoint", end))),
-                MarkerOwner(markers), Links(montage.LinkGroups, placements), V("TrackGroups", 1,
+                MarkerOwner(markers), Links(links, placements), V("TrackGroups", 1,
                     GroupEntry(videoGroup, VideoType, 0), GroupEntry(audioGroup, AudioType, 1), GroupEntry(dataGroup, DataType, 2)),
                 E("Name", montage.Name), E("PreviewFormatIdentifier", Guid.NewGuid()));
 

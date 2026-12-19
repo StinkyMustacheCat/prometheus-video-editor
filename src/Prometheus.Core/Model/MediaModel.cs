@@ -110,6 +110,14 @@ public class StreamInfo
     [JsonPropertyName("duration")]
     public Rational Duration { get; set; } = Rational.Zero;
 
+    [JsonPropertyName("display_rotation")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int DisplayRotation { get; set; }
+
+    [JsonPropertyName("attached_picture")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AttachedPicture { get; set; }
+
     [JsonPropertyName("nominal_fps")]
     public Rational NominalFps { get; set; } = new(60, 1);
 

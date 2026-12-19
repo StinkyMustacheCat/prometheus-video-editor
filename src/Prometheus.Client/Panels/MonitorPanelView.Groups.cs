@@ -20,6 +20,7 @@ public partial class MonitorPanelView
     {
         public required Border Host { get; init; }
         public required CompositionDrawingSurface Drawing { get; init; }
+        public required Compositor Compositor { get; init; }
         public required CompositionSurfaceVisual Visual { get; init; }
         public required GpuGroupSurface Gpu { get; init; }
 
@@ -31,12 +32,50 @@ public partial class MonitorPanelView
             Visual.Scale = new Vector3D(1, -1, 1);
         }
 
-        public void Dispose()
+        public void Dispose() => Release(keepDrawing: false);
+
+        public void Release(bool keepDrawing)
         {
             ElementComposition.SetElementChildVisual(Host, null);
+            if (keepDrawing) Visual.Surface = null;
             Gpu.Dispose();
-            Drawing.Dispose();
+            if (!keepDrawing) Drawing.Dispose();
         }
+    }
+
+    private readonly bool _reuseDrawingSurfaces = Environment.GetEnvironmentVariable("PROMETHEUS_O3_REUSE_DRAWING_SURFACES") == "1";
+    private readonly List<(Compositor Compositor, CompositionDrawingSurface Drawing, long Bytes)> _idleDrawings = new();
+    private long DrawingCacheBytes => _idleDrawings.Sum(item => item.Bytes);
+
+    private CompositionDrawingSurface TakeDrawingSurface(Compositor compositor)
+    {
+        // A drawing belongs to its compositor. Retire entries on a context change.
+        for (var index = _idleDrawings.Count - 1; index >= 0; index--)
+        {
+            var item = _idleDrawings[index];
+            if (!ReferenceEquals(item.Compositor, compositor))
+            {
+                item.Drawing.Dispose();
+                _idleDrawings.RemoveAt(index);
+                MemoryDiagnostics.DrawingRemoved(item.Bytes);
+            }
+        }
+        if (_idleDrawings.Count == 0) return compositor.CreateDrawingSurface();
+        var cached = _idleDrawings[^1];
+        _idleDrawings.RemoveAt(_idleDrawings.Count - 1);
+        MemoryDiagnostics.DrawingRemoved(cached.Bytes);
+        _transport?.Diagnostics.Current?.Count("composition_drawing_reused");
+        return cached.Drawing;
+    }
+
+    private bool ReleaseIdleDrawing()
+    {
+        if (_idleDrawings.Count == 0) return false;
+        var cached = _idleDrawings[0];
+        _idleDrawings.RemoveAt(0);
+        MemoryDiagnostics.DrawingRemoved(cached.Bytes);
+        cached.Drawing.Dispose();
+        return true;
     }
 
     private GroupLayer? _groupLayer;
@@ -44,6 +83,11 @@ public partial class MonitorPanelView
     private readonly DynamicPreviewBudget _dynamicPreview = new();
     private (int Width, int Height, bool Auto) _lastReportedResolution;
     private TimeSpan _lastGroupUpdate;
+    private bool _lastGroupReplaced;
+    private readonly bool _experimentalReaderPolling = Environment.GetEnvironmentVariable("PROMETHEUS_O1_POLL_DURING_PRESENTATION") == "1";
+
+    private int AdaptiveMinimumEdge => UsesAutoPreview
+        ? DynamicPreviewBudget.AutomaticMinimumEdge : DynamicPreviewBudget.DynamicMinimumEdge;
 
     private void ResetDynamicPreview()
     {
@@ -52,18 +96,20 @@ public partial class MonitorPanelView
         _dynamicPreview.Reset();
     }
 
-    private void ObserveDynamicPreview(long renderStarted, Sequence sequence)
+    private void ObserveDynamicPreview(double time, TimeSpan renderElapsed, Sequence sequence)
     {
         var previous = _dynamicPreview.Level;
         if (_groupLayer == null) return;
         // In Auto, use only time spent submitting and presenting the group. A slow
         // reader or CEF scene should not also shrink the compositor.
-        var elapsed = UsesAutoPreview ? _lastGroupUpdate : Stopwatch.GetElapsedTime(renderStarted);
+        var elapsed = UsesAutoPreview ? _lastGroupUpdate : renderElapsed;
         var work = UsesAutoPreview ? _lastGroupUpdate : _groupLayer.Gpu.LastCompositionWork;
-        var visibleEdge = Math.Min(Math.Max(sequence.Width, sequence.Height), VisiblePreviewEdge());
-        var maximumLevel = !UsesAutoPreview ? 2 : visibleEdge <= 640 ? 0 : visibleEdge * 2 / 3 <= 640 ? 1 : 2;
-        _dynamicPreview.Observe(_previewClock.Elapsed, elapsed, work,
-            Math.Min(PreviewFps, sequence.Fps.Seconds), maximumLevel);
+        var minimum = AdaptiveMinimumEdge;
+        var baseline = Math.Min(Math.Max(sequence.Width, sequence.Height), VisiblePreviewEdge(minimum));
+        var maximumLevel = DynamicPreviewBudget.MaximumLevel(baseline, minimum);
+        var timelineFrame = (long)Math.Floor(time * sequence.Fps.Seconds + 0.00001);
+        _dynamicPreview.ObserveFrame(timelineFrame, _lastGroupReplaced, _previewClock.Elapsed,
+            elapsed, work, Math.Min(PreviewFps, sequence.Fps.Seconds), maximumLevel);
         if (previous != _dynamicPreview.Level)
             _transport?.Diagnostics.Current?.Count(previous < _dynamicPreview.Level ? "dynamic_lowered" : "dynamic_raised");
     }
@@ -91,15 +137,12 @@ public partial class MonitorPanelView
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         var longEdge = Math.Max(sequence.Width, sequence.Height);
         var edge = PreviewLongEdge;
-        if (UsesAutoPreview && _transport?.IsPlaying == true)
+        if ((UsesDynamicPreview || UsesAutoPreview) && _transport?.IsPlaying == true)
         {
-            // Rendering above the visible pixel count wastes work in a docked monitor.
-            var visibleEdge = Math.Min(longEdge, VisiblePreviewEdge());
-            var adaptiveEdge = _dynamicPreview.OutputLongEdge(visibleEdge);
-            edge = adaptiveEdge == 0 ? visibleEdge : Math.Min(visibleEdge, Math.Max(640, adaptiveEdge));
+            var minimum = AdaptiveMinimumEdge;
+            // Downscale the presentation surface only. The montage and its readers keep their own sizes.
+            edge = _dynamicPreview.PlaybackEdge(longEdge, VisiblePreviewEdge(minimum), minimum);
         }
-        else if (UsesDynamicPreview && _transport?.IsPlaying == true)
-            edge = _dynamicPreview.OutputLongEdge(longEdge);
         else if (PreviewUserSettings.QualityIndex == PreviewUserSettings.HighQualityIndex &&
                  _previewLoad.Reduce && _transport?.IsPlaying == true && layers.Count >= 3)
         {
@@ -131,13 +174,13 @@ public partial class MonitorPanelView
                 var compositor = element?.Compositor ?? throw new InvalidOperationException("No hay compositor para el grupo.");
                 gpu = new GpuGroupSurface(width, height)
                 { TransitionDesignWidth = sequence.Width, TransitionDesignHeight = sequence.Height };
-                drawing = compositor.CreateDrawingSurface();
+                drawing = _reuseDrawingSurfaces ? TakeDrawingSurface(compositor) : compositor.CreateDrawingSurface();
                 var visual = compositor.CreateSurfaceVisual();
                 visual.Surface = drawing;
                 visual.Opacity = 0;
                 ElementComposition.SetElementChildVisual(host, visual);
                 await gpu.AttachAsync(compositor, drawing);
-                group = new GroupLayer { Host = host, Drawing = drawing, Visual = visual, Gpu = gpu };
+                group = new GroupLayer { Host = host, Drawing = drawing, Compositor = compositor, Visual = visual, Gpu = gpu };
             }
             catch
             {
@@ -147,7 +190,8 @@ public partial class MonitorPanelView
             }
         }
         var current = group!;
-        current.Gpu.AllowSpareGroup = _previewCacheLimit >= 16 * PreviewCacheBudget.MiB;
+        current.Gpu.AllowSpareGroup = _previewCacheLimit - DrawingCacheBytes -
+            (_strictPreviewCache ? ReaderCacheBytes : 0) >= 16 * PreviewCacheBudget.MiB;
         current.Gpu.TransitionDesignWidth = sequence.Width;
         current.Gpu.TransitionDesignHeight = sequence.Height;
         var tree = NestedRenderTree.Build(layers, sequence);
@@ -170,9 +214,32 @@ public partial class MonitorPanelView
         {
             var updateStarted = Stopwatch.GetTimestamp();
             var reuseBefore = current.Gpu.ReusedGroupTargets;
-            await current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
+            var rendering = current.Gpu.RenderAsync(tree, clipId => frames.TryGetValue(clipId, out var frame) ? frame : null,
                 cancellation);
+            if (_experimentalReaderPolling && _nestedLayers.Any(layer => layer.Gpu?.ShouldPollMediaEngine == true))
+            {
+                while (!rendering.IsCompleted && _transport?.IsPlaying == true && !cancellation.IsCancellationRequested)
+                {
+                    if (await Task.WhenAny(rendering, Task.Delay(8, cancellation)) == rendering) break;
+                    if (_transport?.IsPlaying != true || cancellation.IsCancellationRequested) break;
+                    foreach (var layer in _nestedLayers)
+                    {
+                        if (layer.Gpu is not { ShouldPollMediaEngine: true } reader) continue;
+                        try
+                        {
+                            reader.PollMediaEngineDuringPresentation();
+                            _transport?.Diagnostics.Current?.Count("media_engine_poll_attempts");
+                        }
+                        catch (Exception error)
+                        {
+                            _transport?.Diagnostics.Current?.RecordFailure("reader_poll_failed", error.Message);
+                        }
+                    }
+                }
+            }
+            await rendering;
             _lastGroupUpdate = Stopwatch.GetElapsedTime(updateStarted);
+            _transport?.Diagnostics.Current?.RecordGroupTargets(current.Gpu.GroupTargetCount, current.Gpu.GroupTextureCount, width, height);
             if (current.Gpu.ReusedGroupTargets > reuseBefore)
                 _transport?.Diagnostics.Current?.Count("group_targets_reused");
         }
@@ -189,20 +256,37 @@ public partial class MonitorPanelView
         current.Visual.Opacity = 1;
         if (replacement)
         {
-            ReleaseGroupLayer();
+            ReleaseGroupLayer(retainDrawing: true);
             _groupLayer = current;
+            _transport?.Diagnostics.Current?.Count("composition_surface_swaps");
         }
+        _lastGroupReplaced = replacement;
+        _transport?.Diagnostics.Current?.RecordMonitorSurface(width, height, PreviewUserSettings.QualityIndex,
+            _transport.IsPlaying);
         UpdateDynamicResolutionLabel();
         foreach (var layer in _nestedLayers) if (layer.Visual != null) layer.Visual.Opacity = 0;
     }
 
-    private void ReleaseGroupLayer()
+    private void ReleaseGroupLayer(bool retainDrawing = false)
     {
         if (_groupLayer == null) return;
         var group = _groupLayer;
         _groupLayer = null;
-        group.Dispose();
+        var bytes = (long)group.Gpu.Width * group.Gpu.Height * 4;
+        var keepDrawing = _reuseDrawingSurfaces && retainDrawing && _attached && !group.Gpu.PresentationFailed &&
+            bytes <= _previewCacheLimit;
+        if (keepDrawing)
+        {
+            while (_idleDrawings.Count >= 2 || DrawingCacheBytes + bytes > _previewCacheLimit)
+                ReleaseIdleDrawing();
+            _idleDrawings.Add((group.Compositor, group.Drawing, bytes));
+            MemoryDiagnostics.DrawingCached(bytes);
+        }
+        group.Release(keepDrawing);
         NestedLayerHost.Children.Remove(group.Host);
+        if (keepDrawing) TrimPreviewCache();
+        _transport?.Diagnostics.Current?.RecordMonitorSurface(0, 0, PreviewUserSettings.QualityIndex,
+            _transport.IsPlaying);
         UpdateDynamicResolutionLabel();
     }
 

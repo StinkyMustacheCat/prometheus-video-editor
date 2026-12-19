@@ -36,7 +36,7 @@ public partial class MainWindow : Window
     private bool _closeApproved;
     private bool _closePromptOpen;
     private bool _closed;
-    private bool _starting = true;
+
 
     public string? StartupProjectPath { get; init; }
 
@@ -70,7 +70,9 @@ public partial class MainWindow : Window
         SetupLayoutsMenu();
         SetupMcpButton();
         SetupNotificationsButton();
+        Avalonia.Automation.AutomationProperties.SetAutomationId(ExportTopButton, "ExportTopButton");
         ExportTopButton.Click += async (_, _) => await ExportActiveSequenceAsync();
+        _projectController.ExportCleanupRequested += ShowExportCleanup;
         TimelinePanelView.ShelfShortcutChanged += UpdateShelfHotkey;
 
         Loaded += async (_, _) =>
@@ -81,6 +83,7 @@ public partial class MainWindow : Window
                 UpdateProjectUI();
                 var shortcut = TimelinePanelView.GetShelfShortcut();
                 UpdateShelfHotkey(shortcut.Key, shortcut.Modifiers);
+                SetMcpActive(true);
                 if (System.IO.File.Exists(StartupProjectPath))
                     await _projectController.OpenProjectFromPathAsync(StartupProjectPath);
                 else
@@ -89,7 +92,7 @@ public partial class MainWindow : Window
             catch (Exception error) { _projectController.ReportStatus("No se pudo completar el inicio: " + error.Message); }
             finally
             {
-                _starting = false;
+                _projectController.StartupPending = false;
                 if (!_closed) SetMcpActive(true);
             }
         };
@@ -119,7 +122,7 @@ public partial class MainWindow : Window
 
     private void SetMcpActive(bool active)
     {
-        if (active && !_starting && !_closed && _mcpHost == null)
+        if (active && !_closed && _mcpHost == null)
         {
             var host = new McpLiveHost(_projectController);
             host.ReviewRequested += ShowMcpReview;

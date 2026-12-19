@@ -187,29 +187,40 @@ public partial class MonitorPanelView
         return encoded.ToArray();
     });
 
-    internal async Task<object> CaptureForMcpAsync(string mode, double? atSeconds, string? outputPath)
+    internal static async Task<object> CaptureForMcpAsync(ProjectController controller, string mode, double? atSeconds,
+        string? outputPath, string? background, bool overwrite, CancellationToken cancellation)
     {
-        if (mode is not ("save_png" or "add_to_media" or "insert" or "overlay"))
-            throw new ArgumentException("mode debe ser save_png, add_to_media, insert u overlay");
-        var controller = ProjectController.Instance ?? throw new InvalidOperationException("No hay proyecto abierto");
+        if (mode is not ("save_png" or "save_jpeg" or "add_to_media" or "insert" or "overlay"))
+            throw new ArgumentException("Modo de captura desconocido.");
+        var jpeg = mode == "save_jpeg";
+        var color = SKColors.Black;
+        if (background == "transparent" && !jpeg) color = SKColors.Transparent;
+        else if (background != null && (!SKColor.TryParse(background, out color) || color.Alpha != 255))
+            throw new ArgumentException("background debe ser #RRGGBB o transparent para PNG.");
         var project = controller.CurrentProject;
         var sequence = project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo");
         var time = atSeconds ?? controller.Transport.PositionSeconds;
         if (!double.IsFinite(time) || time < 0 || time > sequence.DurationSeconds)
             throw new ArgumentOutOfRangeException(nameof(atSeconds));
         controller.Transport.Pause();
-        using var frame = await RenderExactFrameAsync(time, background: SKColors.Black);
-        var bytes = await EncodeCaptureAsync(frame);
-        if (mode == "save_png")
+        using var frame = SubtitleRenderPlan.At(project, time, "video").Count == 0
+            ? GpuCaptureComposer.Compose(sequence.Width, sequence.Height, [], color)
+            : await RenderOriginalCaptureAsync(controller, project, sequence, time, color, cancellation);
+        var bytes = await EncodeCaptureAsync(frame, jpeg);
+        cancellation.ThrowIfCancellationRequested();
+        if (mode is "save_png" or "save_jpeg")
         {
             var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Prometheus", "CapturedFrames", project.Id);
             var path = outputPath == null ? Path.Combine(folder,
-                "Fotograma-" + Guid.NewGuid().ToString("N") + ".png") : Path.GetFullPath(outputPath);
-            if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("output_path debe terminar en .png");
+                "Fotograma-" + Guid.NewGuid().ToString("N") + (jpeg ? ".jpg" : ".png")) : Path.GetFullPath(outputPath);
+            var extension = Path.GetExtension(path).ToLowerInvariant();
+            if (jpeg ? extension is not (".jpg" or ".jpeg") : extension != ".png")
+                throw new ArgumentException("La extensión de output_path debe coincidir con el formato.");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllBytesAsync(path, bytes);
+            using var output = new FileStream(path, overwrite ? FileMode.Create : FileMode.CreateNew);
+            await output.WriteAsync(bytes, cancellation);
+            controller.RecordAction("Capturar fotograma", path);
             return new { mode, output_path = path, width = frame.Width, height = frame.Height, at_seconds = time };
         }
         var action = mode switch

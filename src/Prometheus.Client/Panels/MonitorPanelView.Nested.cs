@@ -79,12 +79,21 @@ public partial class MonitorPanelView
         }
     }
 
+    private readonly bool _groupOnlyPresentation = Environment.GetEnvironmentVariable("PROMETHEUS_O3_GROUP_ONLY_PRESENTATION") == "1";
     private readonly List<NestedLayer> _nestedLayers = new();
     private readonly record struct SourceKey(string AssetId, string Path, int Edge, bool FrameLocked, DateTime Modified);
     private readonly List<(string ClipId, SourceKey Key, MgtLiveGpuSurface Surface)> _idleMgtScenes = new();
     private readonly List<(SourceKey Key, GpuVideoSurface Surface)> _idleVideoReaders = new();
     private readonly Dictionary<string, DateTime> _sourceRetryAfter = new(StringComparer.Ordinal);
+    private readonly Dictionary<(string Path, DateTime Modified, bool FrameLocked), string> _opaqueSoftwareFallbacks = new();
     private string? _nestedSignature;
+    private readonly bool _recoverPendingNativeSeek = Environment.GetEnvironmentVariable("PROMETHEUS_O1_PENDING_SEEK_RECOVERY") == "1";
+    private readonly bool _experimentalNativeStallFallback = Environment.GetEnvironmentVariable("PROMETHEUS_O2_NATIVE_STALL_FALLBACK") switch
+    {
+        "1" => true,
+        "0" => false,
+        _ => Environment.GetEnvironmentVariable("PROMETHEUS_O2_PRESENTATION_DXGI") == "1"
+    };
 
     private static void RetireMgt(MgtLiveGpuSurface surface)
     {
@@ -209,7 +218,7 @@ public partial class MonitorPanelView
                 // The last complete frame lives in the separate group surface.
                 // Readers from clips that left the scene can be lent to the next cut.
                 var currentClips = valid.Select(item => item.Layer.Clip.Id).ToHashSet();
-                foreach (var old in _nestedLayers.Where(layer => !currentClips.Contains(layer.ClipId)).ToArray())
+                foreach (var old in _nestedLayers.Where(layer => layer.Failed || !currentClips.Contains(layer.ClipId)).ToArray())
                 {
                     RetainLayerSource(old);
                     old.Dispose();
@@ -381,12 +390,21 @@ public partial class MonitorPanelView
                     cancellation.ThrowIfCancellationRequested();
                     var reader = UsesAutoPreview && entry.Gpu?.HasReusableMovAlpha == true ? entry.Gpu : null;
                     var frameBefore = reader?.SoftwareFrameVersion;
+                    var mediaFrameBefore = measurement != null ? entry.Gpu?.MediaEngineFrame : null;
+                    var softwareFrameBefore = measurement != null ? entry.Gpu?.SoftwareFrame : null;
                     var readStarted = System.Diagnostics.Stopwatch.GetTimestamp();
                     // A cancelled MGT wire request retires its worker. Allow a current
                     // request to finish, then discard this entire preview before composing it.
                     var ready = await PresentLayerAsync(entry, layer, updateVisual: false,
                         entry.Mgt == null ? cancellation : CancellationToken.None);
                     cancellation.ThrowIfCancellationRequested();
+                    if (ready && measurement != null && entry.Gpu?.MediaEngineFrame is { } mediaFrame)
+                        measurement.RecordMediaEngineSample(layer.SourceSeconds, mediaFrame.Seconds,
+                            mediaFrameBefore?.Version != mediaFrame.Version);
+                    if (TryRecoverNativeStall(entry, ready, measurement)) return false;
+                    if (ready && measurement != null && entry.Gpu?.SoftwareFrame is { } softwareFrame)
+                        measurement.RecordSoftwareSample(layer.SourceSeconds, softwareFrame.Seconds,
+                            softwareFrameBefore?.Version != softwareFrame.Version, entry.Gpu.NativeReaderFallback);
                     if (ready && reader != null && reader.SoftwareFrameVersion != frameBefore)
                         ObservePreviewReader(entry, reader, System.Diagnostics.Stopwatch.GetElapsedTime(readStarted),
                             project.ActiveSequence!.Fps.Seconds,
@@ -424,6 +442,33 @@ public partial class MonitorPanelView
         }
     }
 
+    private bool TryRecoverNativeStall(NestedLayer entry, bool ready, PlaybackDiagnostics.Run? measurement)
+    {
+        // The native clock can advance while the published image remains stuck on an
+        // old keyframe. Recover only sustained delay of high-rate native readers.
+        if (!_experimentalNativeStallFallback || !_experimentalSoftwarePlayback || _transport?.IsPlaying != true ||
+            entry.Gpu is not { HighRateNativePreview: true } reader) return false;
+        var pendingTooLong = _recoverPendingNativeSeek && !ready && entry.NotReadySince is { } started &&
+            DateTime.UtcNow - started >= TimeSpan.FromSeconds(0.75);
+        if (!(ready && reader.HighRateNativeStalled) && !pendingTooLong) return false;
+        var key = (entry.Path, entry.SourceWriteTimeUtc, entry.FrameLocked);
+        if (!_opaqueSoftwareFallbacks.TryAdd(key, GpuVideoSurface.NativeStallFallbackReason)) return false;
+        foreach (var active in _nestedLayers.Where(item => item.Path == entry.Path &&
+            item.SourceWriteTimeUtc == entry.SourceWriteTimeUtc && item.FrameLocked == entry.FrameLocked &&
+            item.Gpu is { UsesOpaqueSoftwareReader: false })) active.Failed = true;
+        ResetPrewarm();
+        foreach (var cached in _idleVideoReaders.Where(item => item.Key.Path == entry.Path &&
+            item.Key.Modified == entry.SourceWriteTimeUtc && item.Key.FrameLocked == entry.FrameLocked &&
+            !item.Surface.UsesOpaqueSoftwareReader).ToArray())
+        {
+            cached.Surface.Dispose();
+            _idleVideoReaders.Remove(cached);
+        }
+        _nestedSignature = null;
+        measurement?.Count("native_stall_fallback");
+        return true;
+    }
+
     private bool IsCurrentScene(Project project, IReadOnlyList<NestedRenderLayer> layers)
     {
         if (!_attached || !ReferenceEquals(ProjectController.Instance?.CurrentProject, project)) return false;
@@ -448,6 +493,7 @@ public partial class MonitorPanelView
             var asset = SubtitleRenderPlan.Asset(project, layer.Clip) ?? throw new InvalidOperationException("Falta la fuente visual.");
             var measurement = _transport?.Diagnostics.Current;
             var sourceKey = new SourceKey(asset.Id, path, edge, frameLocked, sourceWriteTime);
+            var fallbackKey = (path, sourceWriteTime, frameLocked);
             if (asset.Source.Kind == "mgt")
             {
                 mgt = TakeMgtScene(layer.Clip.Id, sourceKey);
@@ -464,26 +510,41 @@ public partial class MonitorPanelView
                 if (gpu == null)
                 {
                     measurement?.Count("reader_opened");
-                    gpu = await Task.Run(() => new GpuVideoSurface(path, IsStill(path), edge, layer.SourceSeconds, exactDecode: frameLocked), cancellation);
+                    var fallback = _experimentalSoftwarePlayback ? _opaqueSoftwareFallbacks.GetValueOrDefault(fallbackKey) : null;
+                    gpu = await Task.Run(() => new GpuVideoSurface(path, IsStill(path), edge, layer.SourceSeconds,
+                        exactDecode: frameLocked, nativeReaderFallbackHint: fallback), cancellation);
+                    if (_experimentalSoftwarePlayback && gpu.UsesOpaqueSoftwareReader && gpu.NativeReaderFallback is { } reason)
+                        _opaqueSoftwareFallbacks[fallbackKey] = reason;
                 }
                 else measurement?.Count("reader_reused");
             }
             cancellation.ThrowIfCancellationRequested();
-            gpu?.PauseForWarmup();
-            var element = ElementComposition.GetElementVisual(host);
-            for (var attempt = 0; element == null && attempt < 20; attempt++)
+            if (gpu != null)
             {
-                await Task.Delay(50, cancellation);
-                element = ElementComposition.GetElementVisual(host);
+                var stream = asset.Streams.Find(item => item.Kind == "video" && item.Id == layer.Clip.StreamId)
+                    ?? asset.Streams.Find(item => item.Kind == "video");
+                gpu.ConfigureMediaEnginePolling(gpu.SourceFrameRate ?? stream?.NominalFps.Seconds ?? 0);
             }
-            var compositor = element?.Compositor ?? throw new InvalidOperationException("No hay compositor para una capa.");
-            drawing = compositor.CreateDrawingSurface();
-            var visual = compositor.CreateSurfaceVisual();
-            visual.Surface = drawing;
-            visual.Opacity = 0;
-            ElementComposition.SetElementChildVisual(host, visual);
-            if (gpu != null) await gpu.AttachAsync(compositor, drawing);
-            else await mgt!.AttachAsync(compositor, drawing);
+            gpu?.PauseForWarmup();
+            CompositionSurfaceVisual? visual = null;
+            // All preview frames are published by the group compositor. Hidden readers can stay offscreen.
+            if (!_groupOnlyPresentation)
+            {
+                var element = ElementComposition.GetElementVisual(host);
+                for (var attempt = 0; element == null && attempt < 20; attempt++)
+                {
+                    await Task.Delay(50, cancellation);
+                    element = ElementComposition.GetElementVisual(host);
+                }
+                var compositor = element?.Compositor ?? throw new InvalidOperationException("No hay compositor para una capa.");
+                drawing = compositor.CreateDrawingSurface();
+                visual = compositor.CreateSurfaceVisual();
+                visual.Surface = drawing;
+                visual.Opacity = 0;
+                ElementComposition.SetElementChildVisual(host, visual);
+                if (gpu != null) await gpu.AttachAsync(compositor, drawing);
+                else await mgt!.AttachAsync(compositor, drawing);
+            }
             if (mgt != null) mgt.SubtitleScene = SubtitleRenderPlan.Request(project, layer.Clip);
             var entry = new NestedLayer { Path = path, AssetId = asset.Id, ClipId = layer.Clip.Id, PreviewEdge = edge, FrameLocked = frameLocked,
                 SourceWriteTimeUtc = sourceWriteTime, PreviewProxy = input.Proxy,
@@ -535,7 +596,7 @@ public partial class MonitorPanelView
                 controller.CurrentProject, controller.ResourceProjectPath, exact: initial || _transport?.IsPlaying != true,
                 cancellation: cancellation, updateVisual: updateVisual);
         return entry.Gpu != null && await entry.Gpu.PresentAsync(layer.SourceSeconds,
-            (!initial || entry.Gpu.HasReusableMovAlpha) && _transport?.IsPlaying == true,
+            (!initial || entry.Gpu.HasReusableMovAlpha || (_experimentalSoftwarePlayback && entry.Gpu.UsesOpaqueSoftwareReader)) && _transport?.IsPlaying == true,
             0.5 / Math.Max(1, ProjectController.Instance?.CurrentProject.ActiveSequence?.Fps.Seconds ?? 60),
             updateVisual, cancellation);
     }
@@ -550,18 +611,20 @@ public partial class MonitorPanelView
         ResetPrewarm();
         ResetDynamicPreview();
         ReleaseActiveLayers();
+        if (!_attached) while (ReleaseIdleDrawing()) { }
         foreach (var scene in _idleMgtScenes) RetireMgt(scene.Surface);
         _idleMgtScenes.Clear();
         foreach (var reader in _idleVideoReaders) reader.Surface.Dispose();
         _idleVideoReaders.Clear();
         _sourceRetryAfter.Clear();
+        _opaqueSoftwareFallbacks.Clear();
         NestedLayerHost.Children.Clear();
         _layerProjectId = null;
     }
 
     private void ReleaseActiveLayers(bool retainSources = false)
     {
-        ReleaseGroupLayer();
+        ReleaseGroupLayer(retainDrawing: true);
         foreach (var layer in _nestedLayers)
         {
             if (retainSources) RetainLayerSource(layer);

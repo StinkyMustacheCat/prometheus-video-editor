@@ -1,5 +1,5 @@
 {
-  "release": "3.19.9",
+  "release": "4.0.0",
   "components": [
     {
       "ecosystem": "MSYS2",
@@ -1403,5 +1403,6 @@
       "source_archive": "rubberband-4.0.0.tar.gz"
     }
   ],
-  "note": "Companion-library distribution inventory. The file manifest identifies actual delivered DLLs; source archives retain individual notices."
+  "note": "Companion-library distribution inventory. The file manifest identifies actual delivered DLLs; source archives retain individual notices.",
+  "inventory_origin_version": "3.19.9"
 }

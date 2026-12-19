@@ -50,6 +50,20 @@ public static class LocalMediaService
         return null;
     }
 
+    internal static int ReadDisplayRotation(JsonElement stream)
+    {
+        double degrees = 0;
+        if (stream.TryGetProperty("side_data_list", out var sideData))
+            foreach (var entry in sideData.EnumerateArray())
+                if (entry.TryGetProperty("rotation", out var rotation) && rotation.TryGetDouble(out degrees)) break;
+        if (degrees == 0 && stream.TryGetProperty("tags", out var tags) &&
+            tags.TryGetProperty("rotate", out var tag))
+            double.TryParse(tag.GetString(), System.Globalization.CultureInfo.InvariantCulture, out degrees);
+        if (!double.IsFinite(degrees)) return 0;
+        var nearest = Math.Round(degrees / 90) * 90;
+        return Math.Abs(degrees - nearest) <= 1 ? (int)((nearest % 360 + 360) % 360) : 0;
+    }
+
     public static async Task<Asset> ProbeAsync(string path, CancellationToken cancellation = default)
     {
         if (path.EndsWith(".mgt.json", StringComparison.OrdinalIgnoreCase))
@@ -100,7 +114,13 @@ public static class LocalMediaService
             duration = Math.Max(duration, streamDuration);
             if (stream.TryGetProperty("sample_rate", out var sr) && int.TryParse(sr.GetString(), out var sampleRate)) info.SampleRate = sampleRate;
             if (stream.TryGetProperty("channels", out var ch)) info.Channels = ch.GetInt32();
-            if (kind == "video" && ReadVideoRate(stream) is { } fps) info.NominalFps = fps;
+            if (kind == "video")
+            {
+                info.NominalFps = ReadVideoRate(stream) ?? Rational.Zero;
+                info.DisplayRotation = ReadDisplayRotation(stream);
+                info.AttachedPicture = stream.TryGetProperty("disposition", out var disposition) &&
+                    disposition.TryGetProperty("attached_pic", out var attached) && attached.TryGetInt32(out var pic) && pic == 1;
+            }
             info.Duration = Rational.Time(Math.Max(0, streamDuration));
             asset.Streams.Add(info);
             ordinal++;

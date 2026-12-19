@@ -168,12 +168,13 @@ public partial class ProjectController
     private async Task<PremiereDeliveryResult?> WritePremiereDeliveryAsync(Project project, string? projectPath,
         string destination, IReadOnlyList<int> indexes, PremiereDeliveryOptions options)
     {
-        ExportQueue.BeginInline(destination);
+        using var cancellation = new CancellationTokenSource();
+        ExportQueue.BeginInline(destination, cancellation, "premiere");
         try
         {
             await Prerender.PauseForExportAsync();
             Transport.Pause();
-            using var cancellation = new CancellationTokenSource();
+
             var label = new TextBlock { Text = "Preparando archivos…", TextWrapping = TextWrapping.Wrap };
             var cancel = new Button { Content = "Cancelar", HorizontalAlignment = HorizontalAlignment.Right };
             var dialog = new Window { Title = "Preparando entrega para Premiere", Width = 440, SizeToContent = SizeToContent.Height,
@@ -193,7 +194,11 @@ public partial class ProjectController
             {
                 try
                 {
-                    var progress = new Progress<string>(message => label.Text = message);
+                    var progress = new Progress<string>(message =>
+                    {
+                        label.Text = message;
+                        if (!finished) ExportQueue.UpdateInline("running", message: message);
+                    });
                     result = await Task.Run(() => PremiereDeliveryService.WriteAsync(project, projectPath, destination, indexes, options,
                         progress, cancellation.Token));
                 }
@@ -203,7 +208,13 @@ public partial class ProjectController
             };
             await dialog.ShowDialog(_ownerWindow);
             if (failure != null) throw new InvalidOperationException(failure.Message, failure);
+            if (result != null) ExportQueue.UpdateInline("completed", 1, result: result);
             return result;
+        }
+        catch (Exception error)
+        {
+            ExportQueue.UpdateInline("failed", message: error.Message);
+            throw;
         }
         finally { ExportQueue.EndInline(); }
     }

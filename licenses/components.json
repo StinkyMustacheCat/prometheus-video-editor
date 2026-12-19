@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "release": "3.22.2",
+  "release": "4.0.0",
   "components": [
     {
       "ecosystem": "NuGet",
@@ -1927,7 +1927,7 @@
       "ecosystem": "PyPI",
       "id": "colorama",
       "version": "0.4.6",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Environment :: Console",
@@ -1955,7 +1955,20 @@
           "file": "licenses/python/colorama-0.4.6.dist-info/licenses/LICENSE.txt",
           "sha256": "cac35c02686e5d04a5a7140bfb3b36e73aed496656e891102e428886d7930318"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/colorama-0.4.6.dist-info/METADATA",
+        "metadata_sha256": "7baed29eb50c3b29bdb33ff84e3177bf1bc05784f7685ecdcaa4471c7dd810cc",
+        "notice_files": [
+          {
+            "file": "licenses/python/colorama-0.4.6.dist-info/licenses/LICENSE.txt",
+            "sha256": "cac35c02686e5d04a5a7140bfb3b36e73aed496656e891102e428886d7930318"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -2507,7 +2520,7 @@
       "ecosystem": "PyPI",
       "id": "Jinja2",
       "version": "3.1.6",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Environment :: Web Environment",
@@ -2532,7 +2545,20 @@
           "file": "licenses/python/jinja2-3.1.6.dist-info/licenses/LICENSE.txt",
           "sha256": "3b49dcee4105eb37bac10faf1be260408fe85d252b8e9df2e0979fc1e094437b"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/jinja2-3.1.6.dist-info/METADATA",
+        "metadata_sha256": "68c5548fb67c4132a13898d9b31ec50c6bea2abdd915d921f214355c3a6499c8",
+        "notice_files": [
+          {
+            "file": "licenses/python/jinja2-3.1.6.dist-info/licenses/LICENSE.txt",
+            "sha256": "3b49dcee4105eb37bac10faf1be260408fe85d252b8e9df2e0979fc1e094437b"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -2838,7 +2864,7 @@
       "ecosystem": "PyPI",
       "id": "markdown-it-py",
       "version": "4.2.0",
-      "license": null,
+      "license": "MIT",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
@@ -2867,7 +2893,24 @@
           "file": "licenses/python/markdown_it_py-4.2.0.dist-info/licenses/LICENSE.markdown-it",
           "sha256": "792c48c5a849a15fdf9e37e8bcf9e6d1dd13b32b46c642a748a0a46a9919d473"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/markdown_it_py-4.2.0.dist-info/METADATA",
+        "metadata_sha256": "72c36ff516755443b1ecb61e17b2567a990230b49a504b0eb0c42d5f82448a9c",
+        "notice_files": [
+          {
+            "file": "licenses/python/markdown_it_py-4.2.0.dist-info/licenses/LICENSE",
+            "sha256": "4a2260d6e2cd0f5a151a1e86dbfe7d3ed552b1e2beabf9941c1ba5c49cbce484"
+          },
+          {
+            "file": "licenses/python/markdown_it_py-4.2.0.dist-info/licenses/LICENSE.markdown-it",
+            "sha256": "792c48c5a849a15fdf9e37e8bcf9e6d1dd13b32b46c642a748a0a46a9919d473"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -2947,7 +2990,7 @@
       "ecosystem": "PyPI",
       "id": "mdurl",
       "version": "0.1.2",
-      "license": null,
+      "license": "MIT",
       "classifiers": [
         "License :: OSI Approved :: MIT License",
         "Operating System :: MacOS",
@@ -2972,7 +3015,20 @@
           "file": "licenses/python/mdurl-0.1.2.dist-info/LICENSE",
           "sha256": "7c605df6e28667a9603118e98274f64a49ce3eed0d26fccce9534a345e0ef955"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/mdurl-0.1.2.dist-info/METADATA",
+        "metadata_sha256": "b53b29d48f499367053fda3c81e7ce27d2558380ebbf83e66023b02eb7ddd25d",
+        "notice_files": [
+          {
+            "file": "licenses/python/mdurl-0.1.2.dist-info/LICENSE",
+            "sha256": "7c605df6e28667a9603118e98274f64a49ce3eed0d26fccce9534a345e0ef955"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -3269,7 +3325,7 @@
       "ecosystem": "PyPI",
       "id": "omegaconf",
       "version": "2.3.1",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [
         "Programming Language :: Python :: 3.6",
         "Programming Language :: Python :: 3.7",
@@ -3287,7 +3343,20 @@
           "file": "licenses/python/omegaconf-2.3.1.dist-info/licenses/LICENSE",
           "sha256": "b31375ed5d5cbe7ec2d0c4c14df8afa7a8e5501bbe25f70b6cbc461685f4b91a"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/omegaconf-2.3.1.dist-info/METADATA",
+        "metadata_sha256": "24dc07ea1b801810c63c386cc47376727a774cce4493bfddf6454fe8335eb84e",
+        "notice_files": [
+          {
+            "file": "licenses/python/omegaconf-2.3.1.dist-info/licenses/LICENSE",
+            "sha256": "b31375ed5d5cbe7ec2d0c4c14df8afa7a8e5501bbe25f70b6cbc461685f4b91a"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -3630,7 +3699,7 @@
       "ecosystem": "PyPI",
       "id": "optuna",
       "version": "5.0.0",
-      "license": null,
+      "license": "MIT AND BSD-3-Clause AND SunPro",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Science/Research",
@@ -3667,7 +3736,27 @@
           "file": "licenses/python/optuna-5.0.0.dist-info/licenses/LICENSE_THIRD_PARTY",
           "sha256": "dbff6df3cb59b7fb11de7e234630e139318ee8cada55e2f14a24d184c48954a8"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/optuna-5.0.0.dist-info/METADATA",
+        "metadata_sha256": "2f895fb512c46b8ddd24a71f5d48bdc7ab341f0c13d35e4dac83dc1d02174fa3",
+        "notice_files": [
+          {
+            "file": "licenses/python/optuna-5.0.0.dist-info/licenses/LICENSE",
+            "sha256": "c3df8e8523cf46be4b366ee7dd11578454b10ea5ec5159e57df849513aafe059"
+          },
+          {
+            "file": "licenses/python/optuna-5.0.0.dist-info/licenses/LICENSE_THIRD_PARTY",
+            "sha256": "dbff6df3cb59b7fb11de7e234630e139318ee8cada55e2f14a24d184c48954a8"
+          }
+        ],
+        "source_urls": [
+          "https://spdx.org/licenses/SunPro.html"
+        ],
+        "note": "MIT del proyecto, BSD-3-Clause de SciPy y SunPro de fdlibm; LICENSE_THIRD_PARTY conserva ambos avisos."
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -4053,7 +4142,7 @@
       "ecosystem": "PyPI",
       "id": "primePy",
       "version": "1.3",
-      "license": "UNKNOWN",
+      "license": "MIT",
       "classifiers": [
         "Programming Language :: Python :: 3",
         "License :: OSI Approved :: MIT License",
@@ -4067,7 +4156,24 @@
           "sha256": "1a06a1576544095ade4508462bc6c795c874a499e2abe12d21557e85a3741d9e",
           "url": "https://raw.githubusercontent.com/janaindrajit/primePy/master/LICENSE"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": "UNKNOWN",
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/primePy-1.3.dist-info/METADATA",
+        "metadata_sha256": "57372c6eeb6954b4bb5e2c2beab8feaa8818b089c6fe1ee0d29a7287bcd7eecc",
+        "notice_files": [
+          {
+            "file": "licenses/python/primePy-1.3.dist-info/UPSTREAM-LICENSE.txt",
+            "sha256": "1a06a1576544095ade4508462bc6c795c874a499e2abe12d21557e85a3741d9e",
+            "url": "https://raw.githubusercontent.com/janaindrajit/primePy/master/LICENSE"
+          }
+        ],
+        "source_urls": [
+          "https://pypi.org/project/primePy/1.3/"
+        ],
+        "note": "Aviso de upstream adjunto y referencia de la versión comprobada; el aviso no procedía del wheel."
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -4138,7 +4244,7 @@
       "ecosystem": "PyPI",
       "id": "pyannote-audio",
       "version": "4.0.7",
-      "license": null,
+      "license": "MIT",
       "classifiers": [],
       "project_urls": [],
       "homepage": null,
@@ -4147,13 +4253,26 @@
           "file": "licenses/python/pyannote_audio-4.0.7.dist-info/licenses/LICENSE",
           "sha256": "a3b53644a76e70e289b25271b119c0a1aadaaf0db7a16225fb494fdc0e36c32a"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/pyannote_audio-4.0.7.dist-info/METADATA",
+        "metadata_sha256": "5411f7ef49a4d5c91aafbb90c924bd98848c918971138619b3f55c40560e91c4",
+        "notice_files": [
+          {
+            "file": "licenses/python/pyannote_audio-4.0.7.dist-info/licenses/LICENSE",
+            "sha256": "a3b53644a76e70e289b25271b119c0a1aadaaf0db7a16225fb494fdc0e36c32a"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
       "id": "pyannote-core",
       "version": "6.0.1",
-      "license": null,
+      "license": "MIT",
       "classifiers": [],
       "project_urls": [],
       "homepage": null,
@@ -4162,13 +4281,26 @@
           "file": "licenses/python/pyannote_core-6.0.1.dist-info/licenses/LICENSE",
           "sha256": "c1509124e929c7764871add4622d7d13ec44b3795a741f9b9206cba41a1a411c"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/pyannote_core-6.0.1.dist-info/METADATA",
+        "metadata_sha256": "f4a5736308dae4ba7d47e3b7daf0c576e223216b379026d4cf68dc19197f4819",
+        "notice_files": [
+          {
+            "file": "licenses/python/pyannote_core-6.0.1.dist-info/licenses/LICENSE",
+            "sha256": "c1509124e929c7764871add4622d7d13ec44b3795a741f9b9206cba41a1a411c"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
       "id": "pyannote-database",
       "version": "6.1.1",
-      "license": null,
+      "license": "MIT",
       "classifiers": [],
       "project_urls": [],
       "homepage": null,
@@ -4177,13 +4309,26 @@
           "file": "licenses/python/pyannote_database-6.1.1.dist-info/licenses/LICENSE",
           "sha256": "c6e4a9657fb261c467f40acdd2cc3f4aea9ac6ac8ae14ca0d31aae4107276a13"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/pyannote_database-6.1.1.dist-info/METADATA",
+        "metadata_sha256": "188840c16231955f4c0d7207f06d7c6a2b40f0ac744b0b337b1327146ace8456",
+        "notice_files": [
+          {
+            "file": "licenses/python/pyannote_database-6.1.1.dist-info/licenses/LICENSE",
+            "sha256": "c6e4a9657fb261c467f40acdd2cc3f4aea9ac6ac8ae14ca0d31aae4107276a13"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
       "id": "pyannote-metrics",
       "version": "4.1",
-      "license": null,
+      "license": "MIT",
       "classifiers": [],
       "project_urls": [],
       "homepage": null,
@@ -4192,13 +4337,26 @@
           "file": "licenses/python/pyannote_metrics-4.1.dist-info/licenses/LICENSE",
           "sha256": "657c7e17d7360a3e885dc0b4d05a54bc7233222648ea4f6d347a0e516c4e9bdd"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/pyannote_metrics-4.1.dist-info/METADATA",
+        "metadata_sha256": "4c459b6bd1c03c754bc80497047b73a07de7c4f0baf81229df7cbe08300878ad",
+        "notice_files": [
+          {
+            "file": "licenses/python/pyannote_metrics-4.1.dist-info/licenses/LICENSE",
+            "sha256": "657c7e17d7360a3e885dc0b4d05a54bc7233222648ea4f6d347a0e516c4e9bdd"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
       "id": "pyannote-pipeline",
       "version": "4.0.0",
-      "license": null,
+      "license": "MIT",
       "classifiers": [],
       "project_urls": [],
       "homepage": null,
@@ -4207,13 +4365,26 @@
           "file": "licenses/python/pyannote_pipeline-4.0.0.dist-info/licenses/LICENSE",
           "sha256": "a97ab58b8d241fadda4dd023ff7b25d801391b25631cc92a3513c58b45711ab8"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/pyannote_pipeline-4.0.0.dist-info/METADATA",
+        "metadata_sha256": "87a9a84e23e9be5dd9a265d3081d5c584db285789c8e37e3726f242367fc2d54",
+        "notice_files": [
+          {
+            "file": "licenses/python/pyannote_pipeline-4.0.0.dist-info/licenses/LICENSE",
+            "sha256": "a97ab58b8d241fadda4dd023ff7b25d801391b25631cc92a3513c58b45711ab8"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
       "id": "pyannoteai-sdk",
       "version": "0.4.0",
-      "license": null,
+      "license": "MIT",
       "classifiers": [],
       "project_urls": [],
       "homepage": null,
@@ -4222,7 +4393,20 @@
           "file": "licenses/python/pyannoteai_sdk-0.4.0.dist-info/licenses/LICENSE",
           "sha256": "3d442be935725319727e27b4b04e41deeedd1185b1740998c9f0ba3b51754f4d"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/pyannoteai_sdk-0.4.0.dist-info/METADATA",
+        "metadata_sha256": "206f9f6056bef6b13c267d8548aa3e6132d3884c655503886c4903bac42f005f",
+        "notice_files": [
+          {
+            "file": "licenses/python/pyannoteai_sdk-0.4.0.dist-info/licenses/LICENSE",
+            "sha256": "3d442be935725319727e27b4b04e41deeedd1185b1740998c9f0ba3b51754f4d"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -4418,7 +4602,7 @@
       "ecosystem": "PyPI",
       "id": "pytorch-metric-learning",
       "version": "2.9.0",
-      "license": "UNKNOWN",
+      "license": "MIT",
       "classifiers": [
         "Programming Language :: Python :: 3",
         "License :: OSI Approved :: MIT License",
@@ -4431,7 +4615,20 @@
           "file": "licenses/python/pytorch_metric_learning-2.9.0.dist-info/LICENSE",
           "sha256": "8487a9eae44e63ce55bb6d8a471a7fdadee6d1f9f2e923c2f1042e0ba9af85f9"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": "UNKNOWN",
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/pytorch_metric_learning-2.9.0.dist-info/METADATA",
+        "metadata_sha256": "2cb018cbca2f9473f45c4042b39cff3943f760273c0132a9d2044bcad9ddcbd6",
+        "notice_files": [
+          {
+            "file": "licenses/python/pytorch_metric_learning-2.9.0.dist-info/LICENSE",
+            "sha256": "8487a9eae44e63ce55bb6d8a471a7fdadee6d1f9f2e923c2f1042e0ba9af85f9"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -4698,7 +4895,7 @@
       "ecosystem": "PyPI",
       "id": "safetensors",
       "version": "0.8.0",
-      "license": null,
+      "license": "Apache-2.0",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
@@ -4725,7 +4922,20 @@
           "file": "licenses/python/safetensors-0.8.0.dist-info/licenses/LICENSE",
           "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/safetensors-0.8.0.dist-info/METADATA",
+        "metadata_sha256": "597731d1baf7a94219753fa0a74abd1a8a18562d50d98b2e25d91e11e3224d36",
+        "notice_files": [
+          {
+            "file": "licenses/python/safetensors-0.8.0.dist-info/licenses/LICENSE",
+            "sha256": "1eb85fc97224598dad1852b5d6483bbcf0aa8608790dcc657a5a2a761ae9c8c6"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -4946,7 +5156,7 @@
       "ecosystem": "PyPI",
       "id": "silero-vad",
       "version": "6.2.0",
-      "license": null,
+      "license": "MIT",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
@@ -4974,7 +5184,20 @@
           "file": "licenses/python/silero_vad-6.2.0.dist-info/licenses/LICENSE",
           "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/silero_vad-6.2.0.dist-info/METADATA",
+        "metadata_sha256": "7b0e7e9ca02782043c0b1cf248be0eb6ff53517cefaf621b7fa157f838d59a1c",
+        "notice_files": [
+          {
+            "file": "licenses/python/silero_vad-6.2.0.dist-info/licenses/LICENSE",
+            "sha256": "2e63e9a38b6e8fc0c7bc37ce174caca1862870856c6daf5697cfb785e925520b"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -5142,7 +5365,7 @@
       "ecosystem": "PyPI",
       "id": "tokenizers",
       "version": "0.22.2",
-      "license": null,
+      "license": "Apache-2.0",
       "classifiers": [
         "Development Status :: 5 - Production/Stable",
         "Intended Audience :: Developers",
@@ -5170,7 +5393,24 @@
           "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
           "url": "https://raw.githubusercontent.com/huggingface/tokenizers/v0.22.2/LICENSE"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/tokenizers-0.22.2.dist-info/METADATA",
+        "metadata_sha256": "5ad9bccf21ae53d45f812703c80c7c03ecea300823655a2968f9e6778779bdb3",
+        "notice_files": [
+          {
+            "file": "licenses/python/tokenizers-0.22.2.dist-info/UPSTREAM-LICENSE.txt",
+            "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+            "url": "https://raw.githubusercontent.com/huggingface/tokenizers/v0.22.2/LICENSE"
+          }
+        ],
+        "source_urls": [
+          "https://github.com/huggingface/tokenizers/blob/v0.22.2/LICENSE"
+        ],
+        "note": "Aviso de upstream adjunto y referencia de la versión comprobada; el aviso no procedía del wheel."
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -5245,7 +5485,7 @@
       "ecosystem": "PyPI",
       "id": "torch_pitch_shift",
       "version": "1.2.5",
-      "license": null,
+      "license": "MIT",
       "classifiers": [
         "Programming Language :: Python :: 3",
         "License :: OSI Approved :: MIT License",
@@ -5258,13 +5498,26 @@
           "file": "licenses/python/torch_pitch_shift-1.2.5.dist-info/LICENSE",
           "sha256": "a92e68f56640383bf6adc3412db7c5b58065487c2f00b433241fd7b9b2e59dc2"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/torch_pitch_shift-1.2.5.dist-info/METADATA",
+        "metadata_sha256": "33db43e2bcbc1b140c58ce83876d1158b2dbab5ad86b1a01362ccf34c1860916",
+        "notice_files": [
+          {
+            "file": "licenses/python/torch_pitch_shift-1.2.5.dist-info/LICENSE",
+            "sha256": "a92e68f56640383bf6adc3412db7c5b58065487c2f00b433241fd7b9b2e59dc2"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
       "id": "torchaudio",
       "version": "2.8.0+cu126",
-      "license": null,
+      "license": "BSD-2-Clause",
       "classifiers": [
         "Environment :: Plugins",
         "Intended Audience :: Developers",
@@ -5290,13 +5543,26 @@
           "file": "licenses/python/torchaudio-2.8.0+cu126.dist-info/licenses/LICENSE",
           "sha256": "32638e179931bfe551eabf67b0e67a13b483e166b58dd7263634ab7f89f396f5"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/torchaudio-2.8.0+cu126.dist-info/METADATA",
+        "metadata_sha256": "665f25d3f94f89d93ca352b875ee6692da857d30d6effafcb94f3477c6f445ec",
+        "notice_files": [
+          {
+            "file": "licenses/python/torchaudio-2.8.0+cu126.dist-info/licenses/LICENSE",
+            "sha256": "32638e179931bfe551eabf67b0e67a13b483e166b58dd7263634ab7f89f396f5"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
       "id": "torchcodec",
       "version": "0.7.0",
-      "license": null,
+      "license": "BSD-3-Clause",
       "classifiers": [],
       "project_urls": [
         "GitHub, https://github.com/pytorch/torchcodec",
@@ -5308,7 +5574,20 @@
           "file": "licenses/python/torchcodec-0.7.0.dist-info/licenses/LICENSE",
           "sha256": "af2f7ef2b384a3e15ed6ced586e1a8316701c7bd828cc6ae4164f0dba8e5ac8f"
         }
-      ]
+      ],
+      "license_evidence": {
+        "status": "resolved",
+        "previous_value": null,
+        "installed_metadata": "Runtime/whisper/python/Lib/site-packages/torchcodec-0.7.0.dist-info/METADATA",
+        "metadata_sha256": "3258a8f52a28b425744c8b91bd129c7ca91759411cea9c77a549613b54f49eb4",
+        "notice_files": [
+          {
+            "file": "licenses/python/torchcodec-0.7.0.dist-info/licenses/LICENSE",
+            "sha256": "af2f7ef2b384a3e15ed6ced586e1a8316701c7bd828cc6ae4164f0dba8e5ac8f"
+          }
+        ],
+        "source_urls": []
+      }
     },
     {
       "ecosystem": "PyPI",
@@ -5643,5 +5922,6 @@
       "role": "self-contained-runtime / SDK implicit download"
     }
   ],
-  "native_inventory": "native-components.json"
+  "native_inventory": "native-components.json",
+  "inventory_origin_version": "3.22.2"
 }

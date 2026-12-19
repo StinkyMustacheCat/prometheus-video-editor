@@ -17,7 +17,17 @@ public sealed class PlaybackTransport
 
     public double PositionSeconds { get; private set; }
     public bool IsPlaying { get; private set; }
-    public bool LoopEnabled { get; set; }
+    private bool _loopEnabled;
+    public bool LoopEnabled
+    {
+        get => _loopEnabled;
+        set
+        {
+            if (_loopEnabled == value) return;
+            _loopEnabled = value;
+            SettingsChanged?.Invoke();
+        }
+    }
     public double PreviewSpeed { get; private set; } = 1;
     public StereoLevel MasterLevel => IsPlaying ? _audio.MasterLevel : default;
     public double FrameRate => Math.Max(1, _project().ActiveSequence?.Fps.Seconds ?? 60);
@@ -26,6 +36,7 @@ public sealed class PlaybackTransport
     public event Action<double>? PositionChanged;
     public event Action? Seeked;
     public event Action<bool>? PlayingChanged;
+    public event Action? SettingsChanged;
     public event Action<string>? AudioError;
 
     public PlaybackTransport(Func<Project> project)
@@ -88,6 +99,7 @@ public sealed class PlaybackTransport
         var next = Math.Clamp(Math.Round(speed, 2), 0.5, 3);
         if (Math.Abs(next - PreviewSpeed) < 0.001) return;
         PreviewSpeed = next;
+        SettingsChanged?.Invoke();
         if (IsPlaying) Seek(PositionSeconds);
     }
 

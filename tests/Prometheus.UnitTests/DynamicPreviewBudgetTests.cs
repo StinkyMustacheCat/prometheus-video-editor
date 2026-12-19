@@ -82,6 +82,44 @@ public class DynamicPreviewBudgetTests
         Assert.Equal(0, budget.Level);
     }
 
+
+    [Fact]
+    public void PlaybackUsesVisiblePixelsWithoutUpscalingSmallMontages()
+    {
+        var budget = new DynamicPreviewBudget();
+        Assert.Equal(960, budget.PlaybackEdge(3840, 960, DynamicPreviewBudget.DynamicMinimumEdge));
+        Assert.Equal(256, budget.PlaybackEdge(256, 960, DynamicPreviewBudget.DynamicMinimumEdge));
+        Assert.Equal(0, DynamicPreviewBudget.MaximumLevel(256, DynamicPreviewBudget.DynamicMinimumEdge));
+
+        Feed(budget, 0, 1540, 35);
+        Assert.Equal(480, budget.PlaybackEdge(3840, 960, DynamicPreviewBudget.DynamicMinimumEdge));
+        Assert.Equal(320, budget.PlaybackEdge(1920, 400, DynamicPreviewBudget.DynamicMinimumEdge));
+        Assert.Equal(1, DynamicPreviewBudget.MaximumLevel(400, DynamicPreviewBudget.DynamicMinimumEdge));
+        Assert.Equal(640, budget.PlaybackEdge(3840, 960, DynamicPreviewBudget.AutomaticMinimumEdge));
+    }
+
+    [Fact]
+    public void RepeatedFramesAndSurfaceAllocationDoNotCountAsSustainedLoad()
+    {
+        var budget = new DynamicPreviewBudget();
+        for (var ms = 0; ms <= 800; ms += 20)
+            Sample(7, ms, rebuilt: false);
+        Assert.Equal(0, budget.Level);
+
+        for (var ms = 820; ms <= 1400; ms += 20)
+            Sample(ms / 20, ms, rebuilt: false);
+        Sample(71, 1420, rebuilt: true);
+        Sample(71, 1440, rebuilt: false);
+        Assert.Equal(0, budget.Level);
+        for (var ms = 1460; ms <= 2140; ms += 20)
+            Sample(ms / 20, ms, rebuilt: false);
+        Assert.Equal(1, budget.Level);
+
+        void Sample(long frame, int ms, bool rebuilt) => budget.ObserveFrame(frame, rebuilt,
+            TimeSpan.FromMilliseconds(ms), TimeSpan.FromMilliseconds(35), TimeSpan.FromMilliseconds(10),
+            targetFps: 60, maximumLevel: 2);
+    }
+
     private static void Feed(DynamicPreviewBudget budget, int fromMs, int untilMs, int frameMs,
         double fps = 60, double? compositionMs = null)
     {

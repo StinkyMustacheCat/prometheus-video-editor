@@ -1,4 +1,4 @@
-# Compilar Prometheus 3.24.0
+# Compilar Prometheus 4
 
 Usa Windows x64, PowerShell y el SDK .NET 10.0.404 fijado en `global.json`. El script publica Client, McpBridge y MgtLive como aplicaciones autónomas con .NET 10.0.15. CEF conserva sus archivos auxiliares.
 
@@ -15,7 +15,7 @@ Para compilar sin red, usa el repositorio local `Dependencies/NuGet` de la carpe
 
 Si usas un SDK extraído en una carpeta, indica su `dotnet.exe` con `-Dotnet` y define `DOTNET_ROOT` y `DOTNET_ROOT_X64` con la carpeta del SDK para que el ejecutor de pruebas encuentre el runtime.
 
-Para generar una entrega completa, usa como origen el portable extraído de 3.24.0. Pasa su raíz a `-ToolsDirectory` y la subcarpeta `Runtime` a `-RuntimeDirectory`. Así se incorporan FFmpeg con sus DLL, yt-dlp y los modelos y runtimes de IA. Los componentes de terceros mantienen sus avisos originales.
+Para generar una entrega completa, usa como origen el portable extraído de Prometheus 4. Pasa su raíz a `-ToolsDirectory` y la subcarpeta `Runtime` a `-RuntimeDirectory`. Así se incorporan FFmpeg con sus DLL, yt-dlp y los modelos y runtimes de IA. Los componentes de terceros mantienen sus avisos originales.
 
 ```powershell
 ./Build.ps1 -Offline -ToolsDirectory 'RUTA-PORTABLE' -RuntimeDirectory 'RUTA-PORTABLE/Runtime'
@@ -24,4 +24,4 @@ Para generar una entrega completa, usa como origen el portable extraído de 3.24
 
 GitHub Actions ejecuta pruebas de lógica que pueden correr sin GPU ni modelos. La suite local incluye las pruebas gráficas nativas. [Instalación](INSTALACION.md) · [Publicación](PUBLICACION.md)
 
-La preparación del instalador Windows usa la compilación verificada, sus hashes y el SDK 10.0.404. [Compilar el instalador](../tools/Installer/README.md)
+La documentación del instalador 3.24.0 se conserva como referencia histórica. La entrega de Prometheus 4 se publica como portable por partes.

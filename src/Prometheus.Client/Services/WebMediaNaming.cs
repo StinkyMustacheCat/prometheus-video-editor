@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Prometheus.Core.Model;
 
 namespace Prometheus.Client.Services;
@@ -60,6 +61,48 @@ public static class WebMediaNaming
         var source = !string.IsNullOrWhiteSpace(account) ? account : metadata.Platform ?? "Medio web";
         var suffix = metadata.PublishedAt ?? id;
         return string.IsNullOrWhiteSpace(suffix) ? source : source + " · " + suffix;
+    }
+
+    internal static string PublishDownload(string stagedPath, string title, string role)
+    {
+        var folder = Path.GetDirectoryName(stagedPath)!;
+        var extension = Path.GetExtension(stagedPath);
+        var quality = role == "preview" ? " (ligera)" : "";
+        const string fallback = "Medio web";
+
+        var sanitized = Regex.Replace(title, """[\p{Cc}\p{Cf}<>:"/\\|?*]+""", " ");
+        var stem = string.Join(' ', sanitized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Trim('.');
+        stem = stem.Trim();
+        if (stem.Length == 0) stem = fallback;
+        if (Regex.IsMatch(stem.Split('.')[0].TrimEnd(), "^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            stem = "Medio " + stem;
+        var graphemes = StringInfo.ParseCombiningCharacters(stem);
+        for (var copy = 1; ; copy++)
+        {
+            var suffix = quality + (copy == 1 ? "" : $" ({copy.ToString(CultureInfo.InvariantCulture)})") + extension;
+            // Leave space for tools that use ordinary Win32 paths.
+            var limit = Math.Min(80, 240 - folder.Length - 1 - suffix.Length);
+            if (limit < fallback.Length) return stagedPath;
+            var shortened = stem.Length <= limit ? stem : stem[..graphemes.Last(index => index <= limit)].TrimEnd(' ', '.');
+            if (shortened.Length == 0) shortened = fallback;
+            var destination = Path.Combine(folder, shortened + suffix);
+            if (File.Exists(ManagedWebDownload.ReceiptPath(destination))) continue;
+            if (string.Equals(stagedPath, destination, StringComparison.OrdinalIgnoreCase)) return stagedPath;
+            try
+            {
+                File.Move(stagedPath, destination);
+                return destination;
+            }
+            catch (IOException) when (File.Exists(destination) || Directory.Exists(destination))
+            {
+                // Another download may have taken this name just before the atomic move.
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                return stagedPath;
+            }
+        }
     }
 
     private static string Platform(Uri uri)

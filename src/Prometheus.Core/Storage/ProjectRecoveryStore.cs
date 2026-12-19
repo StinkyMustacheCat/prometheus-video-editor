@@ -21,7 +21,8 @@ public sealed class ProjectRecoveryStore
         _directory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory ?? ProjectStorage.RecoveryDirectory));
         var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "Prometheus", "Recovery");
-        _directories = directory == null
+        // An explicit recovery root belongs to a separate portable or testing profile.
+        _directories = directory == null && Environment.GetEnvironmentVariable("PROMETHEUS_RECOVERY_INCLUDE_LEGACY") != "0"
             ? new[] { _directory, legacy }.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
             : [_directory];
     }

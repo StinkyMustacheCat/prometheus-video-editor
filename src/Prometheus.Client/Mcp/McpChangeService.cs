@@ -16,9 +16,9 @@ internal sealed partial class McpChangeService
     private readonly ProjectController _controller;
     private readonly Dictionary<string, Plan> _plans = new();
     private sealed record Plan(Project Candidate, string ProjectId, int Revision, string BaseSnapshot,
-        string[] Changes, Dictionary<string, string> References, string[] WebJobs,
+        string[] Changes, object?[] Results, Dictionary<string, string> References, string[] WebJobs,
         MgtImageStore.PreparedImage[] Images, DateTime CreatedUtc);
-    internal sealed record ActionSpec(string Op, string[] Required, string[] Optional);
+    internal sealed record ActionSpec(string Op, string[] Required, string[] Optional, bool Coverage = false);
 
     internal static readonly ActionSpec[] Actions =
     [
@@ -28,6 +28,7 @@ internal sealed partial class McpChangeService
         new("sequence.duplicate", ["sequence_id"], ["result"]),
         new("sequence.delete", ["sequence_id"], []),
         new("sequence.set_canvas", ["width", "height"], ["sequence_id", "fit_all"]),
+        new("sequence.match_source", ["asset_id"], ["sequence_id"]),
         new("sequence.set_export_in", ["at_seconds"], ["sequence_id"]),
         new("sequence.set_export_out", ["at_seconds"], ["sequence_id"]),
         new("sequence.clear_export_range", [], ["sequence_id"]),
@@ -40,12 +41,12 @@ internal sealed partial class McpChangeService
         new("clip.move", ["clip_id", "at_seconds", "track_id"], ["sequence_id", "placement"]),
         new("clip.duplicate", ["clip_id", "at_seconds", "track_id"], ["sequence_id", "placement", "result"]),
         new("clip.set_enabled", ["clip_id", "enabled"], ["sequence_id"]),
-        new("gap.close", ["track_id", "at_seconds"], ["sequence_id"]),
+        new("gap.close", ["track_id", "at_seconds"], ["sequence_id", "all_tracks"]),
         new("marker.create", ["at_seconds"], ["sequence_id", "name", "result"]),
         new("marker.move", ["marker_id", "at_seconds"], ["sequence_id"]),
         new("marker.rename", ["marker_id", "name"], ["sequence_id"]),
         new("marker.delete", ["marker_id"], ["sequence_id"]),
-        new("media.import_local", ["resource_path"], ["sequence_id", "track_id", "at_seconds", "source_in_seconds", "duration_seconds", "result"]),
+        new("media.import_local", ["resource_path"], ["sequence_id", "track_id", "at_seconds", "source_in_seconds", "duration_seconds", "adapt_canvas", "result"]),
         new("media.rename", ["asset_id", "name"], []),
         new("folder.create", ["name"], ["result"]),
         new("folder.rename", ["folder_id", "name"], []),
@@ -102,7 +103,8 @@ internal sealed partial class McpChangeService
         new("curve.move_keyframe", ["clip_id", "parameter_id", "at_seconds", "to_seconds"], ["sequence_id"]),
         new("curve.remove_keyframe", ["clip_id", "parameter_id", "at_seconds"], ["sequence_id"]),
         new("curve.disable", ["clip_id", "parameter_id"], ["sequence_id"]),
-        new("curve.set_bezier", ["clip_id", "parameter_id", "at_seconds", "x1", "y1", "x2", "y2"], ["sequence_id"])
+        new("curve.set_bezier", ["clip_id", "parameter_id", "at_seconds", "x1", "y1", "x2", "y2"], ["sequence_id"]),
+        .. CoverageActions.Select(action => action with { Coverage = true })
     ];
 
     public McpChangeService(ProjectController controller) => _controller = controller;
@@ -116,6 +118,7 @@ internal sealed partial class McpChangeService
             throw new ArgumentException("Se requieren entre 1 y 200 acciones.");
         var candidate = ProjectStore.Clone(project);
         var changes = new List<string>();
+        var results = new List<object?>();
         var references = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var webJobs = new List<string>();
         var images = new Dictionary<string, MgtImageStore.PreparedImage>(StringComparer.Ordinal);
@@ -131,7 +134,13 @@ internal sealed partial class McpChangeService
                     ?? throw new ArgumentException("Operación no disponible: " + op);
                 foreach (var field in spec.Required)
                     if (!action.TryGetProperty(field, out _)) throw new ArgumentException($"Falta {field} en {op}");
-                Execute(candidate, action, op, references, prepared, webJobs, images, _controller.ResourceProjectPath);
+                if (spec.Coverage)
+                    results.Add(ExecuteCoverage(candidate, action, op, references, prepared, webJobs, _controller.ResourceProjectPath));
+                else
+                {
+                    Execute(candidate, action, op, references, prepared, webJobs, images, _controller.ResourceProjectPath);
+                    results.Add(null);
+                }
                 changes.Add(op);
             }
             TranscriptOperations.FollowAudioEdits(project, candidate);
@@ -142,16 +151,16 @@ internal sealed partial class McpChangeService
                          .Select(p => p.Key).ToArray()) _plans.Remove(expired);
             if (_plans.Count >= 32) _plans.Remove(_plans.OrderBy(p => p.Value.CreatedUtc).First().Key);
             _plans[planId] = new Plan(candidate, project.Id, revision, ProjectStore.Serialize(project),
-                changes.ToArray(), references, webJobs.Distinct().ToArray(), images.Values.ToArray(), DateTime.UtcNow);
+                changes.ToArray(), results.ToArray(), references, webJobs.Distinct().ToArray(), images.Values.ToArray(), DateTime.UtcNow);
             return new { valid = true, plan_id = planId, project_id = project.Id,
                 base_revision = revision, changed_count = changes.Count,
-                changes, references };
+                changes, results, references };
         }
         catch (Exception ex)
         {
             return new { valid = false, project_id = project.Id, base_revision = revision,
                 changed_count = 0, error_index = index, error = ex.Message,
-                changes, references };
+                changes, results, references };
         }
     }
 
@@ -199,7 +208,7 @@ internal sealed partial class McpChangeService
         return new { applied = committed, prior_revision = plan.Revision,
             new_revision = _controller.CurrentProject.Revision,
             changed_count = committed ? plan.Changes.Length : 0,
-            changes = plan.Changes, references = plan.References };
+            changes = plan.Changes, results = plan.Results, references = plan.References };
     }
 
     private async System.Threading.Tasks.Task ResolveWebAfterCommitAsync(string assetId)
@@ -315,6 +324,11 @@ internal sealed partial class McpChangeService
                 var sequenceId = Required(a, "sequence_id", refs);
                 if (!p.Sequences.Any(x => x.Id == sequenceId)) throw new ArgumentException("Montaje no encontrado");
                 SequenceOperations.Delete(p, sequenceId); break;
+            case "sequence.match_source":
+                var canvas = SourceCanvas.Read(FindAsset(p, a, refs))
+                    ?? throw new ArgumentException("El medio no tiene un formato de vídeo válido.");
+                canvas.Apply(s);
+                break;
             case "sequence.set_canvas":
                 if (!a.GetProperty("width").TryGetInt32(out var canvasWidth) || !a.GetProperty("height").TryGetInt32(out var canvasHeight))
                     throw new ArgumentException("El ancho y el alto deben ser enteros.");
@@ -390,7 +404,8 @@ internal sealed partial class McpChangeService
                 var time = Time(a, "at_seconds");
                 var gap = CollisionEngine.DetectGaps(s, lane.Id)
                     .FirstOrDefault(g => g.StartSeconds <= time && time < g.EndSeconds);
-                if (gap == null || !CollisionEngine.RippleDeleteGap(s, lane.Id, gap.StartSeconds, gap.EndSeconds))
+                if (gap == null || !CollisionEngine.RippleDeleteGap(s, lane.Id, gap.StartSeconds, gap.EndSeconds,
+                    allTracks: McpJson.Bool(a, "all_tracks", true)))
                     throw new ArgumentException("No hay hueco cerrable en ese punto"); break;
             case "marker.create":
                 var marker = new SequenceMarker { Time = Rational.Time(Time(a, "at_seconds")),
@@ -404,7 +419,7 @@ internal sealed partial class McpChangeService
             case "marker.delete":
                 if (s.Markers.RemoveAll(m => m.Id == Required(a, "marker_id", refs)) == 0)
                     throw new ArgumentException("Marcador no encontrado"); break;
-            default: ExecuteAdditional(p, s, a, op, refs, prepared?.Assets, webJobs); break;
+            default: ExecuteAdditional(p, s, a, op, refs, prepared?.Assets, webJobs, resourceProjectPath); break;
         }
         if (s.MarkInSeconds is { } start && s.MarkOutSeconds is { } end && end <= start)
             throw new ArgumentException("La marca Out debe ser posterior a In");

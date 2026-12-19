@@ -54,6 +54,12 @@ public sealed class GpuGroupSurface : IDisposable
         }
         """;
 
+    private static readonly Lazy<(byte[] Vertex, byte[] Pixel)> PlacementBytecode = new(() => (
+        Compiler.Compile(PlacementShader, "VSMain", "GroupPlacement", "vs_5_0",
+            ShaderFlags.None, EffectFlags.None).ToArray(),
+        Compiler.Compile(PlacementShader, "PSMain", "GroupPlacement", "ps_5_0",
+            ShaderFlags.None, EffectFlags.None).ToArray()));
+
     private const string TransitionShader = """
         Texture2D leftImage : register(t0);
         Texture2D rightImage : register(t1);
@@ -77,19 +83,57 @@ public sealed class GpuGroupSurface : IDisposable
         public void Dispose() { Mutex.Dispose(); View.Dispose(); Texture.Dispose(); }
     }
 
+    private sealed class GroupTexture : IDisposable
+    {
+        public ID3D11Texture2D Texture { get; }
+        public ID3D11RenderTargetView Target { get; }
+        public ID3D11ShaderResourceView View { get; }
+
+        public GroupTexture(ID3D11Device device, int width, int height)
+        {
+            Texture = device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm,
+                (uint)width, (uint)height, 1, 1, BindFlags.RenderTarget | BindFlags.ShaderResource));
+            try
+            {
+                Target = device.CreateRenderTargetView(Texture);
+                try { View = device.CreateShaderResourceView(Texture); }
+                catch { Target.Dispose(); throw; }
+            }
+            catch { Texture.Dispose(); throw; }
+        }
+
+        public void Dispose() { View.Dispose(); Target.Dispose(); Texture.Dispose(); }
+    }
+
     private sealed class GroupTargets : IDisposable
     {
-        public required ID3D11Texture2D Raw { get; init; }
-        public required ID3D11RenderTargetView RawTarget { get; init; }
-        public required ID3D11ShaderResourceView RawView { get; init; }
-        public required ID3D11Texture2D Processed { get; init; }
-        public required ID3D11RenderTargetView ProcessedTarget { get; init; }
-        public required ID3D11ShaderResourceView ProcessedView { get; init; }
-        public void Dispose()
+        private readonly ID3D11Device _device;
+        private readonly int _width;
+        private readonly int _height;
+        private readonly GroupTexture _raw;
+        private GroupTexture? _processed;
+
+        public GroupTargets(ID3D11Device device, int width, int height, bool allocateProcessed)
         {
-            RawView.Dispose(); RawTarget.Dispose(); Raw.Dispose();
-            ProcessedView.Dispose(); ProcessedTarget.Dispose(); Processed.Dispose();
+            _device = device;
+            _width = width;
+            _height = height;
+            _raw = new GroupTexture(device, width, height);
+            try { if (allocateProcessed) _processed = new GroupTexture(device, width, height); }
+            catch { _raw.Dispose(); throw; }
         }
+
+        // Neutral groups only need the raw image. Transitions and effect passes
+        // allocate the second texture the first time it is actually accessed.
+        private GroupTexture ProcessedTexture => _processed ??= new GroupTexture(_device, _width, _height);
+        public ID3D11Texture2D Raw => _raw.Texture;
+        public ID3D11RenderTargetView RawTarget => _raw.Target;
+        public ID3D11ShaderResourceView RawView => _raw.View;
+        public ID3D11Texture2D Processed => ProcessedTexture.Texture;
+        public ID3D11RenderTargetView ProcessedTarget => ProcessedTexture.Target;
+        public ID3D11ShaderResourceView ProcessedView => ProcessedTexture.View;
+        public int TextureCount => _processed == null ? 1 : 2;
+        public void Dispose() { _processed?.Dispose(); _raw.Dispose(); }
     }
 
     private readonly ID3D11Device _device;
@@ -123,11 +167,32 @@ public sealed class GpuGroupSurface : IDisposable
     public Func<Clip, ClipVisualState?>? VisualOverrideForClip { get; set; }
     private readonly Dictionary<IntPtr, SharedInput> _inputs = new();
     private readonly Dictionary<string, GroupTargets> _groups = new();
+    private readonly bool _reuseGroupTargetsByDepth;
+    private readonly bool _skipNeutralGroupEffect;
+    private readonly bool _lazyGroupTextures;
     private GroupTargets? _spareGroup;
     internal bool AllowSpareGroup { get; set; }
+    internal long SpareGroupBytes
+    {
+        get { lock (_gpuGate) return (long)Width * Height * 4 * (_spareGroup?.TextureCount ?? 0); }
+    }
+    internal bool ReleaseSpareGroup()
+    {
+        lock (_gpuGate)
+        {
+            if (_spareGroup == null || _disposed) return false;
+            _spareGroup.Dispose();
+            _spareGroup = null;
+            return true;
+        }
+    }
     internal int ReusedGroupTargets { get; private set; }
+    internal int GroupTargetCount => _groups.Count + (_spareGroup == null ? 0 : 1);
+    internal int GroupTextureCount => _groups.Values.Sum(group => group.TextureCount) + (_spareGroup?.TextureCount ?? 0);
     private ICompositionImportedGpuImage? _imported;
     private CompositionDrawingSurface? _drawingSurface;
+    private Compositor? _compositor;
+    private readonly bool _tracePresentation = Environment.GetEnvironmentVariable("PROMETHEUS_O2_PRESENTATION_TRACE") == "1";
     private bool _disposed;
     private readonly object _gpuGate = new();
     private Task _pendingPresentation = Task.CompletedTask;
@@ -163,10 +228,16 @@ public sealed class GpuGroupSurface : IDisposable
 
     public GpuGroupSurface(int width, int height) : this(width, height, observeAdapter: true) { }
 
-    internal GpuGroupSurface(int width, int height, bool observeAdapter)
+    internal GpuGroupSurface(int width, int height, bool observeAdapter, bool? reuseGroupTargetsByDepth = null, bool? skipNeutralGroupEffect = null, bool? lazyGroupTextures = null)
     {
         Width = Math.Max(1, width);
         Height = Math.Max(1, height);
+        _reuseGroupTargetsByDepth = reuseGroupTargetsByDepth ??
+            Environment.GetEnvironmentVariable("PROMETHEUS_O2_GROUP_TARGET_REUSE") == "1";
+        _skipNeutralGroupEffect = skipNeutralGroupEffect ??
+            Environment.GetEnvironmentVariable("PROMETHEUS_O2_SKIP_NEUTRAL_GROUP_EFFECT") == "1";
+        _lazyGroupTextures = lazyGroupTextures ??
+            Environment.GetEnvironmentVariable("PROMETHEUS_O3_LAZY_GROUP_TEXTURES") == "1";
         D3D11CreateDevice(null, DriverType.Hardware, DeviceCreationFlags.BgraSupport,
             [FeatureLevel.Level_11_1, FeatureLevel.Level_11_0],
             out _device, out _, out _context).CheckError();
@@ -179,18 +250,15 @@ public sealed class GpuGroupSurface : IDisposable
         _outputTarget = _device.CreateRenderTargetView(_output);
         _resource = _output.QueryInterface<IDXGIResource>();
         _mutex = _output.QueryInterface<IDXGIKeyedMutex>();
-        var vertex = Compiler.Compile(PlacementShader, "VSMain", "GroupPlacement", "vs_5_0",
-            ShaderFlags.None, EffectFlags.None).ToArray();
-        var pixel = Compiler.Compile(PlacementShader, "PSMain", "GroupPlacement", "ps_5_0",
-            ShaderFlags.None, EffectFlags.None).ToArray();
-        _vertexShader = _device.CreateVertexShader(vertex);
-        _placeShader = _device.CreatePixelShader(pixel);
+        _vertexShader = _device.CreateVertexShader(PlacementBytecode.Value.Vertex);
+        _placeShader = _device.CreatePixelShader(PlacementBytecode.Value.Pixel);
         _effectShader = _device.CreatePixelShader(GpuVideoSurface.EffectBytecode.Pixel);
         _sampler = _device.CreateSamplerState(SamplerDescription.LinearClamp);
         _placeBuffer = _device.CreateBuffer(48, BindFlags.ConstantBuffer);
         _effectBuffer = _device.CreateBuffer(352, BindFlags.ConstantBuffer);
         _blend = _device.CreateBlendState(BlendDescription.AlphaBlend);
         _opaque = _device.CreateBlendState(BlendDescription.Opaque);
+        if (MemoryDiagnostics.Enabled) MemoryDiagnostics.GroupOpened();
     }
 
     public async Task AttachAsync(Compositor compositor, CompositionDrawingSurface drawingSurface)
@@ -210,11 +278,17 @@ public sealed class GpuGroupSurface : IDisposable
                     Height = Height,
                     Format = PlatformGraphicsExternalImageFormat.B8G8R8A8UNorm
                 });
+            MemoryDiagnostics.ImageImported();
             _drawingSurface = drawingSurface;
+            _compositor = compositor;
         }
     }
 
     internal TimeSpan LastCompositionWork { get; private set; }
+    internal TimeSpan LastPresentationWait { get; private set; }
+    internal TimeSpan? LastPresentationQueueWait { get; private set; }
+    internal TimeSpan? LastPresentationServerWait { get; private set; }
+    internal TimeSpan? LastPresentationResumeWait { get; private set; }
     internal bool PresentationFailed { get; private set; }
 
     public async Task RenderAsync(IReadOnlyList<NestedRenderNode> nodes,
@@ -230,15 +304,37 @@ public sealed class GpuGroupSurface : IDisposable
 
         try
         {
+            var presentationStarted = System.Diagnostics.Stopwatch.GetTimestamp();
             Task presentation;
+            long commitTimestamp = 0;
+            Task<long>? completionTimestamp = null;
             lock (_gpuGate)
             {
                 if (_disposed || _imported == null || _drawingSurface == null) return;
                 // Once the producer has handed off key 1 the consumer must take it,
                 // even if this frame was superseded while the native render finished.
+                if (_tracePresentation)
+                    _compositor!.RequestCompositionUpdate(() => Interlocked.Exchange(ref commitTimestamp, System.Diagnostics.Stopwatch.GetTimestamp()));
                 presentation = _pendingPresentation = _drawingSurface.UpdateWithKeyedMutexAsync(_imported, 1, 0);
+                if (_tracePresentation)
+                    completionTimestamp = presentation.ContinueWith(_ => System.Diagnostics.Stopwatch.GetTimestamp(),
+                        CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             }
             await presentation.WaitAsync(TimeSpan.FromSeconds(3));
+            var resumed = System.Diagnostics.Stopwatch.GetTimestamp();
+            LastPresentationWait = System.Diagnostics.Stopwatch.GetElapsedTime(presentationStarted, resumed);
+            LastPresentationQueueWait = LastPresentationServerWait = LastPresentationResumeWait = null;
+            if (completionTimestamp != null)
+            {
+                var completion = await completionTimestamp;
+                var commit = Interlocked.Read(ref commitTimestamp);
+                if (commit >= presentationStarted && completion >= commit)
+                {
+                    LastPresentationQueueWait = System.Diagnostics.Stopwatch.GetElapsedTime(presentationStarted, commit);
+                    LastPresentationServerWait = System.Diagnostics.Stopwatch.GetElapsedTime(commit, completion);
+                    LastPresentationResumeWait = System.Diagnostics.Stopwatch.GetElapsedTime(completion, Math.Max(completion, resumed));
+                }
+            }
         }
         catch
         {
@@ -270,7 +366,7 @@ public sealed class GpuGroupSurface : IDisposable
                 foreach (var node in nodes)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    DrawNode(node, _outputTarget, sourceForClip, usedInputs, usedGroups, "root");
+                    DrawNode(node, _outputTarget, sourceForClip, usedInputs, usedGroups, "root", 0);
                 }
                 _context.Flush();
                 foreach (var key in _inputs.Keys.Where(key => !usedInputs.Contains(key)).ToArray())
@@ -299,12 +395,16 @@ public sealed class GpuGroupSurface : IDisposable
     }
 
     private void DrawNode(NestedRenderNode node, ID3D11RenderTargetView target,
-        Func<string, GpuFrameReference?> sourceForClip, HashSet<IntPtr> usedInputs, HashSet<string> usedGroups, string parentPath)
+        Func<string, GpuFrameReference?> sourceForClip, HashSet<IntPtr> usedInputs, HashSet<string> usedGroups,
+        string parentPath, int depth)
     {
-        var groupKey = parentPath + "/" + node.Clip.Id.Length + ":" + node.Clip.Id;
+        // A group's intermediate textures are consumed before the next sibling draws.
+        // Reusing slots at the same depth leaves parent and transition surfaces isolated.
+        var groupKey = _reuseGroupTargetsByDepth ? "depth:" + depth :
+            parentPath + "/" + node.Clip.Id.Length + ":" + node.Clip.Id;
         if (node.Transition is { } transition)
         {
-            DrawTransition(node, transition, target, sourceForClip, usedInputs, usedGroups, groupKey);
+            DrawTransition(node, transition, target, sourceForClip, usedInputs, usedGroups, groupKey, depth);
             return;
         }
         if (node.Clip.Id.StartsWith("track-fx:", StringComparison.Ordinal) && node.Children.Count == 1 &&
@@ -312,7 +412,7 @@ public sealed class GpuGroupSurface : IDisposable
             node.Children[0].Children.Select(c => c.BlendModeOverride ?? c.Clip.Visual.BlendMode).Distinct().Count() > 1)
         {
             DrawTransition(node.Children[0], trackTransition, target, sourceForClip, usedInputs, usedGroups,
-                groupKey, node.Clip);
+                groupKey, depth, node.Clip);
             return;
         }
         var state = VisualOverrideForClip?.Invoke(node.Clip) ??
@@ -332,16 +432,26 @@ public sealed class GpuGroupSurface : IDisposable
         usedGroups.Add(groupKey);
         var group = GetGroup(groupKey);
         _context.ClearRenderTargetView(group.RawTarget, new Color4(0, 0, 0, 0));
-        foreach (var child in node.Children) DrawNode(child, group.RawTarget, sourceForClip, usedInputs, usedGroups, groupKey);
-        DrawEffect(group.RawView, group.ProcessedTarget,
-            KeyframeAnimation.EvaluateEffects(node.Clip, node.LocalTimelineSeconds),
-            MasksForClip?.Invoke(node.Clip, node.LocalTimelineSeconds));
+        foreach (var child in node.Children) DrawNode(child, group.RawTarget, sourceForClip, usedInputs, usedGroups, groupKey, depth + 1);
+        var evaluated = KeyframeAnimation.EvaluateEffects(node.Clip, node.LocalTimelineSeconds);
+        var masks = MasksForClip?.Invoke(node.Clip, node.LocalTimelineSeconds);
+        // The raw group already contains premultiplied BGRA. A neutral effect pass can
+        // be avoided experimentally when no effect, resolved mask, or LUT contributes.
+        if (_skipNeutralGroupEffect &&
+            !evaluated.Effects.Any(effect => effect.Enabled) &&
+            (masks == null || masks.Values.All(frames => frames.Count == 0)) &&
+            string.IsNullOrWhiteSpace(LutPathForClip?.Invoke(evaluated)))
+        {
+            DrawPlaced(group.RawView, Width, Height, target, state, node.BlendModeOverride);
+            return;
+        }
+        DrawEffect(group.RawView, group.ProcessedTarget, evaluated, masks);
         DrawPlaced(group.ProcessedView, Width, Height, target, state, node.BlendModeOverride);
     }
 
     private void DrawTransition(NestedRenderNode node, VideoTransitionFrame transition, ID3D11RenderTargetView target,
         Func<string, GpuFrameReference?> sourceForClip, HashSet<IntPtr> usedInputs, HashSet<string> usedGroups, string groupKey,
-        Clip? endpointEffects = null)
+        int depth, Clip? endpointEffects = null)
     {
         usedGroups.Add(groupKey);
         var group = GetGroup(groupKey);
@@ -362,7 +472,7 @@ public sealed class GpuGroupSurface : IDisposable
         {
             var inputTarget = child.Clip.Id == transition.Window.Left.Id ? group.RawTarget : group.ProcessedTarget;
             DrawNode(forceNormal || endpointEffects != null ? child with { BlendModeOverride = "normal" } : child,
-                inputTarget, sourceForClip, usedInputs, usedGroups, groupKey);
+                inputTarget, sourceForClip, usedInputs, usedGroups, groupKey, depth + 1);
         }
         if (endpointEffects != null)
         {
@@ -438,18 +548,7 @@ public sealed class GpuGroupSurface : IDisposable
             ReusedGroupTargets++;
             return spare;
         }
-        ID3D11Texture2D Texture() => _device.CreateTexture2D(new Texture2DDescription(Format.B8G8R8A8_UNorm,
-            (uint)Width, (uint)Height, 1, 1, BindFlags.RenderTarget | BindFlags.ShaderResource));
-        var raw = Texture(); var processed = Texture();
-        var group = new GroupTargets
-        {
-            Raw = raw,
-            RawTarget = _device.CreateRenderTargetView(raw),
-            RawView = _device.CreateShaderResourceView(raw),
-            Processed = processed,
-            ProcessedTarget = _device.CreateRenderTargetView(processed),
-            ProcessedView = _device.CreateShaderResourceView(processed)
-        };
+        var group = new GroupTargets(_device, Width, Height, allocateProcessed: !_lazyGroupTextures);
         _groups.Add(id, group);
         return group;
     }
@@ -617,10 +716,10 @@ public sealed class GpuGroupSurface : IDisposable
         {
             if (_disposed) return;
             _disposed = true;
-            var imported = _imported as IDisposable;
+            if (MemoryDiagnostics.Enabled) MemoryDiagnostics.GroupClosed();
+            var imported = _imported;
             _imported = null;
-            if (_pendingPresentation.IsCompleted) imported?.Dispose();
-            else _ = _pendingPresentation.ContinueWith(_ => imported?.Dispose(), TaskScheduler.Default);
+            CompositionImageLifetime.Release(imported, _pendingPresentation);
             foreach (var input in _inputs.Values) input.Dispose();
             foreach (var group in _groups.Values) group.Dispose();
             _spareGroup?.Dispose();

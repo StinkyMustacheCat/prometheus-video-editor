@@ -10,10 +10,13 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Prometheus.Client.Services;
 using Prometheus.Core.Model;
+using Prometheus.Core.Storage;
 
 namespace Prometheus.Client.Views;
 
-internal sealed record ExportSetupResult(string Path, GpuExportOptions Options, bool AddToQueue = false);
+internal sealed record ExportSetupResult(string Path, GpuExportOptions Options, bool AddToQueue = false,
+    ExportFollowUp? FollowUp = null, string? ResumeProjectId = null, string? ResumeProjectPath = null,
+    string? ResumeSequenceId = null, ExportTimeRange? EffectiveRange = null);
 
 internal sealed class ExportSetupDialog : Window
 {
@@ -30,6 +33,12 @@ internal sealed class ExportSetupDialog : Window
     private readonly Project _project;
     private readonly Sequence _sequence;
     private readonly string? _projectPath;
+    private readonly ExportPreviewSource _currentPreview;
+    private readonly ExportPreviewPane _preview;
+    private ExportTimeRange? _customRange;
+    private readonly CheckBox _reveal = new() { Name = "ExportRevealOnFinish", Content = "Abrir carpeta y seleccionar el archivo" };
+    private readonly CheckBox _play = new() { Name = "ExportPlayOnFinish", Content = "Reproducir al finalizar" };
+    private readonly CheckBox _reviewCleanup = new() { Name = "ExportReviewCleanup", Content = "Revisar limpieza al terminar" };
     private readonly ComboBox _format;
     private readonly ComboBox _encoder;
     private readonly ComboBox _resolution;
@@ -58,29 +67,35 @@ internal sealed class ExportSetupDialog : Window
     private int _validationVersion;
     private bool _closed;
     private sealed record Validation(ExportSetupResult? Request, string Issue, ExportInspection? Inspection,
-        RecoverableExport.Checkpoint? Checkpoint = null, RecoverableExport.Space? Space = null, double? PreparedVideo = null);
+        RecoverableExport.Checkpoint? Checkpoint = null, RecoverableExport.Space? Space = null, double? PreparedVideo = null,
+        ExportPreviewSource? SavedPreview = null);
     private readonly StackPanel _advancedPanel;
     private readonly Button _advancedButton;
 
     public ExportSetupDialog(Project project, string? projectPath, string? outputPath = null, ExportFormat? suggestedFormat = null)
     {
-        _project = Prometheus.Core.Storage.ProjectStore.Clone(project);
+        _project = ProjectStore.Clone(project);
         _sequence = _project.ActiveSequence ?? throw new InvalidOperationException("No hay montaje activo.");
         _projectPath = projectPath;
+        var previewProject = ProjectStore.Clone(_project);
+        ProjectRecoveryStore.ResolveRelativeMedia(previewProject, projectPath);
+        _currentPreview = new(previewProject, projectPath);
+        _preview = new ExportPreviewPane(_currentPreview);
+        _preview.EdgeRequested += ChangeRangeEdge;
         Title = "Exportar montaje";
-        Width = 560;
-        Height = 680;
-        MinWidth = 500;
-        CanResize = false;
+        Width = 890;
+        Height = 585;
+        MinWidth = 680;
+        MinHeight = 465;
+        CanResize = true;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = new SolidColorBrush(Color.Parse("#121212"));
 
-        var root = new StackPanel { Spacing = 10, Margin = new Thickness(20) };
-        root.Children.Add(new TextBlock { Text = "Exportar montaje", FontSize = 21, FontWeight = FontWeight.Bold });
-        root.Children.Add(new TextBlock { Text = $"{_sequence.Name}  ·  {_sequence.Width} × {_sequence.Height}  ·  {_sequence.Fps.Seconds:0.##} FPS",
-            Foreground = new SolidColorBrush(Color.Parse("#AAAAAA")) });
+        var root = new StackPanel { Spacing = 6, Margin = new Thickness(0, 0, 8, 0) };
+        var header = new TextBlock { Text = $"{_sequence.Name}  ·  {_sequence.Width} × {_sequence.Height}  ·  {_sequence.Fps.Seconds:0.##} FPS",
+            FontSize = 14, Foreground = Brushes.LightGray, Margin = new Thickness(0, 0, 0, 10) };
         root.Children.Add(Caption("Formato"));
-        _format = new ComboBox { ItemsSource = Formats.Select(item => item.Label).ToArray(),
+        _format = new ComboBox { Name = "ExportFormat", ItemsSource = Formats.Select(item => item.Label).ToArray(),
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
         root.Children.Add(_format);
         _resolutionLabel = Caption("Resolución de salida · conserva la proporción");
@@ -101,10 +116,10 @@ internal sealed class ExportSetupDialog : Window
         ToolTip.SetTip(_resolution, "Compone directamente a esta resolución desde los originales. No cambia el lienzo del proyecto.");
         root.Children.Add(_resolution);
         _encoderLabel = Caption("Codificador de vídeo");
-        root.Children.Add(_encoderLabel);
+
         _encoder = new ComboBox { ItemsSource = new[] { "Automático · según Procesamiento", "GPU del equipo", "CPU" },
             SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
-        root.Children.Add(_encoder);
+
         _format.SelectionChanged += (_, _) =>
         {
             if (_videoRate != null && _quality is { SelectedIndex: >= 0 and < 3 })
@@ -115,7 +130,7 @@ internal sealed class ExportSetupDialog : Window
 
         root.Children.Add(Caption("Carpeta de salida"));
         var folderRow = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        _folder = new TextBox { Text = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) };
+        _folder = new TextBox { Name = "ExportFolder", Text = Environment.GetFolderPath(Environment.SpecialFolder.MyVideos) };
         if (string.IsNullOrWhiteSpace(_folder.Text))
             _folder.Text = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         _folder.TextChanged += (_, _) => Refresh();
@@ -143,22 +158,22 @@ internal sealed class ExportSetupDialog : Window
         root.Children.Add(nameRow);
 
         root.Children.Add(Caption("Rango"));
-        _range = new ComboBox { ItemsSource = new[] { "Montaje completo", "Entre entrada y salida" }, SelectedIndex = 0,
+        _range = new ComboBox { Name = "ExportRange", ItemsSource = new[] { "Montaje completo", "Marcas del montaje", "Intervalo personalizado" }, SelectedIndex = 0,
             HorizontalAlignment = HorizontalAlignment.Stretch };
         _range.SelectionChanged += (_, _) => Refresh();
         root.Children.Add(_range);
 
-        _offline = new CheckBox { Content = "Permitir medios sin conexión" };
+        _offline = new CheckBox { Name = "ExportAllowOffline", Content = "Permitir medios sin conexión" };
         ToolTip.SetTip(_offline, "Usa vistas ligeras locales y conserva el tiempo cuando faltan medios.");
         _offline.IsCheckedChanged += (_, _) => Refresh();
         root.Children.Add(_offline);
-        _recoverable = new CheckBox { Content = "Guardar tramos para reanudar" };
+        _recoverable = new CheckBox { Name = "ExportRecoverable", Content = "Guardar tramos para reanudar" };
         ToolTip.SetTip(_recoverable, "Conserva los tramos terminados al pausar. Para reanudar, elige la misma carpeta y nombre.");
         _recoverable.IsCheckedChanged += (_, _) => Refresh();
         root.Children.Add(_recoverable);
 
         _qualityLabel = Caption("Calidad de vídeo");
-        root.Children.Add(_qualityLabel);
+
         _quality = new ComboBox { ItemsSource = new[] { "Archivo ligero", "Equilibrada", "Alta", "Personalizada" },
             SelectedIndex = 1, HorizontalAlignment = HorizontalAlignment.Stretch };
         _quality.SelectionChanged += (_, _) =>
@@ -167,11 +182,15 @@ internal sealed class ExportSetupDialog : Window
                 _videoRate.Value = PresetRate(_quality.SelectedIndex);
             Refresh();
         };
-        root.Children.Add(_quality);
+
 
         _advancedButton = new Button { Content = "▸ Avanzado", Classes = { "nle-btn" }, HorizontalAlignment = HorizontalAlignment.Left };
         root.Children.Add(_advancedButton);
         _advancedPanel = new StackPanel { Spacing = 7, IsVisible = false };
+        _advancedPanel.Children.Add(_encoderLabel);
+        _advancedPanel.Children.Add(_encoder);
+        _advancedPanel.Children.Add(_qualityLabel);
+        _advancedPanel.Children.Add(_quality);
         _advancedPanel.Children.Add(Caption("Vídeo · bitrate objetivo (Mbps)"));
         _videoRate = new NumericUpDown { Minimum = 1, Maximum = 100, Increment = 1,
             Value = PresetRate(1), Width = 130, HorizontalAlignment = HorizontalAlignment.Left };
@@ -196,23 +215,63 @@ internal sealed class ExportSetupDialog : Window
         };
 
         _summary = new TextBlock { TextWrapping = TextWrapping.Wrap };
-        root.Children.Add(_summary);
-        _readiness = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 38 };
-        root.Children.Add(_readiness);
+
+        _readiness = new TextBlock { TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
             HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = new Button { Content = "Cancelar", Classes = { "nle-btn" } };
         cancel.Click += (_, _) => Close(null);
-        _start = new Button { Content = "Exportar", Classes = { "nle-accent" }, MinWidth = 115 };
+        _start = new Button { Name = "ExportStart", Content = "Exportar", Classes = { "nle-accent" }, MinWidth = 115 };
         _queue = new Button { Content = "Añadir a la cola", Classes = { "nle-btn" } };
         _start.Click += (_, _) => Submit(addToQueue: false);
         _queue.Click += (_, _) => Submit(addToQueue: true);
         actions.Children.Add(cancel);
         actions.Children.Add(_queue);
         actions.Children.Add(_start);
-        root.Children.Add(actions);
-        Content = new ScrollViewer { Content = root };
-        Closed += (_, _) => { _closed = true; _validationVersion++; _validationCancellation?.Cancel(); };
+        var reader = new StackPanel { Spacing = 9, Margin = new Thickness(0, 0, 7, 0), Children = { _preview, _summary } };
+        var body = new Grid { ColumnDefinitions = new("1.15*,8,1*") };
+        var settings = new ScrollViewer { Content = root, HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Disabled };
+        Grid.SetColumn(settings, 2);
+        body.Children.Add(new ScrollViewer { Content = reader });
+        body.Children.Add(settings);
+        var after = new WrapPanel();
+        foreach (var item in new[] { _reveal, _play, _reviewCleanup })
+        {
+            item.Margin = new Thickness(0, 0, 13, 0);
+            after.Children.Add(item);
+        }
+        ToolTip.SetTip(_reviewCleanup, "Abre la revisión de descargas después de verificar la salida.");
+        var actionLine = new Grid { ColumnDefinitions = new("*,Auto"), MinHeight = 34 };
+        actionLine.Children.Add(new ScrollViewer { Content = _readiness, MaxHeight = 60,
+            Margin = new Thickness(0, 0, 10, 0), VerticalAlignment = VerticalAlignment.Center });
+        Grid.SetColumn(actions, 1);
+        actions.VerticalAlignment = VerticalAlignment.Center;
+        actionLine.Children.Add(actions);
+        var footer = new StackPanel { Spacing = 5, Children = { new Separator(), after, actionLine } };
+        var layout = new Grid { Margin = new Thickness(16, 12), RowDefinitions = new("Auto,*,Auto") };
+        Grid.SetRow(body, 1);
+        Grid.SetRow(footer, 2);
+        layout.Children.Add(header);
+        layout.Children.Add(body);
+        layout.Children.Add(footer);
+        Content = layout;
+        foreach (var control in new Control[] { _format, _folder, _name, _range, _offline, _recoverable,
+                     _reveal, _play, _reviewCleanup, _start })
+            Avalonia.Automation.AutomationProperties.SetAutomationId(control, control.Name);
+        Opened += (_, _) =>
+        {
+            if (Screens.ScreenFromWindow(this) is not { } screen) return;
+            Width = Math.Min(Width, Math.Max(MinWidth, screen.WorkingArea.Width / screen.Scaling - 24));
+            Height = Math.Min(Height, Math.Max(MinHeight, screen.WorkingArea.Height / screen.Scaling - 42));
+        };
+        Closed += (_, _) =>
+        {
+            _closed = true;
+            _validationVersion++;
+            _validationCancellation?.Cancel();
+            _preview.Dispose();
+        };
         if (outputPath != null)
         {
             _folder.Text = Path.GetDirectoryName(outputPath);
@@ -240,10 +299,31 @@ internal sealed class ExportSetupDialog : Window
             _readiness.Text = "El archivo ya existe. Confirma para reemplazarlo.";
             return;
         }
-        Close(result with { AddToQueue = addToQueue, Options = result.Options with { Overwrite = _overwriteArmed } });
+        Close(result with { AddToQueue = addToQueue, Options = result.Options with { Overwrite = _overwriteArmed },
+            FollowUp = new(_reveal.IsChecked == true, _play.IsChecked == true,
+                _reviewCleanup.IsChecked == true, ShowReview: true) });
     }
 
     private bool _overwriteQueue;
+
+    private ExportTimeRange SelectedRange() =>
+        ExportTimeRange.Resolve(_sequence, _range.SelectedIndex == 1, _range.SelectedIndex == 2 ? _customRange : null);
+
+    private void ChangeRangeEdge(bool start, double seconds)
+    {
+        if (_checkpoint != null || _sequence.DurationSeconds <= 0) return;
+        var range = SelectedRange();
+        var duration = _sequence.DurationSeconds;
+        var fps = Math.Max(1, _sequence.Fps.Seconds);
+        var min = Math.Min(duration, 1 / fps);
+        if (range.DurationSeconds < min) range = new(0, duration);
+        var snapped = Math.Round(seconds * fps) / fps;
+        _customRange = start ? new(Math.Clamp(snapped, 0, Math.Max(0, range.EndSeconds - min)), range.EndSeconds) :
+            new(range.StartSeconds, Math.Clamp(snapped, Math.Min(duration, range.StartSeconds + min), duration));
+        _preview.SetSource(_currentPreview, _customRange, locked: false, SelectedFormat == ExportFormat.Wav);
+        if (_range.SelectedIndex != 2) _range.SelectedIndex = 2;
+        else Refresh();
+    }
 
     private static TextBlock Caption(string text) => new() { Text = text, FontWeight = FontWeight.SemiBold };
 
@@ -285,7 +365,8 @@ internal sealed class ExportSetupDialog : Window
             new[] { 128, 192, 256, 320 }[Math.Clamp(_audioRate.SelectedIndex, 0, 3)], format,
             SequenceExportService.IsProRes(format) ? ExportEncoder.Cpu : (ExportEncoder)Math.Clamp(_encoder.SelectedIndex, 0, 2),
             _offline.IsChecked == true, Recoverable: SequenceExportService.SupportsRecovery(format) && _recoverable.IsChecked == true,
-            Width: format == ExportFormat.Wav ? null : size.Width, Height: format == ExportFormat.Wav ? null : size.Height);
+            Width: format == ExportFormat.Wav ? null : size.Width, Height: format == ExportFormat.Wav ? null : size.Height,
+            Range: _range.SelectedIndex == 2 ? _customRange ?? new(0, _sequence.DurationSeconds) : null);
         result = new ExportSetupResult(path, options);
         return true;
     }
@@ -295,7 +376,13 @@ internal sealed class ExportSetupDialog : Window
         cancellation.ThrowIfCancellationRequested();
         var checkpoint = SequenceExportService.SupportsRecovery(request.Options.Format) ? RecoverableExport.Find(request.Path) : null;
         if (checkpoint != null)
-            return new Validation(request with { Options = checkpoint.Options with { Recoverable = true, Resume = true } }, "", null, checkpoint, checkpoint.Space);
+        {
+            var preview = RecoverableExport.ReadPreview(checkpoint);
+            return new Validation(request with { Options = checkpoint.Options with { Recoverable = true, Resume = true },
+                ResumeProjectId = checkpoint.ProjectId, ResumeProjectPath = preview.ProjectPath,
+                ResumeSequenceId = checkpoint.SequenceId, EffectiveRange = new(checkpoint.StartSeconds, checkpoint.EndSeconds) },
+                "", null, checkpoint, checkpoint.Space, SavedPreview: preview);
+        }
         var (inspection, media) = SequenceExportService.Prepare(_project, _projectPath, request.Path, request.Options, cancellation);
         RecoverableExport.Space? space = null;
         var issue = string.Join(Environment.NewLine, inspection.Issues);
@@ -317,13 +404,15 @@ internal sealed class ExportSetupDialog : Window
                 prepared = spans.Where(span => PrerenderCache.Find(span, request.Options.Format) != null).Sum(span => span.Frames) /
                     (double)spans.Sum(span => span.Frames);
         }
-        return new Validation(issue.Length == 0 ? request : null, issue, inspection, Space: space, PreparedVideo: prepared);
+        var ready = issue.Length == 0 ? request with { EffectiveRange = new(inspection.StartSeconds, inspection.EndSeconds) } : null;
+        return new Validation(ready, issue, inspection, Space: space, PreparedVideo: prepared);
     }, cancellation);
 
     private async void Refresh()
     {
         if (_closed || _start == null || _summary == null || _readiness == null || _videoRate == null || _audioRate == null) return;
         var version = ++_validationVersion;
+        var priorCheckpoint = _checkpoint;
         _validationCancellation?.Cancel();
         var cancellation = new CancellationTokenSource();
         _validationCancellation = cancellation;
@@ -343,6 +432,10 @@ internal sealed class ExportSetupDialog : Window
         _encoderLabel.IsVisible = _encoder.IsVisible = _qualityLabel.IsVisible = _quality.IsVisible =
             _advancedButton.IsVisible = !wave && !proRes;
         _advancedPanel.IsVisible = !wave && !proRes && _advanced;
+        var selectedRange = SelectedRange();
+        if (priorCheckpoint == null)
+            _preview.SetSource(_currentPreview, selectedRange.DurationSeconds > 0 ? selectedRange :
+                ExportTimeRange.Resolve(_sequence, false), locked: false, wave);
         Validation validation;
         try
         {
@@ -362,6 +455,12 @@ internal sealed class ExportSetupDialog : Window
         }
         if (_closed || version != _validationVersion) return;
         _checkpoint = validation.Checkpoint; _space = validation.Space;
+        _range.IsEnabled = _offline.IsEnabled = _recoverable.IsEnabled = _checkpoint == null;
+        if (_checkpoint is { } savedReference && validation.SavedPreview is { } savedPreview)
+            _preview.SetSource(savedPreview, new(savedReference.StartSeconds, savedReference.EndSeconds), locked: true, audioOnly: false);
+        else if (priorCheckpoint != null)
+            _preview.SetSource(_currentPreview, selectedRange.DurationSeconds > 0 ? selectedRange :
+                ExportTimeRange.Resolve(_sequence, false), locked: false, wave);
         var request = _validatedRequest = validation.Request;
         var issue = validation.Issue; var inspection = validation.Inspection;
         var ready = request != null;
@@ -379,8 +478,7 @@ internal sealed class ExportSetupDialog : Window
                 $"{saved.CompletedFrames} de {saved.TotalFrames} fotogramas en tramos terminados."
             : (ready ? "Listo para exportar" : issue) + notes;
         _readiness.Foreground = new SolidColorBrush(Color.Parse(ready && notes.Length == 0 ? "#A8D8B0" : "#FFAE91"));
-        var duration = _range.SelectedIndex == 1 && _sequence.MarkInSeconds != null && _sequence.MarkOutSeconds != null
-            ? _sequence.MarkOutSeconds.Value - _sequence.MarkInSeconds.Value : _sequence.DurationSeconds;
+        var duration = inspection == null ? selectedRange.DurationSeconds : inspection.EndSeconds - inspection.StartSeconds;
         var sizeMb = duration * ((double)(_videoRate.Value ?? 0) + new[] { 0.128, 0.192, 0.256, 0.320 }[Math.Clamp(_audioRate.SelectedIndex, 0, 3)]) / 8;
         _summary.Text = wave
             ? $"WAV PCM · 48 kHz · estéreo · duración {Math.Max(0, duration):0.##} s"
@@ -393,7 +491,8 @@ internal sealed class ExportSetupDialog : Window
         if (_checkpoint is { } savedRange)
             _summary.Text = $"Se reanudará la exportación con su resolución y ajustes guardados" +
                 (savedRange.Options.Width is { } sw ? $" · {sw} × {savedRange.Options.Height}" : "") +
-                $". Rango: {ExportMediaPlan.Timecode(savedRange.StartSeconds)}–{ExportMediaPlan.Timecode(savedRange.EndSeconds)}.";
+                $". Rango {ExportMediaPlan.Timecode(savedRange.StartSeconds)}–{ExportMediaPlan.Timecode(savedRange.EndSeconds)}." +
+                (savedRange.Options.AllowOffline ? " Se permiten medios sin conexión." : "");
         if (validation.PreparedVideo is { } coverage)
             _summary.Text += Environment.NewLine + $"Vídeo prerenderizado para este perfil: {coverage:P0}";
         if (_space != null) _summary.Text += Environment.NewLine + _space.Description;

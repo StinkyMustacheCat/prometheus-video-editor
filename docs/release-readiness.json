@@ -1,43 +1,22 @@
 {
-  "version": "3.53.0",
-  "release_track": "development",
-  "public_binary_release_ready": false,
+  "version": "4.0.0",
+  "release_track": "prerelease",
   "source_repository_prepared": true,
+  "public_binary_release_ready": false,
   "target": "Windows x64",
   "sdk": "10.0.404",
   "self_contained_runtime": "10.0.15",
   "asset_limit_bytes_exclusive": 2147483648,
-  "binary_release_receipt": null,
-  "tested_hardware": "Ryzen 9 3900, GeForce RTX 3060, 32 GB RAM, Windows x64",
-  "hardware_pending": [
-    "Windows clean-install verification",
-    "Ryzen 7320U",
-    "Ryzen 5300U",
-    "hybrid GPU"
-  ],
-  "verification": {
-    "dotnet_tests": {
-      "passed": 661,
-      "failed": 0,
-      "skipped": 0
-    },
-    "python_tests_passed": 3,
-    "functional_flows_passed": 6,
-    "portable_extraction_files_sha256_verified": 51209,
-    "premiere_pro_2024_synthetic_project": "passed"
-  },
-  "blocking_limitations": [
-    "PRPROJ export can fail with 'An item with the same key has already been added' when a clip belongs to overlapping link groups.",
-    "The complete legacy MCP smoke test, including export cancellation, was not approved.",
-    "Clean Windows and Ryzen 7320U, Ryzen 5300U, and hybrid GPU hardware verification remain pending."
+  "binary_release_receipt": "Binarios de la revisión 5365804af7d3e9b3b11cf2c1af78cc55433a6908; parche de auditoría cc74355d4dab5ca66df3357dddbf43a4d1ed1179b767239e57f1e97e6b8b98b5. Prerelease autorizada para pruebas el 2026-12-19; no implica aprobación estable.",
+  "tested_hardware": "Ryzen 9 3900 / RTX 3060 12 GiB / 32 GiB, Windows x64: portable 4.0.0 reconstruido y probado. Ryzen 3 7320U / Radeon 610M / 8 GiB: prueba de beta O6 previa; distinta compilación.",
+  "hardware_pending_for_stable": [
+    "Radeon 610M / Ryzen 3 7320U: prueba física del binario final 4.0.0",
+    "Ryzen 5300U: prueba física del binario final 4.0.0",
+    "GPU híbrida: prueba física del binario final 4.0.0"
   ],
   "distribution_requirements": [
-    "Resolve or explicitly accept the PRPROJ export blocker and add regression coverage for overlapping link groups.",
-    "Correct and approve the complete legacy MCP smoke test, including FFmpeg/FFprobe paths, export marks, export and cancellation.",
-    "Validate installation and operation on a clean Windows system.",
-    "Test Ryzen 7320U, Ryzen 5300U and hybrid GPU hardware.",
-    "Stage, verify and publish the portable assets, third-party sources, manifests and SHA-256 sums before enabling public binary publication.",
-    "Set public_binary_release_ready to true only after all blocking requirements are evidenced."
-  ],
-  "published_binary_release": false
+    "Mantener Prometheus 4.0.0 como prerelease mientras las pruebas de hardware para una versión estable sigan pendientes.",
+    "Completar las pruebas físicas pendientes sobre el binario final antes de declarar una versión estable.",
+    "Actualizar este archivo con evidencia nueva antes de cambiar public_binary_release_ready a true."
+  ]
 }

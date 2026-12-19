@@ -304,6 +304,10 @@ public class Sequence
     [JsonPropertyName("id")]
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
 
+    [JsonPropertyName("initial_video_canvas_decided")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool InitialVideoCanvasDecided { get; set; }
+
     [JsonPropertyName("master_gain_db")]
     public double MasterGainDb { get; set; }
 

@@ -195,11 +195,9 @@ public partial class MediaPoolPanelView
         {
             try
             {
-                if (_controller.CurrentProject.Assets.Any(a => string.Equals(a.Source.Uri, file, StringComparison.OrdinalIgnoreCase))) continue;
-                var asset = await LocalMediaService.ProbeAsync(file);
-                asset.FolderId = _selectedFolder == "root" ? null : _selectedFolder;
-                _controller.UndoRedo.Commit(p => p.Assets.Add(asset), "Importar " + asset.Name);
-                _controller.ReportStatus("Importado: " + asset.Name);
+                var asset = await _controller.ImportLocalAsync(file, "Importar " + Path.GetFileName(file),
+                    _selectedFolder == "root" ? null : _selectedFolder);
+                if (asset != null) _controller.ReportStatus("Disponible en bandeja: " + asset.Name);
             }
             catch (Exception ex) { _controller.ReportStatus("No se pudo importar " + Path.GetFileName(file) + ": " + ex.Message); }
         }
@@ -280,10 +278,7 @@ public partial class MediaPoolPanelView
     {
         if (_controller == null) return;
         var id = folder.Id;
-        _controller.UndoRedo.Commit(p => {
-            p.MediaFolders.RemoveAll(f => f.Id == id);
-            foreach (var asset in p.Assets.Where(a => a.FolderId == id)) asset.FolderId = null;
-        }, "Eliminar carpeta " + folder.Name);
+        _controller.UndoRedo.Commit(p => MediaPoolOperations.DeleteFolder(p, id), "Eliminar carpeta " + folder.Name);
         _selectedFolder = null;
         Refresh();
     }
@@ -295,71 +290,6 @@ public partial class MediaPoolPanelView
         var id = asset.Id;
         try { _controller.UndoRedo.Commit(p => MediaPoolOperations.MoveAssets(p, [id], folderId), "Mover medio a carpeta"); }
         catch (ArgumentException error) { _controller.ReportStatus(error.Message); }
-    }
-
-    private async Task RelinkAsync(Asset asset)
-    {
-        if (_controller == null) return;
-        var files = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Reconectar " + asset.Name, AllowMultiple = false });
-        if (files.Count == 0) return;
-        var path = files[0].Path.LocalPath;
-        try
-        {
-            var projectId = _controller.CurrentProject.Id;
-            var probed = await MediaRelinkService.CheckAsync(_controller.CurrentProject, asset, path);
-            if (_controller.CurrentProject.Id != projectId) return;
-            var id = asset.Id;
-            _controller.UndoRedo.Commit(p => {
-                var target = p.Assets.First(a => a.Id == id);
-                ProjectMediaRecovery.Relink(p, target, path, probed);
-            }, "Reconectar " + asset.Name);
-            _controller.ReportStatus("Reconectado: " + asset.Name);
-        }
-        catch (Exception ex) { _controller.ReportStatus("No se pudo reconectar: " + ex.Message); }
-    }
-
-    private async Task ReconnectFolderAsync()
-    {
-        AttachController();
-        if (_controller == null) return;
-        var folders = await TopLevel.GetTopLevel(this)!.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions {
-            Title = "Reconectar medios de una carpeta", AllowMultiple = false });
-        if (folders.Count == 0) return;
-        var root = folders[0].Path.LocalPath;
-        var projectId = _controller.CurrentProject.Id;
-        try
-        {
-            var missing = _controller.CurrentProject.Assets.Where(a => a.Source.Kind is "local" or "mgt" ||
-                a.Source.Kind == "web" && a.Representations.Count > 0)
-                .Where(a => !File.Exists(a.EffectiveLocator?.Path)).ToArray();
-            var candidates = await Task.Run(() => ProjectMediaRecovery.EnumerateFiles(root));
-            if (_controller.CurrentProject.Id != projectId) return;
-            var matches = new List<(string Id, string Path, Asset Probed)>();
-            var unmatched = 0;
-            foreach (var asset in missing)
-            {
-                var path = ProjectMediaRecovery.FindUnique(asset, candidates, root);
-                if (path == null) { unmatched++; continue; }
-                try
-                {
-                    var probed = await MediaRelinkService.CheckAsync(_controller.CurrentProject, asset, path);
-                    matches.Add((asset.Id, path, probed));
-                }
-                catch (Exception) { unmatched++; }
-            }
-            if (_controller.CurrentProject.Id != projectId) return;
-            if (matches.Count > 0) _controller.UndoRedo.Commit(p => {
-                foreach (var match in matches)
-                {
-                    var target = p.Assets.FirstOrDefault(a => a.Id == match.Id);
-                    if (target == null) continue;
-                    ProjectMediaRecovery.Relink(p, target, match.Path, match.Probed);
-                }
-            }, "Reconectar carpeta de medios");
-            _controller.ReportStatus($"Reconectados {matches.Count} de {missing.Length} medios" +
-                (unmatched > 0 ? $" · {unmatched} sin coincidencia única" : ""));
-        }
-        catch (Exception ex) { _controller.ReportStatus("No se pudo revisar la carpeta: " + ex.Message); }
     }
 
     private async Task EditAssetAsync(Asset asset)
@@ -430,6 +360,8 @@ public partial class MediaPoolPanelView
     {
         var streams = string.Join("; ", asset.Streams.Select(s => s.Kind + (s.Width is > 0 ? $" {s.Width}×{s.Height}" : "")));
         var state = asset.Source.Kind == "generated" ? "Generado" : asset.Source.Kind == "web" ? WebMediaService.IsPending(asset) ? WebMediaService.GetState(asset.Id)?.Message ?? "Pendiente" : "Resuelto" : File.Exists(asset.EffectiveLocator?.Path) ? "Conectado" : "Sin conexión";
+        if (_controller is { } controller && ManagedWebDownload.IsReleased(controller.CurrentProject.Id, asset, asset.EffectiveLocator?.Path))
+            state = "Liberado · disponible para volver a descargar";
         var web = asset.WebMetadata;
         var details = web == null ? "" : $"\nTítulo original: {web.OriginalTitle ?? "—"}\nCuenta: {web.AccountName ?? "—"} ({web.AccountHandle ?? "sin usuario"})\nCreador: {web.CreatorName ?? "—"}\nPublicado: {web.PublishedAt ?? "sin fecha"}";
         var info = $"Nombre: {asset.Name}\nTipo: {streams}\nDuración: {asset.RecommendedDuration?.Seconds:0.00} s\nOrigen: {asset.Source.Uri}\nEstado: {state}{details}";
@@ -751,7 +683,13 @@ public partial class MediaPoolPanelView
         if (web)
         {
             var webOptions = new List<MenuItem>();
-            if (pending) webOptions.Add(Menu("Descargar / reintentar", async () => await WebMediaService.ResolveAsync(_controller!, asset.Id)));
+            if (pending)
+            {
+                var released = ManagedWebDownload.IsReleased(_controller!.CurrentProject.Id, asset, asset.EffectiveLocator?.Path);
+                webOptions.Add(Menu(released ? "Volver a descargar medio liberado" : "Descargar / reintentar",
+                    async () => await WebMediaService.ResolveAsync(_controller!, asset.Id)));
+                webOptions.Add(Menu("Reconectar con un archivo…", async () => await RelinkAsync(asset)));
+            }
             webOptions.Add(Menu("Descargar vista ligera", async () =>
                 await WebMediaService.ResolveAsync(_controller!, asset.Id, redownload: true, quality: WebDownloadQuality.Light)));
             webOptions.Add(Menu("Descargar vista completa", async () =>

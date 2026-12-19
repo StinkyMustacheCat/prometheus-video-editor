@@ -36,8 +36,9 @@ public static class PremiereXmlExport
             if (depth >= NestedMediaOperations.MaxDepth)
                 throw new InvalidDataException("Demasiados niveles de medios anidados para exportar el XML.");
             var clips = sequence.Clips.ToLookup(clip => clip.TrackId);
-            var groupOf = sequence.LinkGroups.SelectMany(group => group.ClipIds.Select(id => (id, group)))
-                .ToDictionary(entry => entry.id, entry => entry.group);
+            var links = ClipLinkOperations.Normalize(sequence, out var repaired);
+            if (repaired) warnings.Add(ClipLinkOperations.ExportWarning(sequence));
+            var groupOf = ClipLinkOperations.Index(links);
             var nested = new PremiereNestedExport(sequence, sequenceNames, groupOf);
             var children = new Dictionary<Sequence, NestedSequence>();
             var lanes = new List<(Track Track, XElement Xml, List<Item> Items)>();

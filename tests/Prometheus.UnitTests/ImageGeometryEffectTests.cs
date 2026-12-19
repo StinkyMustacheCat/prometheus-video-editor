@@ -17,6 +17,31 @@ public class ImageGeometryEffectTests
     }
 
     [Fact]
+    public void AsymmetricCropIsCenteredOnlyWhenRequested()
+    {
+        var clip = new Clip { Visual = new ClipVisualState { PositionX = .25, RotationDegrees = 32 } };
+        var original = clip.Visual;
+        ImageGeometryEffect.Add(clip, ImageGeometryEffect.CropId);
+        var crop = Assert.Single(clip.Effects);
+        crop.Parameters.Remove("center");
+        ImageGeometryEffect.Number(crop, "left", 40);
+        ImageGeometryEffect.Number(crop, "bottom", 20);
+        var before = ImageGeometryEffect.Read(clip);
+        Assert.Equal(0, before.CropOffsetX);
+        Assert.Equal(0, before.CropOffsetY);
+
+        ImageGeometryEffect.Number(crop, "center", 1);
+        var after = ImageGeometryEffect.Read(clip);
+        Assert.Equal(.2, after.CropOffsetX, 5);
+        Assert.Equal(-.1, after.CropOffsetY, 5);
+        Assert.Null(after.MapCenteredCrop(.1, .5));
+        var mapped = after.MapCenteredCrop(.5, .5)!.Value;
+        Assert.Equal(.7, mapped.X, 5);
+        Assert.Equal(.4, mapped.Y, 5);
+        Assert.Same(original, clip.Visual);
+    }
+
+    [Fact]
     public void CropCannotRemoveEntireImage()
     {
         var clip = new Clip();

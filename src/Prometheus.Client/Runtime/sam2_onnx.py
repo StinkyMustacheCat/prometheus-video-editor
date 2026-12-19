@@ -17,6 +17,13 @@ def resize_axis(pixels, size, axis):
     weights = (positions - indices.astype(np.float32)).reshape(shape)
     first = np.take(pixels, np.clip(indices, 0, length - 1), axis=axis)
     second = np.take(pixels, np.clip(indices + 1, 0, length - 1), axis=axis)
+    # Both gather results own their storage. Reuse them for float32 model input
+    # and logits without changing the sequence of floating-point operations.
+    if pixels.dtype == np.float32:
+        second -= first
+        second *= weights
+        first += second
+        return first
     return first + (second - first) * weights
 
 
@@ -83,8 +90,11 @@ class OnnxImagePredictor:
 
     def set_image(self, rgb):
         self.height, self.width = rgb.shape[:2]
-        pixels = resize(rgb.astype(np.float32) / 255, 1024, 1024)
-        pixels = (pixels - np.array([.485, .456, .406], np.float32)) / np.array([.229, .224, .225], np.float32)
+        pixels = rgb.astype(np.float32)
+        pixels /= 255
+        pixels = resize(pixels, 1024, 1024)
+        pixels -= np.array([.485, .456, .406], np.float32)
+        pixels /= np.array([.229, .224, .225], np.float32)
         pixels = np.ascontiguousarray(pixels.transpose(2, 0, 1)[None, ...])
         features = self.encoder.run(None, {"pixel_values": pixels})
         self.features = {f"image_embeddings.{index}": value for index, value in enumerate(features)}

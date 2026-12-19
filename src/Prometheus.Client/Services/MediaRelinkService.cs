@@ -20,7 +20,8 @@ internal static class MediaRelinkService
     public static async Task<IReadOnlyList<string>> RecoverAsync(Project project, string projectPath, string? originalProjectPath = null,
         CancellationToken cancellation = default)
     {
-        var missing = project.Assets.Where(asset => ProjectMediaRecovery.NeedsRecovery(asset, projectPath)).ToArray();
+        var missing = project.Assets.Where(asset => ProjectMediaRecovery.NeedsRecovery(asset, projectPath) &&
+            !ManagedWebDownload.IsReleased(project.Id, asset, ProjectMediaRecovery.RecordedPath(asset, projectPath))).ToArray();
         if (missing.Length == 0) return System.Array.Empty<string>();
         var roots = new[] { projectPath, originalProjectPath }.Where(path => path != null)
             .Select(path => ProjectStorage.GetDataDirectory(path!)).Distinct(System.StringComparer.OrdinalIgnoreCase).ToArray();

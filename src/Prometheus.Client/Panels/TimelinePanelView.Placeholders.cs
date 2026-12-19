@@ -88,13 +88,12 @@ public partial class TimelinePanelView
         {
             try
             {
-                var asset = await LocalMediaService.ProbeAsync(path);
-                var video = asset.Streams.FirstOrDefault(s => s.Kind is "video" or "image");
-                var duration = asset.RecommendedDuration ?? Rational.Time(5);
                 var addedVideoTrack = false;
                 var addedAudioTrack = false;
-                _controller.UndoRedo.Commit(p => {
-                    p.Assets.Add(asset);
+                var imported = await _controller.ImportLocalAsync(path, "Pegar medio desde portapapeles", place: (p, asset) =>
+                {
+                    var video = asset.Streams.FirstOrDefault(s => s.Kind is "video" or "image");
+                    var duration = asset.RecommendedDuration ?? Rational.Time(5);
                     var target = p.ActiveSequence!;
                     var kind = video != null ? "video" : "audio";
                     var beforeVideo = target.Tracks.Count(t => t.Kind == "video");
@@ -103,10 +102,10 @@ public partial class TimelinePanelView
                     ImportPlacement.PlaceAsset(p, asset.Id, track.Id, at);
                     addedVideoTrack = target.Tracks.Count(t => t.Kind == "video") > beforeVideo;
                     addedAudioTrack = target.Tracks.Count(t => t.Kind == "audio") > beforeAudio;
-                }, "Pegar medio desde portapapeles");
+                });
                 if (addedVideoTrack) TimelineCanvas.VideoScrollOffset = TimelineCanvas.VideoScrollMaximum;
                 if (addedAudioTrack) TimelineCanvas.AudioScrollOffset = TimelineCanvas.AudioScrollMaximum;
-                at += duration.Seconds;
+                if (imported != null) at += imported.RecommendedDuration?.Seconds ?? 5;
             }
             catch (Exception ex) { _controller.ReportStatus("No se pudo pegar " + path + ": " + ex.Message); }
         }
@@ -195,10 +194,15 @@ public partial class TimelinePanelView
         if (files.Count == 0) return;
         try
         {
-            var asset = await LocalMediaService.ProbeAsync(files[0].Path.LocalPath);
-            var sourceStart = asset.Streams.Any(s => s.Kind is "audio" or "video") ? await AskSourceStartAsync() : 0;
-            if (!sourceStart.HasValue) return;
-            _controller.UndoRedo.Commit(p => { p.Assets.Add(asset); PlaceholderService.Replace(p, clipId, asset.Id, sourceStart.Value); }, "Definir contenido reservado desde archivo");
+            double? sourceStart = 0;
+            await _controller.ImportLocalAsync(files[0].Path.LocalPath, "Definir contenido reservado desde archivo",
+                place: (project, asset) => PlaceholderService.Replace(project, clipId, asset.Id, sourceStart!.Value),
+                prepare: async asset =>
+                {
+                    if (asset.Streams.Any(stream => stream.Kind is "audio" or "video"))
+                        sourceStart = await AskSourceStartAsync();
+                    return sourceStart.HasValue;
+                });
         }
         catch (Exception ex) { _controller.ReportStatus("No se pudo conectar el archivo: " + ex.Message); }
     }

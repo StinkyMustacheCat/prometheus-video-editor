@@ -104,7 +104,7 @@ public static class WebMediaService
 
     public static async Task<Asset?> ImportAsync(ProjectController controller, string url, string? trackId = null, double at = 0,
         WebMediaMetadata? knownMetadata = null, double? knownDuration = null, double sourceIn = 0, double? selectedDuration = null,
-        WebDownloadQuality? quality = null)
+        WebDownloadQuality? quality = null, bool waitForDownload = true)
     {
         if (!TryUrl(url, out var uri)) { controller.ReportStatus("Pega un enlace HTTP o HTTPS válido"); return null; }
         if (knownMetadata == null || knownDuration == null)
@@ -119,7 +119,8 @@ public static class WebMediaService
         {
             if (knownMetadata != null && existing.WebMetadata == null)
                 controller.UndoRedo.Commit(p => WebMediaMetadataUpdate.Apply(p, existing.Id, uri, knownMetadata, knownDuration), "Aplicar datos de bandeja");
-            await ResolveAsync(controller, existing.Id, trackId, at, sourceIn: sourceIn, selectedDuration: selectedDuration, quality: quality);
+            var resolve = ResolveAsync(controller, existing.Id, trackId, at, sourceIn: sourceIn, selectedDuration: selectedDuration, quality: quality);
+            if (waitForDownload) await resolve;
             return controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == existing.Id);
         }
         var displayName = knownMetadata != null ? WebMediaNaming.DisplayName(knownMetadata) : WebMediaNaming.InitialName(uri);
@@ -160,9 +161,12 @@ public static class WebMediaService
         }, "Importar enlace web"); }
         catch (Exception ex) { controller.ReportStatus("No se pudo iniciar la importación: " + ex.Message); return null; }
         SetState(asset.Id, "preparing", "Preparando medio…");
-        await ResolveAsync(controller, asset.Id, quality: quality);
+        var download = ResolveAsync(controller, asset.Id, quality: quality);
+        if (waitForDownload) await download;
         return controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == asset.Id);
     }
+
+    internal static bool IsDownloading(string id) => Running.ContainsKey(id);
 
     public static void Cancel(string id)
     {
@@ -178,6 +182,11 @@ public static class WebMediaService
         var projectId = project.Id;
         var asset = project.Assets.FirstOrDefault(a => a.Id == assetId);
         if (asset == null || asset.Source.Kind != "web" || !TryUrl(asset.Source.Uri, out var uri)) return;
+        if (controller.WebDownloads.IsReleasing(assetId))
+        {
+            controller.ReportStatus("Espera a que termine la liberación del archivo.");
+            return;
+        }
         if (trackId != null && !Place(controller, assetId, trackId, at, sourceIn, selectedDuration)) return;
         if (Running.ContainsKey(assetId))
         {
@@ -187,26 +196,51 @@ public static class WebMediaService
         }
         var settings = WebDownloadSettings.Current;
         var requestedQuality = settings.QualityFor(asset, quality);
-        if (!redownload && !IsPending(asset) &&
-            (quality == null || asset.Representations.Any(r => r.Role == Role(requestedQuality) && File.Exists(r.Locator.Path)))) return;
+        var releasedItems = asset.Representations.Where(rep => !File.Exists(rep.Locator.Path))
+            .Select(rep => (Representation: rep, Receipt: ManagedWebDownload.For(projectId, asset, rep)))
+            .Where(item => item.Receipt?.ReleasedHash != null)
+            .OrderByDescending(item => item.Representation.Role == Role(requestedQuality)).ToArray();
+        var released = releasedItems.FirstOrDefault(item => quality == null || item.Representation.Role == Role(requestedQuality));
+        var restore = released.Receipt != null;
+        if (!restore && releasedItems.Length > 0)
+        {
+            SetState(assetId, "released", "Recupera primero la variante liberada desde Almacenamiento.");
+            return;
+        }
+        if (restore) requestedQuality = released.Representation.Role == "preview"
+            ? WebDownloadQuality.Light : WebDownloadQuality.Complete;
+        if (!restore && !redownload && !IsPending(asset) &&
+            (quality == null || asset.Representations.Any(r => r.Role == Role(requestedQuality) && File.Exists(r.Locator.Path))))
+        {
+            if (quality != null && asset.WebPreferredQuality != WebDownloadSettings.QualityId(requestedQuality))
+                controller.UndoRedo.Commit(p => p.Assets.Single(a => a.Id == assetId).WebPreferredQuality =
+                    WebDownloadSettings.QualityId(requestedQuality), "Elegir calidad web");
+            return;
+        }
         var token = new CancellationTokenSource();
         if (!Running.TryAdd(assetId, token)) { token.Dispose(); return; }
+        var ownerPath = controller.CurrentProjectPath;
         void TrackProject()
         {
-            if (controller.CurrentProject.Id != projectId || controller.CurrentProject.Assets.All(a => a.Id != assetId))
+            var current = controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == assetId);
+            if (controller.CurrentProject.Id != projectId || current?.Source.Uri != uri.ToString() ||
+                restore && !current.Representations.Any(rep => rep.Role == released.Representation.Role &&
+                    ManagedWebDownload.Paths.Equals(rep.Locator.Path, released.Representation.Locator.Path)))
                 token.Cancel();
         }
         controller.StateChanged += TrackProject;
         SetState(assetId, "preparing", "Preparando " + WebDownloadSettings.QualityLabel(requestedQuality) + "…");
         controller.ReportStatus("Preparando enlace: " + uri.Host + " · " + WebDownloadSettings.QualityLabel(requestedQuality));
         string? folder = null;
+        string? namedDownload = null;
         var fileId = Guid.NewGuid().ToString("N");
         try
         {
-            if (asset.WebPreferredQuality != WebDownloadSettings.QualityId(requestedQuality))
+            if (!restore && asset.WebPreferredQuality != WebDownloadSettings.QualityId(requestedQuality))
                 controller.UndoRedo.Commit(p => p.Assets.First(a => a.Id == assetId).WebPreferredQuality =
                     WebDownloadSettings.QualityId(requestedQuality), "Elegir calidad web");
-            folder = controller.CurrentProjectPath is { Length: > 0 } file
+            folder = restore ? Path.GetDirectoryName(released.Representation.Locator.Path)! :
+                ownerPath is { Length: > 0 } file
                 ? ProjectStorage.GetWebDirectory(file)
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "WebMedia", projectId);
             Directory.CreateDirectory(folder);
@@ -214,7 +248,7 @@ public static class WebMediaService
             {
                 if (token.IsCancellationRequested || controller.CurrentProject.Id != projectId ||
                     controller.CurrentProject.Assets.All(a => a.Id != assetId)) return;
-                controller.UndoRedo.Commit(p => WebMediaMetadataUpdate.Apply(p, assetId, uri, metadata, duration),
+                if (!restore) controller.UndoRedo.Commit(p => WebMediaMetadataUpdate.Apply(p, assetId, uri, metadata, duration),
                     "Actualizar datos web");
                 SetState(assetId, "downloading", "Descargando medio…");
             }
@@ -222,6 +256,16 @@ public static class WebMediaService
             var (path, role) = await DownloadAsync(uri, folder, fileId,
                 token.Token, assetId, MetadataReady, settings, requestedQuality, controller.OwnerWindow,
                 () => NotifyVerification(controller, projectId, assetId, uri));
+            if (released.Receipt is { } receipt)
+            {
+                SetState(assetId, "verifying", "Comprobando el archivo recuperado…");
+                await ManagedWebDownload.RestoreAsync(path, released.Representation.Locator.Path, receipt, token.Token);
+                var history = new ProjectController.HistoryTarget(projectId, ownerPath, project.Revision);
+                controller.RecordAction(history, "Volver a descargar medio liberado", asset.Name);
+                if (controller.CurrentProject.Id == projectId) controller.MediaAvailabilityChanged();
+                SetState(assetId, "ready", "Descarga recuperada y verificada");
+                return;
+            }
             SetState(assetId, "probing", "Analizando medio…");
             var probed = await LocalMediaService.ProbeAsync(path, token.Token);
             if (token.IsCancellationRequested || controller.CurrentProject.Id != projectId || controller.CurrentProject.Assets.All(a => a.Id != assetId)) return;
@@ -229,8 +273,22 @@ public static class WebMediaService
                 controller.CurrentProject.Sequences.SelectMany(s => s.Clips).Any(c => c.AssetId == assetId &&
                     c.WebAutoDurationSeconds.HasValue && c.SourceIn.Seconds >= sourceDuration.Seconds))
                 throw new InvalidOperationException("El inicio del tramo está fuera de la duración del medio. Ajusta el inicio o vuelve a importar el enlace.");
+            var canvas = redownload ? null : SourceCanvas.Read(probed);
+            var canvasSequenceId = controller.CurrentProject.ActiveSequenceId;
+            var adaptCanvas = canvas is { } format && await controller.OfferImportCanvasAsync(format, assetId);
+            if (token.IsCancellationRequested || controller.CurrentProject.Id != projectId ||
+                controller.CurrentProject.Assets.All(a => a.Id != assetId)) return;
             var incompatibleClips = 0;
             var downloadedName = controller.CurrentProject.Assets.First(a => a.Id == assetId).Name;
+            var publishedPath = WebMediaNaming.PublishDownload(path, downloadedName, role);
+            if (publishedPath != path) namedDownload = publishedPath;
+            path = publishedPath;
+            if (ownerPath != null && ManagedWebDownload.InWebFolder(path, ownerPath))
+            {
+                try { ManagedWebDownload.Register(path, ownerPath, projectId, asset, role); }
+                catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                { controller.ReportStatus("La descarga queda protegida de limpieza: " + error.Message); }
+            }
             controller.UndoRedo.Commit(p => {
                 var target = p.Assets.First(a => a.Id == assetId);
                 target.Representations.RemoveAll(r => r.Role == role);
@@ -254,6 +312,8 @@ public static class WebMediaService
                     if (previous != null) incoming.Id = previous.Id;
                 }
                 target.Streams = probed.Streams;
+                if (p.ActiveSequenceId == canvasSequenceId)
+                    ProjectController.ApplyImportCanvas(p, assetId, canvas, adaptCanvas);
                 foreach (var stream in target.Streams) representation.StreamOrdinals[stream.Id] = stream.Ordinal;
                 foreach (var sequence in p.Sequences)
                 {
@@ -304,6 +364,7 @@ public static class WebMediaService
                 (role == "preview" ? " · vista ligera" : " · vista completa"));
             CleanDownloadFiles(folder, fileId, path);
             folder = null;
+            namedDownload = null;
             controller.ReportStatus("Medio web resuelto: " + controller.CurrentProject.Assets.First(a => a.Id == assetId).Name);
             if (incompatibleClips > 0) controller.ReportStatus($"{incompatibleClips} clip(s) retirados: el medio no corresponde a la pista elegida");
             SetState(assetId, "ready", role == "final" && requestedQuality == WebDownloadQuality.Light
@@ -320,7 +381,7 @@ public static class WebMediaService
                 ? $"HTTP {(int)status}: el servidor no permite acceder al medio"
                 : ex is InvalidDataException ? "El enlace no entregó un medio válido: " + ex.Message
                 : "No se pudo resolver el enlace: " + ex.Message;
-            SetState(assetId, "failed", message);
+            SetState(assetId, ex is ManagedWebDownload.SourceChangedException ? "source_changed" : "failed", message);
             if (controller.CurrentProject.Id == projectId && controller.CurrentProject.LinkShelf.Any(x =>
                     string.Equals(x.Source, uri.ToString(), StringComparison.OrdinalIgnoreCase)))
                 controller.UndoRedo.Commit(p =>
@@ -350,6 +411,67 @@ public static class WebMediaService
             Running.TryRemove(assetId, out _);
             token.Dispose();
             if (folder != null) CleanDownloadFiles(folder, fileId, null);
+            if (namedDownload != null && !controller.CurrentProject.Assets.SelectMany(item => item.Representations)
+                    .Any(rep => string.Equals(rep.Locator.Path, namedDownload, StringComparison.OrdinalIgnoreCase)))
+                DeleteDownloadFile(namedDownload);
+        }
+    }
+
+    internal static async Task VerifyLegacyAsync(ProjectController controller, string assetId, string path,
+        string role, CancellationToken cancellation)
+    {
+        var project = controller.CurrentProject;
+        var owner = controller.CurrentProjectPath ?? throw new InvalidOperationException("Guarda el proyecto primero.");
+        var asset = project.Assets.Single(item => item.Id == assetId);
+        if (!TryUrl(asset.Source.Uri, out var uri) || !ManagedWebDownload.InWebFolder(path, owner) ||
+            !asset.Representations.Any(rep => rep.Role == role && ManagedWebDownload.Paths.Equals(rep.Locator.Path, path)))
+            throw new ArgumentException("La descarga ya no coincide con la referencia revisada.");
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        if (!Running.TryAdd(assetId, source)) throw new InvalidOperationException("Este medio ya tiene una descarga activa.");
+        var id = Guid.NewGuid().ToString("N");
+        var folder = Path.GetDirectoryName(path)!;
+        var quality = role == "preview" ? WebDownloadQuality.Light : WebDownloadQuality.Complete;
+        void Watch()
+        {
+            if (controller.CurrentProject.Id != project.Id || controller.CurrentProjectPath != owner ||
+                !controller.CurrentProject.Assets.Any(item => item.Id == assetId && item.Source.Uri == asset.Source.Uri &&
+                    item.Representations.Any(rep => rep.Role == role && ManagedWebDownload.Paths.Equals(rep.Locator.Path, path))))
+                source.Cancel();
+        }
+        controller.StateChanged += Watch;
+        try
+        {
+            SetState(assetId, "verifying", "Comprobando la descarga anterior…");
+            if (!WebDownloadSettings.IsYouTube(uri) && DirectExtensions.Contains(Path.GetExtension(uri.AbsolutePath).ToLowerInvariant()))
+            {
+                using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, source.Token);
+                response.EnsureSuccessStatusCode();
+                await using var input = await response.Content.ReadAsStreamAsync(source.Token);
+                await ManagedWebDownload.VerifyLegacyAsync(input, response.Content.Headers.ContentLength, path, owner,
+                    project.Id, asset, role, source.Token);
+            }
+            else
+            {
+                var (download, _) = await DownloadAsync(uri, folder, id, source.Token, assetId, (_, _) => { },
+                    WebDownloadSettings.Current, quality, controller.OwnerWindow,
+                    () => NotifyVerification(controller, project.Id, assetId, uri));
+                using var input = new FileStream(download, FileMode.Open, FileAccess.Read, FileShare.Read, 131072,
+                    FileOptions.Asynchronous | FileOptions.SequentialScan);
+                await ManagedWebDownload.VerifyLegacyAsync(input, input.Length, path, owner, project.Id, asset, role, source.Token);
+            }
+            SetState(assetId, "ready", "Descarga anterior verificada");
+        }
+        catch (Exception error)
+        {
+            SetState(assetId, error is OperationCanceledException ? "cancelled" :
+                error is ManagedWebDownload.SourceChangedException ? "source_changed" : "failed", error.Message);
+            throw;
+        }
+        finally
+        {
+            controller.StateChanged -= Watch;
+            Running.TryRemove(assetId, out _);
+            CleanDownloadFiles(folder, id, null);
         }
     }
 
@@ -359,10 +481,14 @@ public static class WebMediaService
         {
             var keepPath = keep == null ? null : Path.GetFullPath(keep);
             foreach (var path in Directory.EnumerateFiles(Path.GetFullPath(folder), id + "*"))
-                if (!path.Equals(keepPath, StringComparison.OrdinalIgnoreCase))
-                    try { File.Delete(path); }
-                    catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+                if (!path.Equals(keepPath, StringComparison.OrdinalIgnoreCase)) DeleteDownloadFile(path);
         }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static void DeleteDownloadFile(string path)
+    {
+        try { File.Delete(path); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 

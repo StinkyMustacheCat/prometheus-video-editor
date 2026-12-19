@@ -16,13 +16,25 @@ sealed class Program
             return RecoverableExport.WorkerEntry(folder, mode == "overwrite");
         if (args is ["--graphics-diagnostics", var report])
             return GraphicsDiagnostics.Write(report);
+        HardwareOptimizationProfile.Apply();
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()
-        => AppBuilder.Configure<App>()
+    {
+        var builder = AppBuilder.Configure<App>()
             .UsePlatformDetect()
             .WithInterFont()
             .LogToTrace();
+        // Opt-in low-latency window presentation. Preserve the standard fallback order
+        // if the platform cannot create the DXGI swapchain.
+        if (OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable("PROMETHEUS_O2_PRESENTATION_DXGI") == "1")
+            builder.With(new Win32PlatformOptions
+            {
+                CompositionMode = [Win32CompositionMode.LowLatencyDxgiSwapChain, Win32CompositionMode.WinUIComposition,
+                    Win32CompositionMode.DirectComposition, Win32CompositionMode.RedirectionSurface]
+            });
+        return builder;
+    }
 }

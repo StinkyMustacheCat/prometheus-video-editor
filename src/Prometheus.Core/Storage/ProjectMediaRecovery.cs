@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Threading;
 using Prometheus.Core.Model;
 
 namespace Prometheus.Core.Storage;
@@ -25,26 +26,41 @@ public static class ProjectMediaRecovery
         return recovered;
     }
 
-    public static string[] EnumerateFiles(string root)
+    public static string[] EnumerateFiles(string root, CancellationToken cancellation = default)
     {
         if (!Directory.Exists(root)) return Array.Empty<string>();
         return Directory.EnumerateFiles(root, "*", new EnumerationOptions
         {
-            RecurseSubdirectories = true, IgnoreInaccessible = true
-        }).Where(path => !path.EndsWith(".partial", StringComparison.OrdinalIgnoreCase)).ToArray();
+            RecurseSubdirectories = true, IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint | FileAttributes.Hidden | FileAttributes.System
+        }).Where(path =>
+        {
+            cancellation.ThrowIfCancellationRequested();
+            return !path.EndsWith(".partial", StringComparison.OrdinalIgnoreCase);
+        }).ToArray();
     }
 
-    public static bool NeedsRecovery(Asset asset, string projectFile)
+    public static bool NeedsRecovery(Asset asset, string projectFile) =>
+        RecordedPath(asset, projectFile) is { } path && !File.Exists(path);
+
+    public static string? RecordedPath(Asset asset, string? projectFile)
     {
-        if (asset.Source.Kind is not ("local" or "web" or "mgt")) return false;
+        if (asset.Source.Kind is not ("local" or "web" or "mgt")) return null;
         var locator = asset.EffectiveLocator;
-        if (locator == null || string.IsNullOrWhiteSpace(locator.Path)) return false;
-        if (asset.Source.Kind == "web" && Uri.TryCreate(locator.Path, UriKind.Absolute, out var uri) &&
-            uri.Scheme is "http" or "https") return false;
-        var path = locator.Relative || !Path.IsPathRooted(locator.Path)
-            ? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(projectFile)!, locator.Path))
-            : locator.Path;
-        return !File.Exists(path);
+        if (locator == null || string.IsNullOrWhiteSpace(locator.Path)) return null;
+        try
+        {
+            if (!locator.Relative && Path.IsPathFullyQualified(locator.Path)) return Path.GetFullPath(locator.Path);
+            if (Uri.TryCreate(locator.Path, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+                return null;
+            if (!locator.Relative && uri is { IsFile: true }) return Path.GetFullPath(uri.LocalPath);
+            return projectFile == null ? null :
+                Path.GetFullPath(locator.Path, Path.GetDirectoryName(Path.GetFullPath(projectFile))!);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
     }
 
     public static string? FindUnique(Asset asset, IReadOnlyList<string> candidates, string root)
@@ -148,11 +164,15 @@ public static class ProjectMediaRecovery
             stream.Ordinal = replacement.Ordinal;
             stream.Duration = replacement.Duration;
             stream.Codec = replacement.Codec;
+            stream.PixelFormat = replacement.PixelFormat;
+            stream.PtsOrigin = replacement.PtsOrigin;
             stream.Width = replacement.Width;
             stream.Height = replacement.Height;
             stream.SampleRate = replacement.SampleRate;
             stream.Channels = replacement.Channels;
             stream.NominalFps = replacement.NominalFps;
+            stream.DisplayRotation = replacement.DisplayRotation;
+            stream.AttachedPicture = replacement.AttachedPicture;
             stream.TimeBase = replacement.TimeBase;
         }
         foreach (var clip in project.Sequences.SelectMany(sequence => AllClips(sequence.Clips))

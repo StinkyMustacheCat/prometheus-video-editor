@@ -41,6 +41,103 @@ public class GpuStability37Tests
         Assert.Equal(expected, input);
     }
 
+    [Fact]
+    public async Task PausedVideoDoesNotTransferTheSameFrameRepeatedly()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var path = Path.Combine(Path.GetTempPath(), "gpu-pause-" + Guid.NewGuid().ToString("N") + ".mp4");
+        try
+        {
+            Run("-f", "lavfi", "-i", "color=red:s=128x72:r=10:d=1", "-f", "lavfi", "-i",
+                "color=blue:s=128x72:r=10:d=1", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0",
+                "-c:v", "libx264", "-pix_fmt", "yuv420p", path);
+            using var surface = new GpuVideoSurface(path);
+            await PresentPaused(0.3);
+            using (var red = surface.ReadbackBitmap())
+                Assert.True(red.GetPixel(64, 36).Red > 200);
+
+            // Drain any already queued frame before checking the stable paused surface.
+            await Task.Delay(100);
+            await PresentPaused(0.3);
+            Assert.True(surface.TryGetCurrentFrame(out var paused));
+            for (var attempt = 0; attempt < 5; attempt++)
+            {
+                Assert.True(await surface.PresentAsync(0.3, false, updateVisual: false));
+                Assert.True(surface.TryGetCurrentFrame(out var unchanged));
+                Assert.Equal(paused.Generation, unchanged.Generation);
+            }
+
+            await PresentPaused(1.4);
+            using var blue = surface.ReadbackBitmap();
+            Assert.True(blue.GetPixel(64, 36).Blue > 200);
+            Assert.True(surface.TryGetCurrentFrame(out var sought));
+            Assert.True(sought.Generation > paused.Generation);
+
+            async Task PresentPaused(double seconds)
+            {
+                for (var attempt = 0; attempt < 100; attempt++)
+                {
+                    if (await surface.PresentAsync(seconds, false, updateVisual: false)) return;
+                    await Task.Delay(40);
+                }
+                Assert.Fail("El lector no presentó el fotograma solicitado en pausa.");
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task HighRateStallRecoveryPreservesExactPausedFrames()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "native-stall-" + Guid.NewGuid().ToString("N") + ".mp4");
+        try
+        {
+            Run("-f", "lavfi", "-i", "testsrc2=size=96x64:rate=60:duration=2", "-c:v", "libx264",
+                "-preset", "ultrafast", "-g", "60", "-pix_fmt", "yuv420p", path);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            using var control = new FfmpegVideoReader(path, 96, 64, 60, false, true, experimentalOpaquePlayback: false);
+            using var recovered = new FfmpegVideoReader(path, 96, 64, 60, false, true,
+                experimentalOpaquePlayback: true, highRateStallRecovery: true);
+            foreach (var time in new[] { .25, .40, .73 })
+                Assert.True(await recovered.ReadPreviewAtAsync(time, true, timeout.Token));
+            foreach (var time in new[] { .747, .135, 1.12 })
+            {
+                Assert.True(await control.ReadPreviewAtAsync(time, false, timeout.Token));
+                Assert.True(await recovered.ReadPreviewAtAsync(time, false, timeout.Token));
+                Assert.Equal(control.FrameTime, recovered.FrameTime, 5);
+                Assert.Equal(control.Frame, recovered.Frame);
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task SoftwarePreviewShortSeekKeepsPrecedingFrameForSparseTimestamps()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "preview-vfr-" + Guid.NewGuid().ToString("N") + ".mp4");
+        try
+        {
+            Run("-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=30:duration=4", "-vf",
+                "select=eq(n\\,0)+eq(n\\,30)+eq(n\\,90)", "-fps_mode", "vfr", "-c:v", "libx264",
+                "-preset", "ultrafast", "-pix_fmt", "yuv420p", path);
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            foreach (var (position, expectedFrame) in new[] { (2.1, 1.0), (3.01, 3.0) })
+            {
+                using var original = new FfmpegVideoReader(path, 1920, 1080, 30, false, true,
+                    experimentalOpaquePlayback: false);
+                using var optimized = new FfmpegVideoReader(path, 1920, 1080, 30, false, true,
+                    experimentalOpaquePlayback: true);
+                Assert.True(await original.ReadPreviewAtAsync(position, false, timeout.Token));
+                Assert.True(await optimized.ReadPreviewAtAsync(position, false, timeout.Token));
+                Assert.Equal(expectedFrame, original.FrameTime, 5);
+                Assert.Equal(original.FrameTime, optimized.FrameTime, 5);
+                Assert.Equal(System.Security.Cryptography.SHA256.HashData(original.Frame),
+                    System.Security.Cryptography.SHA256.HashData(optimized.Frame));
+            }
+        }
+        finally { File.Delete(path); }
+    }
+
     [Theory]
     [InlineData("qtrle", "argb")]
     [InlineData("prores_ks", "yuva444p10le")]
@@ -221,14 +318,22 @@ public class GpuStability37Tests
 
         Render("first");
         group.RenderOffscreen([], _ => null);
+        Assert.Equal((long)32 * 32 * 4 * group.GroupTextureCount, group.SpareGroupBytes);
         Render("second");
         Assert.Equal(1, group.ReusedGroupTargets);
+        Assert.Equal(0, group.SpareGroupBytes);
         using var afterReuse = group.ReadbackBitmap();
         Assert.Equal(0, afterReuse.GetPixel(16, 16).Alpha);
         group.AllowSpareGroup = false;
         group.RenderOffscreen([], _ => null);
         Render("third");
         Assert.Equal(1, group.ReusedGroupTargets);
+        group.AllowSpareGroup = true;
+        group.RenderOffscreen([], _ => null);
+        Assert.True(group.SpareGroupBytes > 0);
+        Assert.True(group.ReleaseSpareGroup());
+        Assert.Equal(0, group.SpareGroupBytes);
+        Assert.False(group.ReleaseSpareGroup());
     }
 
     private static void Run(params string[] arguments)

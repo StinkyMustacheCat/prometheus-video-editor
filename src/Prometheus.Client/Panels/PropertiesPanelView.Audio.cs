@@ -147,6 +147,7 @@ public partial class PropertiesPanelView
         var value = new TextBlock { Text = Display(slider.Value, parameter.Unit), FontSize = 10,
             TextAlignment = TextAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(value, 2); row.Children.Add(value);
+        AddNumberEntry(slider, value, parameter.Unit, parameterName: parameter.Label);
         editor.Sliders[parameter.Key] = slider;
         editor.Values[parameter.Key] = value;
         slider.ValueChanged += (_, _) => { value.Text = Display(slider.Value, parameter.Unit); ScheduleAudioEdit(); };

@@ -22,4 +22,15 @@ public class PreviewCacheBudgetTests
         Assert.Equal(67_276_800, PreviewCacheBudget.VideoBytes(640, 360, 3840, 2160, software: false));
         Assert.Equal(3_686_400, PreviewCacheBudget.VideoBytes(640, 360, 640, 360, software: true));
     }
+
+    [Fact]
+    public void PreflightAccountsForOriginalNativeDecodeAndScaledPresentation()
+    {
+        Assert.Equal(PreviewCacheBudget.VideoBytes(640, 360, 3840, 2160, false),
+            PreviewCacheBudget.EstimateReader(3840, 2160, 640, false));
+        Assert.Equal(PreviewCacheBudget.VideoBytes(720, 1280, 720, 1280, false),
+            PreviewCacheBudget.EstimateReader(720, 1280, 0, false));
+        Assert.Equal(PreviewCacheBudget.MgtBytes(640, 360),
+            PreviewCacheBudget.EstimateReader(1920, 1080, 640, true));
+    }
 }

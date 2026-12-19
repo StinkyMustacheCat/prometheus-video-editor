@@ -281,10 +281,16 @@ public partial class TimelinePanelView
             {
                 try
                 {
-                    var imported = await LocalMediaService.ProbeAsync(file.Path.LocalPath);
-                    if (autoKind != null && !AssetSupportsTrack(imported, autoKind)) { _controller.ReportStatus("El archivo no corresponde a la zona de pistas"); continue; }
-                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(imported); ImportPlacement.PlaceAsset(p, imported.Id, targetTrackId, at); }, "Importar medio arrastrado");
-                    at += imported.RecommendedDuration?.Seconds ?? 5;
+                    var imported = await _controller.ImportLocalAsync(file.Path.LocalPath, "Importar medio arrastrado",
+                        place: (project, asset) =>
+                        {
+                            var trackId = targetTrackId ?? AddDropTrack(project, autoKind!, newVideoArea);
+                            ImportPlacement.PlaceAsset(project, asset.Id, trackId, at);
+                            targetTrackId = trackId;
+                        },
+                        accepts: asset => autoKind == null || AssetSupportsTrack(asset, autoKind) ? true :
+                            throw new InvalidOperationException("El archivo no corresponde a la zona de pistas"));
+                    if (imported != null) at += imported.RecommendedDuration?.Seconds ?? 5;
                 }
                 catch (Exception ex) { _controller.ReportStatus("No se pudo importar: " + ex.Message); }
             }
@@ -298,8 +304,12 @@ public partial class TimelinePanelView
             {
                 try
                 {
-                    var imported = await LocalMediaService.ProbeAsync(image);
-                    _controller.UndoRedo.Commit(p => { targetTrackId ??= AddDropTrack(p, autoKind!, newVideoArea); p.Assets.Add(imported); ImportPlacement.PlaceAsset(p, imported.Id, targetTrackId, at); }, "Importar imagen arrastrada");
+                    await _controller.ImportLocalAsync(image, "Importar imagen arrastrada",
+                        place: (project, asset) =>
+                        {
+                            var trackId = targetTrackId ?? AddDropTrack(project, autoKind!, newVideoArea);
+                            ImportPlacement.PlaceAsset(project, asset.Id, trackId, at);
+                        });
                 }
                 catch (Exception ex) { _controller.ReportStatus("No se pudo importar imagen: " + ex.Message); }
             }
@@ -400,12 +410,8 @@ public partial class TimelinePanelView
                 "No se recibió un medio compatible");
             return;
         }
-        var imported = await LocalMediaService.ProbeAsync(path);
-        _controller.UndoRedo.Commit(p =>
-        {
-            p.Assets.Add(imported);
-            PlaceholderService.Replace(p, clipId, imported.Id);
-        }, "Conectar archivo a reserva");
+        await _controller.ImportLocalAsync(path, "Conectar archivo a reserva",
+            place: (project, asset) => PlaceholderService.Replace(project, clipId, asset.Id));
     }
 
     private void PlaceAssetAt(Asset asset, string? trackId, double at, string? autoKind, double? newVideoArea)
@@ -660,15 +666,8 @@ public partial class TimelinePanelView
         var targetOrder = source.Order + (source.Kind == "video" ? -direction : direction);
         var target = seq!.Tracks.FirstOrDefault(t => t.Kind == source.Kind && t.Order == targetOrder && !t.Locked && t.Role != "subtitle");
         if (target == null) { _controller!.ReportStatus("No hay pista compatible disponible"); return; }
-        var moving = seq.Clips.Where(c => c.TrackId == id).ToArray();
-        var existing = seq.Clips.Where(c => c.TrackId == target.Id).ToArray();
-        if (moving.Any(a => existing.Any(b => a.TimelineStart.Seconds < b.EndSeconds && b.TimelineStart.Seconds < a.EndSeconds)))
-        {
-            _controller!.ReportStatus("La pista de destino contiene clips en ese tramo"); return;
-        }
-        _controller!.UndoRedo.Commit(p => { foreach (var clip in p.ActiveSequence!.Clips.Where(c => c.TrackId == id)) clip.TrackId = target.Id; }, "Mover recursos entre pistas");
+        CommitTimelineEdit(p => TrackOperations.MoveContents(p.ActiveSequence!, id, target.Id), "Mover recursos entre pistas");
     }
-
     private async Task DeleteTrackAsync(string id)
     {
         var seq = _controller?.CurrentProject.ActiveSequence;
@@ -763,9 +762,9 @@ public partial class TimelinePanelView
                 items.Add(Menu("Restablecer atributos", ResetAttributes));
                 items.Add(Menu("Cortar", () => { CopySelection(); DeleteSelection(); }));
                 var destructive = new List<MenuItem> { Menu("Eliminar", DeleteSelection) };
+                destructive.Add(Menu("Eliminar con rizo", RippleDeleteSelection));
                 if (SelectedIds().Length == 1)
                 {
-                    destructive.Add(Menu("Eliminar y cerrar espacio", () => RippleDeleteClip(id)));
                     var playhead = TimelineCanvas.PlayheadSeconds;
                     if (playhead > clip.TimelineStart.Seconds + 1.0 / 60 && playhead < clip.EndSeconds - 1.0 / 60)
                     {
@@ -814,11 +813,11 @@ public partial class TimelinePanelView
         {
             if (_copiedClips.Count > 0 && _copiedProjectId == _controller.CurrentProject.Id)
                 items.Add(Menu("Pegar en el lector", PasteSelection));
-            if (!track.Locked) items.Add(Menu("Eliminar hueco", () =>
+            if (!track.Locked)
             {
-                if (CommitTimelineEdit(p => CollisionEngine.RippleDeleteGap(p.ActiveSequence!, gap.TrackId,
-                    gap.StartSeconds, gap.EndSeconds), "Eliminar hueco")) TimelineCanvas.Selection.Clear();
-            }));
+                items.Add(Menu("Cerrar hueco", () => CloseSelectedGap(gap, allTracks: true)));
+                items.Add(Menu("Cerrar hueco solo en esta pista", () => CloseSelectedGap(gap, allTracks: false)));
+            }
             items.Add(Menu("Convertir en espacio reservado", () => CreatePlaceholderInGap(gap.TrackId, gap.StartSeconds, gap.EndSeconds)));
             items.Add(Menu("Insertar medio aquí…", async () => await InsertAssetAtAsync(track.Id, gap.StartSeconds)));
             items.Add(Menu("Importar enlace en este hueco…", async () => await ImportWebAtAsync(track.Id, gap.StartSeconds)));
@@ -831,6 +830,7 @@ public partial class TimelinePanelView
             items.Add(Menu("Importar enlace aquí…", async () => await ImportWebAtAsync(track.Id, at)));
             items.Add(Menu("Crear espacio reservado", () => CreatePlaceholder(track.Id, at, 5)));
         }
+        if (clip == null) items.Add(Menu("Cerrar todos los huecos del montaje", CloseAllTimelineGaps));
         ShowMenu(TimelineCanvas, items);
     }
 
@@ -996,12 +996,31 @@ public partial class TimelinePanelView
             _controller?.ReportStatus("Subtítulo desvinculado del audio");
     }
 
-    private void RippleDeleteClip(string id)
+    private void RippleDeleteSelection()
     {
-        if (_controller == null) return;
-        try { _controller.UndoRedo.Commit(p => CollisionEngine.RippleDeleteClip(p.ActiveSequence!, id), "Eliminar y cerrar espacio"); }
-        catch (InvalidOperationException ex) { _controller.ReportStatus(ex.Message); return; }
+        var ids = SelectedIds();
+        if (ids.Length > 0 && CommitTimelineEdit(p => CollisionEngine.RippleDeleteClips(p.ActiveSequence!, ids), "Eliminar con rizo"))
+            TimelineCanvas.Selection.Clear();
+    }
+
+    private void CloseSelectedGap(SelectedGap gap, bool allTracks)
+    {
+        if (CommitTimelineEdit(p =>
+        {
+            if (!CollisionEngine.RippleDeleteGap(p.ActiveSequence!, gap.TrackId, gap.StartSeconds, gap.EndSeconds, allTracks))
+                throw new InvalidOperationException("El hueco seleccionado ya no está disponible.");
+        }, "Cerrar hueco"))
+            TimelineCanvas.Selection.Clear();
+    }
+
+    private void CloseAllTimelineGaps()
+    {
+        (int Closed, int Blocked) result = default;
+        if (!CommitTimelineEdit(p => result = CollisionEngine.CloseAllGaps(p.ActiveSequence!), "Cerrar todos los huecos")) return;
         TimelineCanvas.Selection.Clear();
+        _controller?.ReportStatus(result.Blocked > 0
+            ? $"Huecos cerrados: {result.Closed}. Bloqueados por pistas, vínculos o solapamientos: {result.Blocked}."
+            : result.Closed == 0 ? "El montaje no tiene huecos comunes." : $"Huecos cerrados: {result.Closed}.");
     }
 
     private void RippleTrimToPlayhead(string id, bool fromStart)
@@ -1063,38 +1082,7 @@ public partial class TimelinePanelView
         _controller.UndoRedo.Commit(p => {
             foreach (var clip in p.ActiveSequence!.Clips.Where(c => ids.Contains(c.Id)))
             {
-                clip.Enabled = copied.Enabled;
-                clip.Speed = copied.Speed;
-                clip.GainDb = copied.GainDb;
-                clip.Balance = copied.Balance;
-                clip.Visual = JsonSerializer.Deserialize<ClipVisualState>(JsonSerializer.Serialize(copied.Visual))!;
-                clip.Effects = JsonSerializer.Deserialize<List<EffectInstance>>(JsonSerializer.Serialize(copied.Effects))!;
-                clip.KeyframeTracks = JsonSerializer.Deserialize<List<KeyframeTrack>>(JsonSerializer.Serialize(copied.KeyframeTracks))!;
-                clip.SamMaskTarget = copied.SamMaskTarget;
-                clip.ShapeMask = copied.ShapeMask == null ? null :
-                    JsonSerializer.Deserialize<ShapeMask>(JsonSerializer.Serialize(copied.ShapeMask));
-                clip.SamMaskFeatherPixels = copied.SamMaskFeatherPixels;
-                clip.SamMaskExpandPixels = copied.SamMaskExpandPixels;
-                clip.SamMaskInverted = copied.SamMaskInverted;
-                clip.MaskLayersInitialized = copied.MaskLayersInitialized;
-                clip.MaskLayers = JsonSerializer.Deserialize<List<ClipMaskLayer>>(
-                    JsonSerializer.Serialize(copied.MaskLayers))!;
-                var effectIds = new Dictionary<string, string>();
-                foreach (var effect in clip.Effects)
-                {
-                    var oldId = effect.Id;
-                    effect.Id = Guid.NewGuid().ToString("N");
-                    effectIds[oldId] = effect.Id;
-                }
-                KeyframeAnimation.RemapEffectInstances(clip, effectIds);
-                foreach (var mask in clip.MaskLayers)
-                {
-                    mask.Id = Guid.NewGuid().ToString("N");
-                    if (mask.Target.StartsWith(SamMaskTarget.EffectPrefix, StringComparison.Ordinal) &&
-                        effectIds.TryGetValue(mask.Target[SamMaskTarget.EffectPrefix.Length..],
-                            out var remapped))
-                        mask.Target = SamMaskTarget.EffectPrefix + remapped;
-                }
+                ClipAttributes.Apply(clip, copied);
             }
         }, "Pegar atributos de clips");
     }
@@ -1106,20 +1094,7 @@ public partial class TimelinePanelView
         _controller.UndoRedo.Commit(p => {
             foreach (var clip in p.ActiveSequence!.Clips.Where(c => ids.Contains(c.Id)))
             {
-                clip.Enabled = true;
-                clip.Speed = Rational.One;
-                clip.GainDb = 0;
-                clip.Balance = 0;
-                clip.Visual = new ClipVisualState();
-                clip.Effects.Clear();
-                clip.KeyframeTracks.Clear();
-                clip.SamMaskTarget = SamMaskTarget.Opacity;
-                clip.ShapeMask = null;
-                clip.SamMaskFeatherPixels = 0;
-                clip.SamMaskExpandPixels = 0;
-                clip.SamMaskInverted = false;
-                clip.MaskLayersInitialized = true;
-                clip.MaskLayers.Clear();
+                ClipAttributes.Apply(clip, null);
             }
         }, "Restablecer atributos de clips");
     }
@@ -1208,7 +1183,7 @@ public partial class TimelinePanelView
         if (!CanEditSelectedClips()) return;
         var ids = SelectedIds();
         if (ids.Length < 2) return;
-        _controller?.UndoRedo.Commit(p => p.ActiveSequence!.LinkGroups.Add(new LinkGroup { ClipIds = ids.ToList() }), "Vincular clips");
+        CommitTimelineEdit(p => ClipLinkOperations.Link(p.ActiveSequence!, ids), "Vincular clips");
     }
 
     private void UnlinkSelection(string contextClipId)

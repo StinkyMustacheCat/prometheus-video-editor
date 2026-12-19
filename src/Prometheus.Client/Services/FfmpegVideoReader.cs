@@ -23,8 +23,13 @@ internal sealed class FfmpegVideoReader : IDisposable
     private readonly string? _decoder;
     private readonly bool _packedMovAlpha;
     private readonly bool _premultiplyPackedAlpha;
+    private readonly bool _largeFramePipe;
+    private bool _largeFramePipeRejected;
+    private readonly bool _experimentalOpaquePlayback;
     private readonly int _playbackStride;
     private int _processStride;
+    private bool _processPlaying;
+    private bool _shortExactSeek;
     private Channel<double>? _timestamps;
     private double? _pendingTime;
     private bool _endOfStream;
@@ -41,9 +46,11 @@ internal sealed class FfmpegVideoReader : IDisposable
 
     public byte[] Frame => _frame;
     public long FrameVersion { get; private set; }
+    internal double FrameTime => _frameTime;
 
     public FfmpegVideoReader(string path, int width, int height, double fps, bool alpha,
-        bool timed, string? decoder = null, bool packedMovAlpha = false, bool sourcePremultiplied = false)
+        bool timed, string? decoder = null, bool packedMovAlpha = false, bool sourcePremultiplied = false,
+        bool? experimentalOpaquePlayback = null, bool highRateStallRecovery = false)
     {
         _path = path;
         _width = width;
@@ -54,9 +61,16 @@ internal sealed class FfmpegVideoReader : IDisposable
         _decoder = decoder;
         _packedMovAlpha = packedMovAlpha;
         _premultiplyPackedAlpha = packedMovAlpha && !sourcePremultiplied;
+        // High-rate stall recovery benefits from the pipe even when the preview is downscaled.
+        _largeFramePipe = OperatingSystem.IsWindows() && (_packedMovAlpha ||
+            (highRateStallRecovery || (long)width * height >= 1920L * 1080) && Environment.GetEnvironmentVariable("PROMETHEUS_O1_RAW_PIPE") == "1");
+        _experimentalOpaquePlayback = _timed && !_alpha &&
+            ((long)width * height >= 1920L * 1080 || highRateStallRecovery &&
+                Environment.GetEnvironmentVariable("PROMETHEUS_O1_PENDING_SEEK_RECOVERY") == "1") &&
+            (experimentalOpaquePlayback ?? Environment.GetEnvironmentVariable("PROMETHEUS_O1_SOFTWARE_PLAYBACK") == "1");
         // Bound raw transfer for large ProRes frames while the timeline is moving.
         // Select before scale so skipped frames also skip the color conversion.
-        _playbackStride = packedMovAlpha && decoder == "prores"
+        _playbackStride = (packedMovAlpha && decoder == "prores") || _experimentalOpaquePlayback
             ? Math.Clamp((int)Math.Ceiling(width * (double)height * _fps / 150_000_000), 1, 8)
             : 1;
         _frame = GC.AllocateUninitializedArray<byte>(checked(width * height * 4));
@@ -76,45 +90,70 @@ internal sealed class FfmpegVideoReader : IDisposable
             if (!_timed && !double.IsNaN(_frameTime) && Math.Abs(_frameTime - seconds) < 0.45 / _fps)
                 return true;
 
-            try
+            var forceOriginalSeek = false;
+            while (true)
             {
-                var stride = playing ? _playbackStride : 1;
-                // Large intra-frame video can seek directly after a skipped interval.
-                // Draining the backlog here would keep the monitor behind its playback clock.
-                var forwardWindow = stride > 1 ? .15 : 1;
-                var seek = _timed
-                    ? seconds < _frameTime - 0.0001 || seconds > Math.Max(_pendingTime ?? _frameTime, _nextTime) + forwardWindow
-                    : seconds < _nextTime - 1.5 / _fps || seconds > _nextTime + 0.5;
-                var restart = _process == null || seek || _processStride != stride;
-                if (restart) Restart(seconds, preview, stride);
-
-                var process = _process!;
-                using var cancelRead = cancellation.UnsafeRegister(static state => Kill((Process)state!), process);
-                using var closeRead = _closing.UnsafeRegister(static state => Kill((Process)state!), process);
-                if (restart && _framePipe is { } pipe) ConnectFramePipe(pipe, process, cancellation);
-
-                var frameVersion = FrameVersion;
-                if (_timed) ReadTimedFrames(process, seconds, cancellation);
-                else
+                try
                 {
-                    while (_nextTime <= seconds + 0.45 / _fps && ReadFrame(process, cancellation))
+                    var stride = playing ? _playbackStride : 1;
+                    // Draining a backlog of full-size frames keeps the monitor behind its clock.
+                    var forwardWindow = _experimentalOpaquePlayback && preview && playing
+                        ? Math.Max(stride > 1 ? .25 : .50, 3 * stride / _fps)
+                        : stride > 1 ? .15 : 1;
+                    var seek = _timed
+                        ? seconds < _frameTime - 0.0001 || seconds > Math.Max(_pendingTime ?? _frameTime, _nextTime) + forwardWindow
+                        : seconds < _nextTime - 1.5 / _fps || seconds > _nextTime + 0.5;
+                    var restart = _process == null || seek || _processStride != stride ||
+                        (_experimentalOpaquePlayback && preview && _processPlaying != playing);
+                    if (restart) Restart(seconds, preview, playing, stride, forceOriginalSeek);
+
+                    var process = _process!;
+                    using var cancelRead = cancellation.UnsafeRegister(static state => Kill((Process)state!), process);
+                    using var closeRead = _closing.UnsafeRegister(static state => Kill((Process)state!), process);
+                    if (restart && _framePipe is { } pipe) ConnectFramePipe(pipe, process, cancellation);
+
+                    var frameVersion = FrameVersion;
+                    if (_timed)
                     {
-                        PublishFrame(_nextTime);
-                        _nextTime += 1 / _fps;
+                        if (!ReadTimedFrames(process, seconds, cancellation))
+                        {
+                            // A sparse or irregular source has no preceding frame in the short
+                            // seek window. Decode from the earlier keyframe as before.
+                            Stop();
+                            forceOriginalSeek = true;
+                            continue;
+                        }
                     }
+                    else
+                    {
+                        while (_nextTime <= seconds + 0.45 / _fps && ReadFrame(process, cancellation))
+                        {
+                            PublishFrame(_nextTime);
+                            _nextTime += 1 / _fps;
+                        }
+                    }
+                    if (_premultiplyPackedAlpha && FrameVersion != frameVersion) BgraAlpha.Premultiply(_frame);
+                    cancellation.ThrowIfCancellationRequested();
+                    return !_closing.IsCancellationRequested && !double.IsNaN(_frameTime);
                 }
-                if (_premultiplyPackedAlpha && FrameVersion != frameVersion) BgraAlpha.Premultiply(_frame);
-                cancellation.ThrowIfCancellationRequested();
-                return !_closing.IsCancellationRequested && !double.IsNaN(_frameTime);
-            }
-            catch
-            {
-                Stop();
-                throw;
-            }
-            finally
-            {
-                if (_closing.IsCancellationRequested || cancellation.IsCancellationRequested) Stop();
+                catch (Exception error) when (_largeFramePipe && !_packedMovAlpha && !_largeFramePipeRejected &&
+                    !cancellation.IsCancellationRequested && !_closing.IsCancellationRequested &&
+                    (error is IOException or TimeoutException or UnauthorizedAccessException or InvalidOperationException or Win32Exception))
+                {
+                    // The existing stdout route is also suitable for devices or
+                    // Windows policies that cannot create this larger named pipe.
+                    _largeFramePipeRejected = true;
+                    Stop();
+                }
+                catch
+                {
+                    Stop();
+                    throw;
+                }
+                finally
+                {
+                    if (_closing.IsCancellationRequested || cancellation.IsCancellationRequested) Stop();
+                }
             }
         }
     }
@@ -122,7 +161,7 @@ internal sealed class FfmpegVideoReader : IDisposable
     public bool ReadAt(double seconds, CancellationToken cancellation = default) =>
         ReadAt(seconds, cancellation, preview: false, playing: false);
 
-    private void ReadTimedFrames(Process process, double seconds, CancellationToken cancellation)
+    private bool ReadTimedFrames(Process process, double seconds, CancellationToken cancellation)
     {
         // The timestamp belongs to the complete raw frame in the other pipe.
         while (true)
@@ -134,13 +173,15 @@ internal sealed class FfmpegVideoReader : IDisposable
                 {
                     _pendingTime = _timestamps!.Reader.ReadAsync(cancellation).AsTask().GetAwaiter().GetResult();
                 }
-                catch (ChannelClosedException) when (_closing.IsCancellationRequested) { return; }
+                catch (ChannelClosedException) when (_closing.IsCancellationRequested) { return true; }
                 catch (ChannelClosedException ex)
                 {
                     throw new InvalidDataException("FFmpeg no entregó el tiempo del fotograma.", ex);
                 }
             }
 
+            if (_shortExactSeek && double.IsNaN(_frameTime) &&
+                (double.IsNaN(_pendingTime.Value) || _pendingTime.Value > seconds + 0.0001)) return false;
             var time = double.IsNaN(_pendingTime.Value) ? _nextTime : _pendingTime.Value;
             _pendingTime = time;
             _nextTime = time + _processStride / _fps;
@@ -149,6 +190,7 @@ internal sealed class FfmpegVideoReader : IDisposable
             _pendingTime = null;
             if (time >= seconds - 0.0001) break;
         }
+        return !_shortExactSeek || !double.IsNaN(_frameTime);
     }
 
     private bool ReadFrame(Process process, CancellationToken cancellation)
@@ -176,13 +218,13 @@ internal sealed class FfmpegVideoReader : IDisposable
         FrameVersion++;
     }
 
-    private void Restart(double seconds, bool preview, int stride)
+    private void Restart(double seconds, bool preview, bool playing, int stride, bool forceOriginalSeek)
     {
         Stop();
         string? pipeName = null;
-        if (_packedMovAlpha && OperatingSystem.IsWindows())
+        if (_largeFramePipe && !_largeFramePipeRejected)
         {
-            pipeName = "Prometheus-MovAlpha-" + Guid.NewGuid().ToString("N");
+            pipeName = "Prometheus-VideoFrame-" + Guid.NewGuid().ToString("N");
             _framePipe = new NamedPipeServerStream(pipeName, PipeDirection.In, 1,
                 PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly,
                 MovPipeBuffer, 0);
@@ -196,14 +238,24 @@ internal sealed class FfmpegVideoReader : IDisposable
         };
         void Add(params string[] args) { foreach (var arg in args) info.ArgumentList.Add(arg); }
         Add("-hide_banner", "-loglevel", _timed ? "info" : "error", "-nostats", "-noautorotate");
-        if (_timed) Add("-copyts", "-start_at_zero", "-noaccurate_seek");
+        var fastPlaybackSeek = _experimentalOpaquePlayback && preview && playing;
+        _shortExactSeek = _experimentalOpaquePlayback && preview && !playing && !forceOriginalSeek;
+        var seekSeconds = fastPlaybackSeek ? Math.Max(0, seconds - 1 / _fps) :
+            _shortExactSeek ? Math.Max(0, seconds - 2 / _fps) : seconds;
+        if (_timed)
+        {
+            Add("-copyts", "-start_at_zero");
+            // During preview catch-up, let FFmpeg decode/discard pre-seek frames
+            // internally instead of transferring the entire GOP as BGRA.
+            if (!fastPlaybackSeek && !_shortExactSeek) Add("-noaccurate_seek");
+        }
         if (_decoder != null) Add("-c:v", _decoder);
         if (_packedMovAlpha && _decoder == "prores")
             Add("-threads:v", Math.Clamp(Environment.ProcessorCount, 1, 4).ToString(CultureInfo.InvariantCulture),
                 "-thread_type", "slice");
         if (preview) Add("-filter_threads", Math.Clamp(Environment.ProcessorCount, 1, 4).ToString(CultureInfo.InvariantCulture));
         var selection = stride == 1 ? "" : $"select=not(mod(n\\,{stride})),";
-        Add("-ss", seconds.ToString("0.########", CultureInfo.InvariantCulture), "-i", _path,
+        Add("-ss", seekSeconds.ToString("0.########", CultureInfo.InvariantCulture), "-i", _path,
             "-map", "0:V:0", "-an", "-sn", "-dn", "-vf",
             selection + $"scale={_width}:{_height}:flags=fast_bilinear" +
             (_alpha && !_packedMovAlpha ? ",format=rgba,premultiply=inplace=1,format=bgra" : ",format=bgra") +
@@ -218,9 +270,10 @@ internal sealed class FfmpegVideoReader : IDisposable
         _ = DrainDiagnosticsAsync(_process.StandardError, _timestamps?.Writer);
         _pendingTime = null;
         _processStride = stride;
+        _processPlaying = playing;
         _endOfStream = false;
         _frameTime = double.NaN;
-        _nextTime = seconds;
+        _nextTime = seekSeconds;
     }
 
     private void ConnectFramePipe(NamedPipeServerStream pipe, Process process, CancellationToken cancellation)
@@ -287,12 +340,29 @@ internal sealed class FfmpegVideoReader : IDisposable
     {
         if (_process != null)
         {
-            Kill(_process);
-            _process.Dispose();
+            // On Windows Kill can return before FFmpeg closes its source and pipes.
+            // Wait briefly so retries and disposal do not leave overlapping readers.
+            var process = _process;
             _process = null;
+            Kill(process);
+            try { process.WaitForExit(1000); }
+            catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+            finally { process.Dispose(); }
         }
         _framePipe?.Dispose();
         _framePipe = null;
+    }
+
+    internal void ResetForReuse()
+    {
+        lock (_readLock)
+        {
+            Stop();
+            _pendingTime = null;
+            _frameTime = double.NaN;
+            _nextTime = 0;
+            _endOfStream = false;
+        }
     }
 
     public void Dispose()

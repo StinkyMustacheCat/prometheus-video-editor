@@ -56,6 +56,41 @@ public class WebMediaNamingTests
     }
 
     [Fact]
+    public void CompletedDownloadsUseTheProjectTitleAndKeepDistinctRepresentations()
+    {
+        var folder = Directory.CreateTempSubdirectory("prom-web-name-");
+        try
+        {
+            const string id = "c4a81b29f702aa353333333333333333";
+            var staged = Path.Combine(folder.FullName, id + ".mp4");
+            File.WriteAllText(staged, "original sintético");
+            var final = WebMediaNaming.PublishDownload(staged, "Playa: cámara 2 / toma 1", "final");
+            Assert.Equal("Playa cámara 2 toma 1.mp4", Path.GetFileName(final));
+            Assert.False(File.Exists(staged));
+
+            File.WriteAllText(staged, "vista sintética");
+            var preview = WebMediaNaming.PublishDownload(staged, "Playa: cámara 2 / toma 1", "preview");
+            Assert.Equal("Playa cámara 2 toma 1 (ligera).mp4", Path.GetFileName(preview));
+            Assert.Equal("vista sintética", File.ReadAllText(preview));
+
+            File.WriteAllText(staged, "segunda descarga");
+            var second = WebMediaNaming.PublishDownload(staged, "Playa: cámara 2 / toma 1", "final");
+            Assert.Equal("Playa cámara 2 toma 1 (2).mp4", Path.GetFileName(second));
+            Assert.Equal("original sintético", File.ReadAllText(final));
+            Assert.Equal("segunda descarga", File.ReadAllText(second));
+            Assert.False(File.Exists(staged));
+
+            File.WriteAllText(staged, "tercera descarga");
+            var restricted = WebMediaNaming.PublishDownload(staged, "NUL." + new string('á', 200), "final");
+            Assert.StartsWith("Medio NUL.", Path.GetFileName(restricted));
+            Assert.True(restricted.Length <= 240);
+            Assert.Equal("tercera descarga", File.ReadAllText(restricted));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+
+    [Fact]
     public void MetadataUpdate_ResizesProvisionalClipAndPreservesLaterManualNames()
     {
         var uri = new Uri("https://www.instagram.com/reel/abc/");
