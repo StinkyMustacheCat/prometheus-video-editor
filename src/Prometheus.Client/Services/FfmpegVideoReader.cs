@@ -64,7 +64,9 @@ internal sealed class FfmpegVideoReader : IDisposable
         // High-rate stall recovery benefits from the pipe even when the preview is downscaled.
         _largeFramePipe = OperatingSystem.IsWindows() && (_packedMovAlpha ||
             (highRateStallRecovery || (long)width * height >= 1920L * 1080) && Environment.GetEnvironmentVariable("PROMETHEUS_O1_RAW_PIPE") == "1");
-        _experimentalOpaquePlayback = _timed && !_alpha && (long)width * height >= 1920L * 1080 &&
+        _experimentalOpaquePlayback = _timed && !_alpha &&
+            ((long)width * height >= 1920L * 1080 || highRateStallRecovery &&
+                Environment.GetEnvironmentVariable("PROMETHEUS_O1_PENDING_SEEK_RECOVERY") == "1") &&
             (experimentalOpaquePlayback ?? Environment.GetEnvironmentVariable("PROMETHEUS_O1_SOFTWARE_PLAYBACK") == "1");
         // Bound raw transfer for large ProRes frames while the timeline is moving.
         // Select before scale so skipped frames also skip the color conversion.

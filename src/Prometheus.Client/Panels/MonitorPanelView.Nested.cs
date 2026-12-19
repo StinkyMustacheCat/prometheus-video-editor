@@ -87,6 +87,7 @@ public partial class MonitorPanelView
     private readonly Dictionary<string, DateTime> _sourceRetryAfter = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Path, DateTime Modified, bool FrameLocked), string> _opaqueSoftwareFallbacks = new();
     private string? _nestedSignature;
+    private readonly bool _recoverPendingNativeSeek = Environment.GetEnvironmentVariable("PROMETHEUS_O1_PENDING_SEEK_RECOVERY") == "1";
     private readonly bool _experimentalNativeStallFallback = Environment.GetEnvironmentVariable("PROMETHEUS_O2_NATIVE_STALL_FALLBACK") switch
     {
         "1" => true,
@@ -446,7 +447,10 @@ public partial class MonitorPanelView
         // The native clock can advance while the published image remains stuck on an
         // old keyframe. Recover only sustained delay of high-rate native readers.
         if (!_experimentalNativeStallFallback || !_experimentalSoftwarePlayback || _transport?.IsPlaying != true ||
-            !ready || entry.Gpu is not { HighRateNativeStalled: true }) return false;
+            entry.Gpu is not { HighRateNativePreview: true } reader) return false;
+        var pendingTooLong = _recoverPendingNativeSeek && !ready && entry.NotReadySince is { } started &&
+            DateTime.UtcNow - started >= TimeSpan.FromSeconds(0.75);
+        if (!(ready && reader.HighRateNativeStalled) && !pendingTooLong) return false;
         var key = (entry.Path, entry.SourceWriteTimeUtc, entry.FrameLocked);
         if (!_opaqueSoftwareFallbacks.TryAdd(key, GpuVideoSurface.NativeStallFallbackReason)) return false;
         foreach (var active in _nestedLayers.Where(item => item.Path == entry.Path &&

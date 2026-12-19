@@ -135,8 +135,9 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
     internal (double Seconds, long Version)? MediaEngineFrame => _engine != null && double.IsFinite(_mediaEngineFrameTime)
         ? (_mediaEngineFrameTime, _mediaEngineFrameVersion) : null;
     internal bool ShouldPollMediaEngine => !_disposed && _engine != null && _wasPlaying && _mediaEnginePolling.Active;
-    internal bool HighRateNativeStalled => ShouldPollMediaEngine && _mediaEnginePolling.SustainedStall &&
+    internal bool HighRateNativePreview => !_disposed && _engine != null && _wasPlaying &&
         _mediaEnginePolling.NominalFrameRate >= 50 && (long)_sourceWidth * _sourceHeight > 1920 * 1080;
+    internal bool HighRateNativeStalled => ShouldPollMediaEngine && _mediaEnginePolling.SustainedStall && HighRateNativePreview;
     internal void ConfigureMediaEnginePolling(double framesPerSecond) => _mediaEnginePolling.SetFrameRate(framesPerSecond);
     internal long PreviewCacheBytes => PreviewCacheBudget.VideoBytes(Width, Height, _sourceWidth, _sourceHeight,
         _softwareReader != null);
@@ -965,7 +966,9 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             if (_engine != null && playing)
             {
                 if (!_wasPlaying) _engine.Play();
-                if (difference > 0.25)
+                // MediaEngine seeks asynchronously. Reissuing while a seek is in
+                // progress prevents the decoder from reaching the requested frame.
+                if (difference > 0.25 && !_engine.IsSeeking)
                 {
                     _observedMediaEngineTime = double.NaN;
                     _pendingSeekSeconds = seconds;
