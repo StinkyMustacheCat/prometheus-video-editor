@@ -104,7 +104,7 @@ public static class WebMediaService
 
     public static async Task<Asset?> ImportAsync(ProjectController controller, string url, string? trackId = null, double at = 0,
         WebMediaMetadata? knownMetadata = null, double? knownDuration = null, double sourceIn = 0, double? selectedDuration = null,
-        WebDownloadQuality? quality = null, bool waitForDownload = true)
+        WebDownloadQuality? quality = null, bool waitForDownload = true, bool offerCanvas = true)
     {
         if (!TryUrl(url, out var uri)) { controller.ReportStatus("Pega un enlace HTTP o HTTPS válido"); return null; }
         if (knownMetadata == null || knownDuration == null)
@@ -119,7 +119,7 @@ public static class WebMediaService
         {
             if (knownMetadata != null && existing.WebMetadata == null)
                 controller.UndoRedo.Commit(p => WebMediaMetadataUpdate.Apply(p, existing.Id, uri, knownMetadata, knownDuration), "Aplicar datos de bandeja");
-            var resolve = ResolveAsync(controller, existing.Id, trackId, at, sourceIn: sourceIn, selectedDuration: selectedDuration, quality: quality);
+            var resolve = ResolveAsync(controller, existing.Id, trackId, at, sourceIn: sourceIn, selectedDuration: selectedDuration, quality: quality, offerCanvas: offerCanvas);
             if (waitForDownload) await resolve;
             return controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == existing.Id);
         }
@@ -161,7 +161,7 @@ public static class WebMediaService
         }, "Importar enlace web"); }
         catch (Exception ex) { controller.ReportStatus("No se pudo iniciar la importación: " + ex.Message); return null; }
         SetState(asset.Id, "preparing", "Preparando medio…");
-        var download = ResolveAsync(controller, asset.Id, quality: quality);
+        var download = ResolveAsync(controller, asset.Id, quality: quality, offerCanvas: offerCanvas);
         if (waitForDownload) await download;
         return controller.CurrentProject.Assets.FirstOrDefault(a => a.Id == asset.Id);
     }
@@ -176,7 +176,7 @@ public static class WebMediaService
 
     public static async Task ResolveAsync(ProjectController controller, string assetId, string? trackId = null, double at = 0,
         bool redownload = false, double sourceIn = 0, double? selectedDuration = null, WebDownloadQuality? quality = null,
-        Func<Task>? retryMissing = null)
+        Func<Task>? retryMissing = null, bool offerCanvas = true)
     {
         var project = controller.CurrentProject;
         var projectId = project.Id;
@@ -242,7 +242,7 @@ public static class WebMediaService
             folder = restore ? Path.GetDirectoryName(released.Representation.Locator.Path)! :
                 ownerPath is { Length: > 0 } file
                 ? ProjectStorage.GetWebDirectory(file)
-                : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "WebMedia", projectId);
+                : Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "WebMedia", projectId);
             Directory.CreateDirectory(folder);
             void MetadataReady(WebMediaMetadata metadata, double? duration)
             {
@@ -252,10 +252,14 @@ public static class WebMediaService
                     "Actualizar datos web");
                 SetState(assetId, "downloading", "Descargando medio…");
             }
-            SetState(assetId, "probing", "Obteniendo datos del medio…");
-            var (path, role) = await DownloadAsync(uri, folder, fileId,
-                token.Token, assetId, MetadataReady, settings, requestedQuality, controller.OwnerWindow,
-                () => NotifyVerification(controller, projectId, assetId, uri));
+            SetState(assetId, "queued", "Descarga en cola");
+            var (path, role) = await WebDownloadQueue.Shared.RunAsync(() =>
+            {
+                SetState(assetId, "probing", "Obteniendo datos del medio…");
+                return DownloadAsync(uri, folder, fileId,
+                    token.Token, assetId, MetadataReady, settings, requestedQuality, controller.OwnerWindow,
+                    () => NotifyVerification(controller, projectId, assetId, uri));
+            }, token.Token);
             if (released.Receipt is { } receipt)
             {
                 SetState(assetId, "verifying", "Comprobando el archivo recuperado…");
@@ -273,7 +277,7 @@ public static class WebMediaService
                 controller.CurrentProject.Sequences.SelectMany(s => s.Clips).Any(c => c.AssetId == assetId &&
                     c.WebAutoDurationSeconds.HasValue && c.SourceIn.Seconds >= sourceDuration.Seconds))
                 throw new InvalidOperationException("El inicio del tramo está fuera de la duración del medio. Ajusta el inicio o vuelve a importar el enlace.");
-            var canvas = redownload ? null : SourceCanvas.Read(probed);
+            var canvas = redownload || !offerCanvas ? null : SourceCanvas.Read(probed);
             var canvasSequenceId = controller.CurrentProject.ActiveSequenceId;
             var adaptCanvas = canvas is { } format && await controller.OfferImportCanvasAsync(format, assetId);
             if (token.IsCancellationRequested || controller.CurrentProject.Id != projectId ||

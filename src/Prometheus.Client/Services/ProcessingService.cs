@@ -41,7 +41,7 @@ internal static class ProcessingService
     private static bool _resultsLoaded, _savingResults;
     private static readonly Dictionary<ProcessingFunction, ProcessingExecution> Executions = new();
     internal static string SettingsPath => Environment.GetEnvironmentVariable("PROMETHEUS_PROCESSING_SETTINGS_PATH") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "processing-v1.json");
+        Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "processing-v1.json");
     internal static event Action? Changed;
 
     internal static Task<ProcessingHardwareSnapshot> InitializeAsync(bool refresh = false)

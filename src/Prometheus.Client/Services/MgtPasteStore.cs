@@ -33,7 +33,7 @@ public static class MgtPasteStore
                 throw new InvalidDataException("El texto pegado parece JSON, pero no contiene una composición MGT completa.");
         }
         var document = isComposition ? trimmed : MgtPastedText.Create(trimmed, aspect);
-        var drive = Path.GetPathRoot(AppContext.BaseDirectory)
+        var drive = Prometheus.Common.Persistence.PortablePaths.ProfileRoot ?? Path.GetPathRoot(AppContext.BaseDirectory)
             ?? throw new InvalidOperationException("No se encontró el disco de la aplicación.");
         var directory = Path.Combine(drive, "Prometheus", "ImportedMGT");
         Directory.CreateDirectory(directory);

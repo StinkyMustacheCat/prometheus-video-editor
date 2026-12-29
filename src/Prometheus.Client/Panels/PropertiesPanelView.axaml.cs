@@ -170,8 +170,7 @@ public partial class PropertiesPanelView : UserControl
     }
 
     private static string InspectorTabOrderPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Prometheus", "inspector-tabs.json");
+        Prometheus.Common.Persistence.PortablePaths.DataDirectory, "inspector-tabs.json");
 
     private void InitializeSectionTabs()
     {

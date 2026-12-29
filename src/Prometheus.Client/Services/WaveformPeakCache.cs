@@ -78,7 +78,7 @@ public static class WaveformPeakCache
     internal static readonly string Folder = Environment.GetEnvironmentVariable("PROMETHEUS_WAVEFORM_CACHE") ??
         Path.Combine(Path.GetPathRoot(AppContext.BaseDirectory)!, "Prometheus", "WaveformCacheV3");
     internal static readonly string LegacyFolder = Environment.GetEnvironmentVariable("PROMETHEUS_LEGACY_WAVEFORM_CACHE") ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "WaveformCacheV3");
+        Prometheus.Common.Persistence.PortablePaths.DataDirectory, "WaveformCacheV3");
     private static readonly SemaphoreSlim DecoderSlot = new(1);
     private static readonly object Gate = new();
     private static readonly Dictionary<string, (WaveformPeakData Data, LinkedListNode<string> Node)> Memory = new();

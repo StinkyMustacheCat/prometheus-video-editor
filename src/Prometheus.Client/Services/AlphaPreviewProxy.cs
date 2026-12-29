@@ -16,7 +16,7 @@ internal static class AlphaPreviewProxy
 {
     private static readonly SemaphoreSlim Generator = new(1, 1);
     internal static readonly string Cache = Environment.GetEnvironmentVariable("PROMETHEUS_PREVIEW_PROXY_ROOT") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "AlphaPreviewProxies");
+        Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "AlphaPreviewProxies");
     private static readonly TimeSpan ProcessTimeout = TimeSpan.FromHours(2);
     private const int LongEdge = 640;
 

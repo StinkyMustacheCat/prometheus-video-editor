@@ -16,7 +16,7 @@ internal sealed partial class McpChangeService
     private readonly ProjectController _controller;
     private readonly Dictionary<string, Plan> _plans = new();
     private sealed record Plan(Project Candidate, string ProjectId, int Revision, string BaseSnapshot,
-        string[] Changes, object?[] Results, Dictionary<string, string> References, string[] WebJobs,
+        string[] Changes, object?[] Results, Dictionary<string, string> References,
         MgtImageStore.PreparedImage[] Images, DateTime CreatedUtc);
     internal sealed record ActionSpec(string Op, string[] Required, string[] Optional, bool Coverage = false);
 
@@ -143,6 +143,8 @@ internal sealed partial class McpChangeService
                 }
                 changes.Add(op);
             }
+            if (webJobs.Count != 0)
+                throw new InvalidOperationException("Solicita la descarga con web_media, espera a que el medio esté listo y vuelve a evaluar la edición.");
             TranscriptOperations.FollowAudioEdits(project, candidate);
             var report = PreflightAuditor.Audit(candidate, autoPurgeOrphans: true);
             if (!report.IsValid) throw new InvalidOperationException(string.Join("; ", report.Errors));
@@ -151,7 +153,7 @@ internal sealed partial class McpChangeService
                          .Select(p => p.Key).ToArray()) _plans.Remove(expired);
             if (_plans.Count >= 32) _plans.Remove(_plans.OrderBy(p => p.Value.CreatedUtc).First().Key);
             _plans[planId] = new Plan(candidate, project.Id, revision, ProjectStore.Serialize(project),
-                changes.ToArray(), results.ToArray(), references, webJobs.Distinct().ToArray(), images.Values.ToArray(), DateTime.UtcNow);
+                changes.ToArray(), results.ToArray(), references, images.Values.ToArray(), DateTime.UtcNow);
             return new { valid = true, plan_id = planId, project_id = project.Id,
                 base_revision = revision, changed_count = changes.Count,
                 changes, results, references };
@@ -202,19 +204,10 @@ internal sealed partial class McpChangeService
         var committed = _controller.UndoRedo.CommitPrepared(candidate, plan.Revision,
             "Instrucciones MCP", plan.BaseSnapshot, string.Join(" → ", plan.Changes));
         _plans.Remove(id);
-        if (committed)
-            foreach (var assetId in plan.WebJobs)
-                _ = ResolveWebAfterCommitAsync(assetId);
         return new { applied = committed, prior_revision = plan.Revision,
             new_revision = _controller.CurrentProject.Revision,
             changed_count = committed ? plan.Changes.Length : 0,
             changes = plan.Changes, results = plan.Results, references = plan.References };
-    }
-
-    private async System.Threading.Tasks.Task ResolveWebAfterCommitAsync(string assetId)
-    {
-        try { await WebMediaService.ResolveAsync(_controller, assetId); }
-        catch (Exception ex) { _controller.ReportStatus("Importación web MCP: " + ex.Message); }
     }
 
     private static int ExpectedRevision(JsonElement args, Project current)

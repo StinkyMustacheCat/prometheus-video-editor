@@ -171,7 +171,7 @@ internal sealed class PrerenderController
             ArmAutomatic();
             return;
         }
-        Start(automatic: true, heavyOnly: false, []);
+        Start(automatic: true, heavyOnly: true, []);
     }
 
     internal async void Refresh(bool clear = true)
@@ -197,7 +197,7 @@ internal sealed class PrerenderController
             var bars = await Task.Run(() => InspectBars(project, path, settings, work.Token), work.Token);
             if (work.IsCancellationRequested) return;
             Bars = bars;
-            _hasPendingBars = bars.Any(bar => !bar.Ready);
+            _hasPendingBars = bars.Any(bar => bar.Span.Heavy && !bar.Ready);
             Changed?.Invoke();
         }
         catch (OperationCanceledException) { }

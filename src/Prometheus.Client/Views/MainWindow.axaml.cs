@@ -25,8 +25,7 @@ public partial class MainWindow : Window
 {
     private readonly LayoutPersistenceService _persistenceService = new();
     private readonly LayoutPersistenceService _customLayoutService = new(System.IO.Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Prometheus", "layout-v1-personalizado.json"));
+        Prometheus.Common.Persistence.PortablePaths.DataDirectory, "layout-v1-personalizado.json"));
     private WorkspaceLayout _currentLayout = FactoryPresets.CreateEquilibrado();
     private WorkspaceLayout? _savedCustomLayout;
     private readonly ProjectController _projectController;
@@ -69,6 +68,7 @@ public partial class MainWindow : Window
         SetupSettingsMenu();
         SetupLayoutsMenu();
         SetupMcpButton();
+        SetupDownloadsButton();
         SetupNotificationsButton();
         Avalonia.Automation.AutomationProperties.SetAutomationId(ExportTopButton, "ExportTopButton");
         ExportTopButton.Click += async (_, _) => await ExportActiveSequenceAsync();

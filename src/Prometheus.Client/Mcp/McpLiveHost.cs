@@ -15,8 +15,7 @@ namespace Prometheus.Client.Mcp;
 
 internal sealed class McpLiveHost : IDisposable
 {
-    public static string PipeName => Environment.GetEnvironmentVariable("PROMETHEUS_MCP_PIPE_NAME")
-        ?? "PrometheusV32-Mcp-" + Environment.UserName;
+    public static string PipeName => Prometheus.Common.Persistence.PortablePaths.McpPipeName;
     private readonly ProjectController _controller;
     private readonly McpChangeService _changes;
     private readonly McpExportService _export;
@@ -93,7 +92,7 @@ internal sealed class McpLiveHost : IDisposable
                         });
                         response = await capture;
                     }
-                    else if (tool is "project_file" or "media_relink" or "link_shelf" or "editor_runtime" or "editor_history")
+                    else if (tool is "project_file" or "media_relink" or "link_shelf" or "web_media" or "editor_runtime" or "editor_history")
                     {
                         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
                         deadline.CancelAfter(TimeSpan.FromSeconds(40));
@@ -104,6 +103,7 @@ internal sealed class McpLiveHost : IDisposable
                             {
                                 "media_relink" => _management.RelinkAsync(args, deadline.Token),
                                 "link_shelf" => _management.LinksAsync(args),
+                                "web_media" => _management.WebAsync(args),
                                 "editor_runtime" => _runtime.ExecuteAsync(args, deadline.Token),
                                 "editor_history" => McpEditorService.HistoryAsync(_controller, args, deadline.Token),
                                 _ => McpProjectFileService.ExecuteAsync(_controller, args, deadline.Token)
@@ -212,7 +212,6 @@ internal sealed class McpLiveHost : IDisposable
                 "editor_action" => McpEditorService.Action(_controller, args),
 
                 "media_analysis" => _mediaWork.Execute(args),
-                "web_media" => _management.Web(args),
                 _ => throw new ArgumentException("Herramienta no disponible: " + tool)
             };
             LogMessage?.Invoke(tool + " · correcto");

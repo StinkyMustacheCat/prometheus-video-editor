@@ -23,7 +23,7 @@ internal sealed class AudioMixCommand : IDisposable
             throw new InvalidOperationException("Faltan las instrucciones de mezcla de audio.");
         var graph = start.ArgumentList[index + 1];
         var folder = temporaryDirectory ?? Path.Combine(
-            Path.GetPathRoot(AppContext.BaseDirectory) ?? Path.GetTempPath(), "Prometheus", "AudioMixScripts");
+            Prometheus.Common.Persistence.PortablePaths.ProfileRoot ?? Path.GetPathRoot(AppContext.BaseDirectory) ?? Path.GetTempPath(), "Prometheus", "AudioMixScripts");
         Directory.CreateDirectory(folder);
         _filterPath = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".ffgraph");
         try

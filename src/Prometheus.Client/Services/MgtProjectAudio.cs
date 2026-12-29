@@ -20,7 +20,7 @@ public static class MgtProjectAudio
         var path = resolvedPath ?? asset.EffectiveLocator?.Path ?? throw new FileNotFoundException("Falta el proyecto MGT.");
         var info = new FileInfo(path);
         if (!info.Exists) throw new FileNotFoundException("Falta el proyecto MGT.", path);
-        var drive = Path.GetPathRoot(AppContext.BaseDirectory)
+        var drive = Prometheus.Common.Persistence.PortablePaths.ProfileRoot ?? Path.GetPathRoot(AppContext.BaseDirectory)
             ?? throw new InvalidOperationException("No se encontró el disco de la aplicación.");
         var directory = Path.Combine(drive, "Prometheus", "ExtractedMgtAudio");
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(

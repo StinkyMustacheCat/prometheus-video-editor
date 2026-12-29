@@ -219,7 +219,7 @@ public static class BrowserMediaData
         var projectFile = ProjectController.Instance?.CurrentProjectPath;
         var directory = !string.IsNullOrWhiteSpace(projectFile)
             ? ProjectStorage.GetImportDirectory(projectFile)
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "ClipboardMedia");
+            : Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "ClipboardMedia");
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, "imagen-" + Guid.NewGuid().ToString("N") + extension);
         try

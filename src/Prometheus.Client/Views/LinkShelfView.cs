@@ -105,7 +105,7 @@ public sealed class LinkShelfView : UserControl
         _toLine.Click += (_, _) => ShowPlacementMenu(_toLine);
         _search.TextChanged += (_, _) => Refresh();
         SizeChanged += (_, _) => { if (Math.Abs(Bounds.Width - _lastWidth) > 12) { _lastWidth = Bounds.Width; Refresh(); } };
-        AttachedToVisualTree += (_, _) => { _controller.StateChanged += Refresh; TimelinePanelView.ShelfShortcutChanged += OnShortcutChanged; WebMediaService.StateChanged += OnWebStateChanged; Refresh(); LinkShelfService.ProbeMissing(_controller); };
+        AttachedToVisualTree += (_, _) => { _controller.StateChanged += Refresh; TimelinePanelView.ShelfShortcutChanged += OnShortcutChanged; WebMediaService.StateChanged += OnWebStateChanged; Refresh(); };
         DetachedFromVisualTree += (_, _) => { _controller.StateChanged -= Refresh; TimelinePanelView.ShelfShortcutChanged -= OnShortcutChanged; WebMediaService.StateChanged -= OnWebStateChanged;
             foreach (var bitmap in _bitmaps.Values) bitmap.Dispose(); _bitmaps.Clear(); };
         Refresh();

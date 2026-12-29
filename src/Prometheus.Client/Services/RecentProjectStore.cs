@@ -15,7 +15,7 @@ internal sealed class RecentProjectStore
 
     public RecentProjectStore(string? path = null) => _path = path ??
         Environment.GetEnvironmentVariable("PROMETHEUS_RECENT_PROJECTS") ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "recent-projects.json");
+            Prometheus.Common.Persistence.PortablePaths.DataDirectory, "recent-projects.json");
 
     public IReadOnlyList<string> List()
     {

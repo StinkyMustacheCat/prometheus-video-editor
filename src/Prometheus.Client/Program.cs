@@ -12,6 +12,15 @@ sealed class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        try { Prometheus.Common.Persistence.PortablePaths.Initialize(); }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException)
+        {
+            var message = $"Prometheus no puede preparar su perfil en «{Prometheus.Common.Persistence.PortablePaths.ProfileRoot}». {error.Message}";
+            Console.Error.WriteLine(message);
+            if (OperatingSystem.IsWindows() && args.Length == 0)
+                ShowStartupError(IntPtr.Zero, message, "Prometheus", 0x10);
+            return 1;
+        }
         if (args is [RecoverableExport.WorkerFlag, var folder, var mode])
             return RecoverableExport.WorkerEntry(folder, mode == "overwrite");
         if (args is ["--graphics-diagnostics", var report])
@@ -19,6 +28,10 @@ sealed class Program
         HardwareOptimizationProfile.Apply();
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "MessageBoxW",
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int ShowStartupError(IntPtr window, string text, string caption, uint type);
 
     // Avalonia configuration, don't remove; also used by visual designer.
     public static AppBuilder BuildAvaloniaApp()

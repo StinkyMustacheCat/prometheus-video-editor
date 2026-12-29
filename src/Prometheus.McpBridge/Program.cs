@@ -133,8 +133,7 @@ static string ReadClientName(JsonElement request)
     return "Cliente MCP";
 }
 
-static string PipeName() => Environment.GetEnvironmentVariable("PROMETHEUS_MCP_PIPE_NAME")
-    ?? "PrometheusV32-Mcp-" + Environment.UserName;
+static string PipeName() => Prometheus.Common.Persistence.PortablePaths.McpPipeName;
 
 static NamedPipeClientStream ConnectPipe() => new(".", PipeName(),
     PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -270,9 +269,9 @@ static readonly (string name, string description, object inputSchema)[] Tools =
             function = new { type = "string" }, backend = new { type = "string" }, adapter_key = new { type = "string" },
             cpu_threads = new { type = "integer" }, output_path = new { type = "string" },
             document_id = new { type = "string" }, sequence_id = new { type = "string" } }, ["operation"])),
-    ("web_media", "Consulta archivos, progreso y variantes o inicia, reintenta y cancela descargas por medio.",
-        Schema(new { operation = new { type = "string", @enum = new[] { "status", "resolve", "retry", "cancel" } },
-            asset_id = new { type = "string" }, force = new { type = "boolean" },
+    ("web_media", "Solicita una descarga sin colocar el medio en el montaje. Consulta, reintenta o cancela por medio.",
+        Schema(new { operation = new { type = "string", @enum = new[] { "request", "status", "resolve", "retry", "cancel" } },
+            asset_id = new { type = "string" }, url = new { type = "string" },
             quality = new { type = "string", @enum = new[] { "light", "complete" } } }, ["operation"])),
     ("media_analysis", "Inicia, consulta o cancela trabajos de Whisper, SAM, silencios o proxy alfa de previsualización.",
         Schema(new { operation = new { type = "string", @enum = new[] { "start", "list", "status", "cancel" } },

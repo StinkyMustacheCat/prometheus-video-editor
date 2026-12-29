@@ -40,7 +40,7 @@ public partial class TimelinePanelView
         new("shelf.capture", "Capturar selección a Bandeja de enlaces (global)", Key.X, KeyModifiers.Control | KeyModifiers.Alt)
     };
 
-    private static readonly string ShortcutPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "shortcuts-v2.json");
+    private static readonly string ShortcutPath = Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "shortcuts-v2.json");
     private readonly Dictionary<string, (Key Key, KeyModifiers Modifiers)> _shortcutBindings = LoadShortcutBindings();
     public static event Action<Key, KeyModifiers>? ShelfShortcutChanged;
     public static (Key Key, KeyModifiers Modifiers) GetShelfShortcut() => LoadShortcutBindings()["shelf.capture"];

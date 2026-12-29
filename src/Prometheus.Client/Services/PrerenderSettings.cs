@@ -11,7 +11,7 @@ internal sealed record PrerenderSettings(bool Enabled = true, int ShortEdge = 0,
     ExportFormat Format = ExportFormat.Mp4, bool PausedForStorage = false)
 {
     private static string FilePath => Environment.GetEnvironmentVariable("PROMETHEUS_PRERENDER_SETTINGS_PATH") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "prerender.json");
+        Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "prerender.json");
 
     internal string FormatLabel => Format == ExportFormat.ProRes4444 ? "ProRes 4444" : "H.264";
 

@@ -81,6 +81,15 @@
                             </ContextMenu>
                         </Button.ContextMenu>
                     </Button>
+                    <Button Name="DownloadsButton" Classes="nle-btn" Height="26" Width="30" Padding="4"
+                            ToolTip.Tip="Descargas" AutomationProperties.Name="Descargas">
+                        <Grid Width="17" Height="17">
+                            <Ellipse Name="DownloadsRing" Stroke="{StaticResource PrometheusOrangeBrush}"
+                                     StrokeThickness="1.4" IsVisible="False" />
+                            <Path Data="M 8.5,3 L 8.5,11 M 5,8 L 8.5,11.5 L 12,8 M 4,14 L 13,14"
+                                  Stroke="{StaticResource TextSecondaryBrush}" StrokeThickness="1.4" />
+                        </Grid>
+                    </Button>
                     <Button Name="NotificationsButton" Classes="nle-btn" Height="26" Width="30" Padding="4"
                             ToolTip.Tip="Notificaciones" AutomationProperties.Name="Notificaciones">
                         <Grid Width="17" Height="17">

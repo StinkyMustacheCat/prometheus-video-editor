@@ -13,7 +13,7 @@ public sealed record WebDownloadSettings(WebDownloadQuality Quality = WebDownloa
     bool PasteChooseRange = false, string? CookieFile = null, bool AllowPoTokenFallback = false)
 {
     private static readonly string SettingsPath = Environment.GetEnvironmentVariable("PROMETHEUS_WEB_SETTINGS") ?? Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "web-downloads.json");
+        Prometheus.Common.Persistence.PortablePaths.DataDirectory, "web-downloads.json");
 
     public static WebDownloadSettings Current { get; private set; } = Load();
 
@@ -66,7 +66,11 @@ public sealed record WebDownloadSettings(WebDownloadQuality Quality = WebDownloa
                 args.Add("--cookies-from-browser");
                 args.Add(profile);
             }
-            args.Add("--js-runtimes"); args.Add("node");
+            var node = Path.Combine(RuntimeDependencies.RuntimeRoot, "node", "node.exe");
+            if (Prometheus.Common.Persistence.PortablePaths.PortableDirectory != null && !File.Exists(node))
+                throw new FileNotFoundException($"Falta el Node.js del portable: {node}", node);
+            args.Add("--js-runtimes");
+            args.Add(File.Exists(node) ? "node:" + node : "node");
             args.Add("--sleep-requests"); args.Add("1");
             // The application queue owns retries for YouTube, including 429 and verification.
             args.Add("--retries"); args.Add("0");

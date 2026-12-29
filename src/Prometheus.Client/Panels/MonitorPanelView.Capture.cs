@@ -210,8 +210,7 @@ public partial class MonitorPanelView
         cancellation.ThrowIfCancellationRequested();
         if (mode is "save_png" or "save_jpeg")
         {
-            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Prometheus", "CapturedFrames", project.Id);
+            var folder = Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "CapturedFrames", project.Id);
             var path = outputPath == null ? Path.Combine(folder,
                 "Fotograma-" + Guid.NewGuid().ToString("N") + (jpeg ? ".jpg" : ".png")) : Path.GetFullPath(outputPath);
             var extension = Path.GetExtension(path).ToLowerInvariant();
@@ -237,8 +236,7 @@ public partial class MonitorPanelView
     private static async Task<string> StoreCapturedMediaAsync(ProjectController controller, string projectId,
         string sequenceId, double time, double fps, byte[] bytes, CaptureAction action)
     {
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "Prometheus", "CapturedFrames", projectId);
+        var folder = Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "CapturedFrames", projectId);
         Directory.CreateDirectory(folder);
         var path = Path.Combine(folder, "Fotograma-" + Guid.NewGuid().ToString("N") + ".png");
         var committed = false;

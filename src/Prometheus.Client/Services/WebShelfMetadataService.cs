@@ -139,7 +139,7 @@ public static class WebShelfMetadataService
     private static async Task<string?> DownloadThumbnailAsync(string? url)
     {
         if (url == null || !WebMediaService.TryUrl(url, out var uri)) return null;
-        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "ShelfThumbnails");
+        var directory = Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "ShelfThumbnails");
         Directory.CreateDirectory(directory);
         var path = Path.Combine(directory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(uri.ToString()))) + ".img");
         if (File.Exists(path)) return path;

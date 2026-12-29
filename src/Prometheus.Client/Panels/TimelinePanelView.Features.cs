@@ -719,6 +719,11 @@ public partial class TimelinePanelView
                 items.Add(Menu("Eliminar subtítulo", () => CommitTimelineEdit(
                     p => p.ActiveSequence!.Clips.RemoveAll(c => c.Id == subtitleId), "Eliminar subtítulo")));
             }
+            else if (gap != null && !track.Locked)
+            {
+                items.Add(Menu("Cerrar hueco", () => CloseSelectedGap(gap, allTracks: true)));
+                items.Add(Menu("Cerrar hueco solo en esta pista", () => CloseSelectedGap(gap, allTracks: false)));
+            }
             ShowMenu(TimelineCanvas, items);
             return;
         }

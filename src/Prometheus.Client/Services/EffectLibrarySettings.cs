@@ -22,8 +22,7 @@ public sealed class EffectLibrarySettings
     public List<EffectLibraryCustomTab> CustomTabs { get; set; } = new();
 
     public static string DefaultPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Prometheus", "effect-library.json");
+        Prometheus.Common.Persistence.PortablePaths.DataDirectory, "effect-library.json");
 
     public static EffectLibrarySettings Load(string? path = null)
     {

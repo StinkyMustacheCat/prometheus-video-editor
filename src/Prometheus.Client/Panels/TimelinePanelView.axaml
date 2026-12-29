@@ -70,7 +70,7 @@
             </Grid>
         </Border>
 
-        <Grid Grid.Row="2" Name="PrerenderGrid" ColumnDefinitions="150,*">
+        <Grid Grid.Row="2" Name="PrerenderGrid" IsVisible="False" ColumnDefinitions="150,*">
             <Border Background="#121212" />
             <timeline:TimelinePrerenderStrip Grid.Column="1" Name="PrerenderStrip"
                                              AutomationProperties.Name="Estado de prerender" />

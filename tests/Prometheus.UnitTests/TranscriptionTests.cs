@@ -338,6 +338,22 @@ public class TranscriptionTests
         return clip;
     }
 
+    [Fact]
+    public void SubtitleGapRejectsAnEditThatWouldLeaveTheSourceAudioBehind()
+    {
+        var (manager, _, _, cues) = LinkedCaptions();
+        var sequence = manager.CurrentProject.ActiveSequence!;
+        var cue = sequence.Clips.Single(clip => clip.Id == cues[1]);
+        var gap = CollisionEngine.DetectGaps(sequence, cue.TrackId).Last();
+        var before = ProjectStore.Serialize(manager.CurrentProject);
+
+        var error = Assert.Throws<InvalidOperationException>(() => CollisionEngine.RippleDeleteGap(
+            sequence, cue.TrackId, gap.StartSeconds, gap.EndSeconds, allTracks: false));
+
+        Assert.Contains("audio vinculado", error.Message);
+        Assert.Equal(before, ProjectStore.Serialize(manager.CurrentProject));
+    }
+
     private static (UndoRedoManager Manager, string AudioId, string TranscriptId, IReadOnlyList<string> Cues) LinkedCaptions()
     {
         var project = ProjectStore.CreateNew();

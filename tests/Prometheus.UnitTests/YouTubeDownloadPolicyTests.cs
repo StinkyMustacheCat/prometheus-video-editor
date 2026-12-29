@@ -132,7 +132,51 @@ public class YouTubeDownloadPolicyTests
             (_, limited) => delayedForRate = limited);
         await gate.RunAsync(() => Task.FromResult(true), CancellationToken.None);
         Assert.True(delayedForRate);
-        Assert.Equal(new[] { TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(5) }, delays);
+        Assert.Equal(new[] { TimeSpan.FromMinutes(3), TimeSpan.FromSeconds(1) }, delays);
+    }
+
+    [Fact]
+    public async Task ServerDeadlineSurvivesReopeningTheQueue()
+    {
+        var folder = Directory.CreateTempSubdirectory("prometheus-queue-");
+        try
+        {
+            var path = Path.Combine(folder.FullName, "wait.json");
+            var now = DateTimeOffset.UtcNow;
+            var until = now.AddMinutes(4);
+            var gate = new YouTubeRequestQueue(() => now, statePath: path);
+            await Assert.ThrowsAsync<WebDownloadFailure>(() => gate.RunAsync(
+                () => Task.FromException<bool>(new WebDownloadFailure(WebFailureKind.RateLimit, retryAfter: until)),
+                CancellationToken.None));
+
+            var reopened = new YouTubeRequestQueue(() => now, (delay, _) =>
+            {
+                now += delay;
+                return Task.CompletedTask;
+            }, path);
+            Assert.True(await reopened.RunAsync(() =>
+            {
+                Assert.Equal(until, now);
+                return Task.FromResult(true);
+            }, CancellationToken.None));
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+
+    [Fact]
+    public async Task WindowLimitsEstimatedOperationsWithoutCountingThemAsHttp()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var first = now;
+        var gate = new YouTubeRequestQueue(() => now, (delay, _) =>
+        {
+            now += delay;
+            return Task.CompletedTask;
+        }, attemptsPerMinute: 2);
+        for (var index = 0; index < 3; index++)
+            Assert.True(await gate.RunAsync(() => Task.FromResult(true), CancellationToken.None));
+
+        Assert.Equal(first.AddMinutes(1), now);
     }
 
     [Fact]

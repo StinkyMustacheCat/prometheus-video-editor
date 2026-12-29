@@ -35,9 +35,28 @@ internal sealed class McpMediaManagement(ProjectController controller)
             }).ToArray() };
     }
 
-    internal object Web(JsonElement args)
+    private static WebDownloadQuality? ReadWebQuality(JsonElement args) => McpJson.String(args, "quality") switch
+    {
+        null => null,
+        "light" => WebDownloadQuality.Light,
+        "complete" => WebDownloadQuality.Complete,
+        _ => throw new ArgumentException("quality debe ser light o complete.")
+    };
+
+    internal async Task<object> WebAsync(JsonElement args)
     {
         var op = McpJson.String(args, "operation") ?? "status";
+        if (op == "request")
+        {
+            var url = McpJson.String(args, "url") ?? throw new ArgumentException("Indica url.");
+            if (!WebMediaService.TryUrl(url, out var source)) throw new ArgumentException("Enlace HTTP/HTTPS inválido.");
+            var projectId = controller.CurrentProject.Id;
+            var asset = await WebMediaService.ImportAsync(controller, source.ToString(), quality: ReadWebQuality(args),
+                waitForDownload: false, offerCanvas: false);
+            if (asset == null || controller.CurrentProject.Id != projectId)
+                throw new InvalidOperationException("No se pudo registrar la descarga en el proyecto actual.");
+            return WebState(asset, projectId);
+        }
         var id = McpJson.String(args, "asset_id");
         var assets = controller.CurrentProject.Assets.Where(asset => asset.Source.Kind == "web").ToArray();
         if (op == "status" && id == null) return new { assets = assets.Select(asset => WebState(asset, controller.CurrentProject.Id)).ToArray() };
@@ -51,15 +70,8 @@ internal sealed class McpMediaManagement(ProjectController controller)
                 break;
             case "retry":
             case "resolve":
-                var quality = McpJson.String(args, "quality") switch
-                {
-                    null => (WebDownloadQuality?)null,
-                    "light" => WebDownloadQuality.Light,
-                    "complete" => WebDownloadQuality.Complete,
-                    _ => throw new ArgumentException("quality debe ser light o complete.")
-                };
                 _ = WebMediaService.ResolveAsync(controller, target.Id,
-                    redownload: op == "retry" || McpJson.Bool(args, "force"), quality: quality);
+                    redownload: op == "retry", quality: ReadWebQuality(args), offerCanvas: false);
                 break;
             default: throw new ArgumentException("Operación web desconocida: " + op);
         }

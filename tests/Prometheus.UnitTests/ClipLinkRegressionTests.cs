@@ -106,6 +106,31 @@ public sealed class ClipLinkRegressionTests
         Assert.Equal(new[] { audio.Id, right.Id }.Order(), Assert.Single(sequence.LinkGroups).ClipIds.Order());
     }
 
+    [Fact]
+    public void AreaCutAndRippleLeaveTheLeftEditorialGroupInPlace()
+    {
+        var sequence = ProjectStore.CreateNew().ActiveSequence!;
+        var video = MakeClip("v", sequence.Tracks.First(track => track.Kind == "video"));
+        var audio = MakeClip("a", sequence.Tracks.First(track => track.Kind == "audio"));
+        video.Duration = audio.Duration = Rational.Time(6);
+        sequence.Clips.AddRange([video, audio]);
+        ClipLinkOperations.Link(sequence, [video.Id, audio.Id]);
+        var originalGroup = EditGroupOperations.Group(sequence, [video.Id, audio.Id])!;
+
+        Assert.True(CollisionEngine.RangeTrim(sequence, 2, 3));
+        Assert.Equal(2, sequence.LinkGroups.Count);
+        Assert.Equal(2, sequence.EditGroups.Count);
+        Assert.Equal(new[] { audio.Id, video.Id }, originalGroup.ClipIds.Order());
+        var right = sequence.Clips.Where(clip => clip.TimelineStart.Seconds == 3).ToArray();
+        Assert.Equal(right.Select(clip => clip.Id).Order(),
+            EditGroupOperations.Expand(sequence, [right[0].Id]).Order());
+
+        Assert.True(CollisionEngine.RippleDeleteGap(sequence, video.TrackId, 2, 3, allTracks: true));
+        Assert.Equal(0, video.TimelineStart.Seconds);
+        Assert.Equal(0, audio.TimelineStart.Seconds);
+        Assert.All(right, clip => Assert.Equal(2, clip.TimelineStart.Seconds));
+    }
+
     private static Clip MakeClip(string id, Track track, StreamInfo? stream = null, double start = 0) => new()
     {
         Id = id, Name = id, TrackId = track.Id, AssetId = "source", StreamId = stream?.Id ?? id,

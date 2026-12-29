@@ -50,8 +50,7 @@ internal sealed class ExportQueueService : IDisposable
         _controller = controller;
         var root = Environment.GetEnvironmentVariable("PROMETHEUS_EXPORT_QUEUE_ROOT");
         if (string.IsNullOrWhiteSpace(root))
-            root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Prometheus", "ExportQueue");
+            root = Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "ExportQueue");
         try
         {
             _store = new ExportQueueStore(root);

@@ -20,7 +20,7 @@ internal static class PrerenderCache
         string StreamSignature, long Bytes, long LastWriteTicks, string Checksum);
 
     internal static string Root => Environment.GetEnvironmentVariable("PROMETHEUS_PRERENDER_CACHE_ROOT") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "Prerender");
+        Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "Prerender");
     internal static FileStream? TryLease(string root, bool exclusive)
     {
         try

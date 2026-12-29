@@ -16,7 +16,7 @@ public static class PreviewUserSettings
 
     private sealed record Preferences(int QualityIndex = HighQualityIndex, int RefreshIndex = 2);
     private static readonly string SettingsPath = Environment.GetEnvironmentVariable("PROMETHEUS_PREVIEW_SETTINGS") ??
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Prometheus", "preview.json");
+        Path.Combine(Prometheus.Common.Persistence.PortablePaths.DataDirectory, "preview.json");
     private static Preferences _current = Load();
 
     public static int QualityIndex => _current.QualityIndex;

@@ -25,7 +25,8 @@ public static class LocalMediaService
     public static string Tool(string name)
     {
         var configured = Environment.GetEnvironmentVariable("PROMETHEUS_" + name.Replace("-", "").ToUpperInvariant());
-        if (!string.IsNullOrWhiteSpace(configured)) return configured;
+        var portable = Prometheus.Common.Persistence.PortablePaths.PortableDirectory;
+        if (portable == null && !string.IsNullOrWhiteSpace(configured)) return configured;
         if (name is "ffmpeg" or "ffprobe")
         {
             var bundled = Path.Combine(RuntimeDependencies.RuntimeRoot, "ffmpeg", name + ".exe");
@@ -34,7 +35,14 @@ public static class LocalMediaService
         var local = Path.Combine(AppContext.BaseDirectory, name + ".exe");
         if (File.Exists(local)) return local;
         var runtime = Path.Combine(RuntimeDependencies.RuntimeRoot, name + ".exe");
-        return File.Exists(runtime) ? runtime : name + ".exe";
+        if (File.Exists(runtime)) return runtime;
+        if (portable != null)
+        {
+            var expected = name is "ffmpeg" or "ffprobe"
+                ? Path.Combine(RuntimeDependencies.RuntimeRoot, "ffmpeg", name + ".exe") : local;
+            throw new FileNotFoundException($"Falta la herramienta del portable: {expected}", expected);
+        }
+        return name + ".exe";
     }
 
     internal static Rational? ReadVideoRate(JsonElement stream)

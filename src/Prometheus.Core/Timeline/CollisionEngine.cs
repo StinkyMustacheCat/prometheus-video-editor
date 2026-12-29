@@ -362,12 +362,29 @@ public static class CollisionEngine
             group.ClipIds.RemoveAll(id => clipsToRemove.Any(clip => clip.Id == id));
         sequence.LinkGroups.RemoveAll(group => group.ClipIds.Count < 2);
 
-        foreach (var group in sequence.EditGroups.ToList())
+        var editedMembers = clipsToInspect.Select(clip => clip.Id).ToHashSet();
+        var nextEditGroupNumber = sequence.EditGroups.Select(group => group.Number).DefaultIfEmpty().Max();
+        foreach (var group in sequence.EditGroups.ToArray())
         {
-            group.ClipIds.RemoveAll(id => clipsToRemove.Any(c => c.Id == id));
-            foreach (var id in group.ClipIds.ToArray())
-                if (rightMap.TryGetValue(id, out var rightId)) group.ClipIds.Add(rightId);
+            if (!group.ClipIds.Any(editedMembers.Contains)) continue;
+            var original = group.ClipIds.ToHashSet();
+            var members = sequence.Clips.Where(clip => original.Contains(clip.Id)).ToArray();
+            var newRightIds = rightMap.Where(pair => original.Contains(pair.Key)).Select(pair => pair.Value);
+            if (members.Any(clip => clip.TimelineStart.Seconds < b - GapTolerance && clip.EndSeconds > a + GapTolerance))
+            {
+                // A member still spans the removal. Preserve the editorial group so ripple can report the obstruction.
+                group.ClipIds = members.Select(clip => clip.Id).Concat(newRightIds).ToList();
+                if (group.ClipIds.Count < 2) sequence.EditGroups.Remove(group);
+                continue;
+            }
+
+            var leftIds = members.Where(clip => clip.EndSeconds <= a + GapTolerance).Select(clip => clip.Id).ToList();
+            var rightIds = members.Where(clip => clip.TimelineStart.Seconds >= b - GapTolerance)
+                .Select(clip => clip.Id).Concat(newRightIds).ToList();
+            group.ClipIds = leftIds.Count > 1 ? leftIds : rightIds;
             if (group.ClipIds.Count < 2) sequence.EditGroups.Remove(group);
+            if (leftIds.Count > 1 && rightIds.Count > 1)
+                sequence.EditGroups.Add(new EditGroup { Number = ++nextEditGroupNumber, ClipIds = rightIds });
         }
 
         return true;
@@ -770,11 +787,13 @@ public static class CollisionEngine
             Math.Abs(g.EndSeconds - gapEnd) < tolerance);
         if (gap == null || gap.DurationSeconds <= tolerance) return false;
 
-        return CloseInterval(sequence, new HashSet<string> { trackId }, gap.EndSeconds, gap.DurationSeconds, allTracks: allTracks);
+        return CloseInterval(sequence, new HashSet<string> { trackId }, gap.EndSeconds, gap.DurationSeconds,
+            allTracks: allTracks, requireCaptionMovement: sequence.Tracks.Any(track => track.Id == trackId && track.Role == "subtitle"));
     }
 
     internal static bool CloseInterval(Sequence sequence, IReadOnlySet<string> trackIds, double end,
-        double duration, bool followCaptionsAfterEdit = false, IReadOnlySet<string>? ignoredIds = null, bool? allTracks = null)
+        double duration, bool followCaptionsAfterEdit = false, IReadOnlySet<string>? ignoredIds = null, bool? allTracks = null,
+        bool requireCaptionMovement = false)
     {
         const double tolerance = 0.0001;
         ignoredIds ??= new HashSet<string>();
@@ -783,6 +802,7 @@ public static class CollisionEngine
             c.TimelineStart.Seconds >= end - tolerance)
             .Select(c => c.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var followed = new HashSet<string>();
+        var requiredCaptionSources = new HashSet<string>();
         {
             var liveIds = sequence.Clips.Where(clip => !ignoredIds.Contains(clip.Id)).Select(clip => clip.Id).ToHashSet();
             foreach (var cue in sequence.Clips.Where(clip => clip.TranscriptId != null))
@@ -795,6 +815,8 @@ public static class CollisionEngine
                     continue;
                 }
                 if (!liveIds.Contains(source)) continue;
+                if (requireCaptionMovement && trackIds.Contains(cue.TrackId) && moving.Contains(cue.Id))
+                    requiredCaptionSources.Add(source);
                 if (followCaptionsAfterEdit)
                 {
                     followed.Add(cue.Id);
@@ -804,7 +826,7 @@ public static class CollisionEngine
                 else moving.Remove(cue.Id);
             }
         }
-        if (moving.Count == 0) return false;
+        if (moving.Count == 0 && requiredCaptionSources.Count == 0) return false;
 
         // Los vínculos y grupos de edición se desplazan juntos. Si un miembro
         // anterior al hueco impide hacerlo, no se modifica ninguna pista.
@@ -818,6 +840,9 @@ public static class CollisionEngine
                 foreach (var id in group)
                     if (!ignoredIds.Contains(id)) expanded |= moving.Add(id);
         } while (expanded);
+
+        if (requiredCaptionSources.Any(source => !moving.Contains(source)))
+            throw new InvalidOperationException("Cerrar este hueco separaría subtítulos de su audio vinculado.");
 
         var locked = sequence.Tracks.Where(t => t.Locked).Select(t => t.Id)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);

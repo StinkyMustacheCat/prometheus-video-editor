@@ -26,9 +26,7 @@ public class LayoutPersistenceService
         }
         else
         {
-            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var prometheusDir = Path.Combine(localAppData, "Prometheus");
-            LayoutFilePath = Path.Combine(prometheusDir, "layout-v1.json");
+            LayoutFilePath = Path.Combine(PortablePaths.DataDirectory, "layout-v1.json");
         }
     }
 

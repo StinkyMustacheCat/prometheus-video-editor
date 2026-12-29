@@ -46,7 +46,6 @@ public static class LinkShelfService
             foreach (var item in p.LinkShelf.Where(x => restore.Contains(x.Source))) item.PlacedAt = null;
             p.LinkShelf.AddRange(additions);
         }, "Añadir referencias a la bandeja");
-        foreach (var item in additions.Where(x => x.Kind == "web" && x.MetadataStatus == null)) _ = WebShelfMetadataService.ProbeAsync(controller, item.Id);
         var added = additions.Length + restore.Count;
         controller.ReportStatus(added > 0 ? $"Bandeja: {added} referencia(s) pendientes" : "No se encontraron enlaces o archivos nuevos");
         return added;
@@ -114,12 +113,6 @@ public static class LinkShelfService
         }
         var results = await Task.WhenAll(tasks);
         return results.Count(x => x != null);
-    }
-
-    public static void ProbeMissing(ProjectController controller)
-    {
-        foreach (var item in controller.CurrentProject.LinkShelf.Where(x => x.Kind == "web" && x.MetadataStatus == null))
-            _ = WebShelfMetadataService.ProbeAsync(controller, item.Id);
     }
 
     public static async Task<Asset?> PromoteAsync(ProjectController controller, string id, bool waitForDownload = true)

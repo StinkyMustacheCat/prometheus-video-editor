@@ -12,8 +12,7 @@ public sealed class CaptureUserSettings
     public string BackgroundColor { get; set; } = "#000000";
 
     private static string PathOnDisk => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "Prometheus", "capture-settings.json");
+        Prometheus.Common.Persistence.PortablePaths.DataDirectory, "capture-settings.json");
 
     public static CaptureUserSettings Load()
     {

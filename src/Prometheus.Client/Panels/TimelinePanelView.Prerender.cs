@@ -34,7 +34,7 @@ public partial class TimelinePanelView
     private void UpdatePrerenderStrip()
     {
         if (_controller == null) return;
-        PrerenderGrid.IsVisible = _controller.Prerender.Settings.Enabled;
+        PrerenderGrid.IsVisible = _controller.Prerender.Settings.Enabled && _controller.Prerender.Bars.Count > 0;
         PrerenderStrip.Update(_controller.Prerender.Bars);
     }
 
