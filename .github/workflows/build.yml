@@ -26,6 +26,14 @@ jobs:
           "PROMETHEUS_FFPROBE=$ffprobe" >> $env:GITHUB_ENV
       - name: Suite completa en Release
         run: dotnet test tests/Prometheus.UnitTests/Prometheus.UnitTests.csproj -c Release --no-build --logger trx --results-directory TestResults --blame-hang-timeout 60s
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Pruebas del runtime Python
+        run: |
+          python -m pip install "numpy==2.4.6"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -B -m unittest discover -v -s tests/Runtime
       - name: Resultados
         if: always()
         uses: actions/upload-artifact@v7.0.2

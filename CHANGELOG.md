@@ -1,12 +1,13 @@
 # Cambios
 
-## 4.1.0 — Candidato para auditoría
+## 4.1.0 — Prerelease
 
 - Raíz portable propia y arranque independiente de la carpeta de trabajo.
 - Guardado de enlaces sin consultas automáticas, cola de descargas y espera persistente para YouTube.
 - La descarga solicitada por MCP se completa antes de evaluar su colocación.
 - El corte por tramos separa los grupos de edición. Los huecos en subtítulos usan el rizo y protegen su vínculo con el audio.
 - La franja de preprocesado se oculta cuando no hay imagen. El modo automático prepara tramos pesados y Enter conserva el control manual.
+- La cola utiliza una sola descarga activa. Las pruebas de red de esta versión se realizaron contra un servidor controlado.
 
 ## 4.0.0 — Prometheus 4
 

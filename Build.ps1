@@ -28,6 +28,12 @@ try {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot "tools\$name") -Destination $Output -Force
     }
     if ($ToolsDirectory) {
+        $prerequisites = Join-Path $ToolsDirectory 'Prerequisitos'
+        if (Test-Path -LiteralPath (Join-Path $prerequisites 'vc_redist.x64.exe') -PathType Leaf) {
+            $target = Join-Path $Output 'Prerequisitos'
+            New-Item -ItemType Directory -Path $target -Force | Out-Null
+            Copy-Item -LiteralPath (Join-Path $prerequisites 'vc_redist.x64.exe') -Destination $target -Force
+        }
         $multimedia = Join-Path $ToolsDirectory 'ffmpeg'
         if (-not (Test-Path -LiteralPath $multimedia -PathType Container)) { $multimedia = Join-Path $ToolsDirectory 'Runtime\ffmpeg' }
         if (Test-Path -LiteralPath $multimedia -PathType Container) {

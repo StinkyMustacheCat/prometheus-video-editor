@@ -7,8 +7,8 @@
   "sdk": "10.0.404",
   "self_contained_runtime": "10.0.15",
   "asset_limit_bytes_exclusive": 2000000000,
-  "binary_release_receipt": "Pendiente de la nueva auditoría y de verificar los paquetes definitivos.",
-  "tested_hardware": "La validación física de 4.0.0 y de la beta O6 es histórica. Los resultados propios de 4.1.0 se documentan en su informe de auditoría.",
+  "binary_release_receipt": "La publicación requiere CI verde sobre la revisión integrada y la verificación de los entregables finales.",
+  "tested_hardware": "Validación local 4.1.0: AMD Ryzen 9 3900, NVIDIA GeForce RTX 3060, Windows 11 Pro x64, compilación 26300. No identifica el hardware usado por el auditor externo.",
   "hardware_pending_for_stable": [
     "Radeon 610M / Ryzen 3 7320U: prueba física del binario final 4.1.0",
     "Ryzen 5300U: prueba física del binario final 4.1.0",
