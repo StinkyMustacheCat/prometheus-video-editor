@@ -4,6 +4,7 @@
 
 La campaña de la versión precursora 4.0.0-rc.1 aprobó 703/703 pruebas .NET en dos configuraciones, 5/5 Python y verificación física del portable NVIDIA. Los resultados de la compilación final 4.0.0 se incluyen en el informe entregado.
 
+En 4.1, CI ejecuta .NET y Python en trabajos independientes y conserva sus resultados aunque falle el otro trabajo. La exportación y la búsqueda exacta mantienen el compositor D3D11; si el dispositivo no expone las interfaces de procesamiento de vídeo D3D11, la lectura exacta usa el decodificador FFmpeg por software. La prueba de fotogramas y transiciones ejercita la ruta disponible y conserva la ruta de hardware en equipos que la admiten.
 
 ## Prometheus 3.23.6
 

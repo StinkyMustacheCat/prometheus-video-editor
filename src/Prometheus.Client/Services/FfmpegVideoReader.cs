@@ -333,7 +333,8 @@ internal sealed class FfmpegVideoReader : IDisposable
     {
         // FFmpeg is launched directly and owns the redirected pipe.
         try { if (!process.HasExited) process.Kill(); }
-        catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+        catch (InvalidOperationException) when (process.HasExited) { }
+        catch (Win32Exception) when (process.HasExited) { }
     }
 
     private void Stop()
@@ -341,12 +342,14 @@ internal sealed class FfmpegVideoReader : IDisposable
         if (_process != null)
         {
             // On Windows Kill can return before FFmpeg closes its source and pipes.
-            // Wait briefly so retries and disposal do not leave overlapping readers.
+            // Wait for FFmpeg to close its source and pipes before retrying or disposing.
             var process = _process;
             _process = null;
-            Kill(process);
-            try { process.WaitForExit(1000); }
-            catch (Exception error) when (error is InvalidOperationException or Win32Exception) { }
+            try
+            {
+                Kill(process);
+                process.WaitForExit();
+            }
             finally { process.Dispose(); }
         }
         _framePipe?.Dispose();

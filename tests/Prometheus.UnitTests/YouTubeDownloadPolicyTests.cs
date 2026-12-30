@@ -188,13 +188,15 @@ public class YouTubeDownloadPolicyTests
             () => Task.FromException<bool>(new WebDownloadFailure(WebFailureKind.Verification)), CancellationToken.None));
         var called = false;
         var blocked = false;
+        var waitingForVerification = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var pending = gate.RunAsync(() => { called = true; return Task.FromResult(true); }, CancellationToken.None,
-            verificationWait: () => blocked = true);
+            verificationWait: () => { blocked = true; waitingForVerification.SetResult(); });
+        await waitingForVerification.Task;
         Assert.True(blocked);
         Assert.False(called);
         Assert.False(pending.IsCompleted);
         gate.ResumeAfterVerification();
-        Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(2)));
+        Assert.True(await pending);
     }
 
     [Fact]

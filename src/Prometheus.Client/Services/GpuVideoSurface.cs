@@ -506,6 +506,11 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
                 _nativeReaderFallback = nativeReaderFallbackHint;
                 OpenSoftware(path, videoMetadata!.Value, previewLongEdge);
             }
+            else if (exactDecode && !SupportsExactGpuDecode(_device, _context))
+            {
+                _nativeReaderFallback = "D3D11 video processing interfaces unavailable";
+                OpenSoftware(path, videoMetadata!.Value, previewLongEdge);
+            }
             else
             {
                 try
@@ -612,6 +617,21 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             throw;
         }
         finally { pixels?.Dispose(); }
+    }
+
+    private static bool SupportsExactGpuDecode(ID3D11Device device, ID3D11DeviceContext context)
+    {
+        try
+        {
+            using var videoDevice = device.QueryInterface<ID3D11VideoDevice>();
+            using var videoContext = context.QueryInterface<ID3D11VideoContext>();
+            using var videoContext1 = context.QueryInterface<ID3D11VideoContext1>();
+            return true;
+        }
+        catch (SharpGen.Runtime.SharpGenException error) when (error.HResult == unchecked((int)0x80004002))
+        {
+            return false;
+        }
     }
 
     private void OpenExact(string path, VideoMetadata metadata)

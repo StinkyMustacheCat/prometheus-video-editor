@@ -41,14 +41,16 @@ public sealed class WebHttpAdmissionTests
     [Fact]
     public async Task ForbiddenStopsAndCancellationReachesTheTransport()
     {
-        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transportEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transportCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var handler = new Fixture(async (request, token) =>
         {
             if (request.RequestUri!.AbsolutePath == "/forbidden")
                 return new HttpResponseMessage(HttpStatusCode.Forbidden);
-            pending.SetResult();
-            await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            throw new InvalidOperationException();
+            using var registration = token.Register(() => transportCancelled.TrySetResult());
+            transportEntered.SetResult();
+            await transportCancelled.Task;
+            throw new OperationCanceledException(token);
         });
         using var http = new HttpClient(handler);
         var admission = new WebHttpAdmission();
@@ -59,9 +61,10 @@ public sealed class WebHttpAdmissionTests
 
         using var cancellation = new CancellationTokenSource();
         var download = admission.GetAsync(http, new Uri("https://source.invalid/cancel"), cancellation.Token);
-        await pending.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await transportEntered.Task;
         cancellation.Cancel();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(TimeSpan.FromSeconds(5)));
+        await transportCancelled.Task;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download);
         Assert.Equal(2, handler.Calls);
     }
 

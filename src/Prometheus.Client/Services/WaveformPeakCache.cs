@@ -87,7 +87,11 @@ public static class WaveformPeakCache
     private static readonly Dictionary<string, WaveformFailure> Failed = new();
     private static long _memoryBytes;
 
-    public static Task<WaveformPeakData?> Request(string path, int streamOrdinal, int sampleRate)
+    public static Task<WaveformPeakData?> Request(string path, int streamOrdinal, int sampleRate) =>
+        Request(path, streamOrdinal, sampleRate, static () => Environment.TickCount64);
+
+    internal static Task<WaveformPeakData?> Request(string path, int streamOrdinal, int sampleRate,
+        Func<long> clock)
     {
         var key = SourceKey(path, streamOrdinal, sampleRate);
         if (key == null) return Task.FromResult<WaveformPeakData?>(null);
@@ -101,7 +105,7 @@ public static class WaveformPeakCache
                 return Task.FromResult<WaveformPeakData?>(cached.Data);
             }
             if (Pending.TryGetValue(key, out var task)) return task;
-            if (Failed.TryGetValue(key, out var failed) && failed.Remaining(Environment.TickCount64) > 0)
+            if (Failed.TryGetValue(key, out var failed) && failed.Remaining(clock()) > 0)
                 return Task.FromResult<WaveformPeakData?>(null);
             var completion = new TaskCompletionSource<WaveformPeakData?>(TaskCreationOptions.RunContinuationsAsynchronously);
             task = completion.Task;
@@ -115,7 +119,7 @@ public static class WaveformPeakCache
                 {
                     if (data is null)
                     {
-                        Failed[key] = WaveformFailure.Next(Failed.TryGetValue(key, out var prior) ? prior : null, Environment.TickCount64);
+                        Failed[key] = WaveformFailure.Next(Failed.TryGetValue(key, out var prior) ? prior : null, clock());
                         if (Failed.Count > 1024) Failed.Remove(Failed.MinBy(pair => pair.Value.RetryAt).Key);
                     }
                     else { Failed.Remove(key); StoreInMemory(key, data); }

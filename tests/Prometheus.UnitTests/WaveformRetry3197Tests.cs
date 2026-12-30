@@ -71,20 +71,22 @@ public class WaveformRetry3197Tests
     public async Task SourceRecoversWithoutChangingItsIdentityOrRestartingTheSession()
     {
         var path=Path.Combine(Path.GetTempPath(),"waveform-retry-"+Guid.NewGuid()+".wav");
+        long clock=100;
+        long Now()=>clock;
         try
         {
             using(var writer=new BinaryWriter(File.Create(path)))
             {writer.Write("RIFF"u8);writer.Write(36+4800*8);writer.Write("WAVEfmt "u8);writer.Write(16);writer.Write((short)3);writer.Write((short)2);
              writer.Write(48000);writer.Write(48000*8);writer.Write((short)8);writer.Write((short)32);writer.Write("data"u8);writer.Write(4800*8);
              for(var i=0;i<4800;i++){writer.Write(i==528?1.4f:0f);writer.Write(i==576?-.7f:0f);}}
-            var valid=File.ReadAllBytes(path);var broken=valid.ToArray();Array.Fill(broken,(byte)0,0,12);
+            var valid=File.ReadAllBytes(path);var broken=Enumerable.Repeat((byte)0xA5,valid.Length).ToArray();
             File.WriteAllBytes(path,broken);var stamp=File.GetLastWriteTimeUtc(path);var key=WaveformPeakCache.SourceKey(path,0,48000)!;
-            Assert.Null(await WaveformPeakCache.Request(path,0,48000));
+            Assert.Null(await WaveformPeakCache.Request(path,0,48000,Now));
             File.WriteAllBytes(path,valid);File.SetLastWriteTimeUtc(path,stamp);
             Assert.Equal(key,WaveformPeakCache.SourceKey(path,0,48000));
-            Assert.Null(await WaveformPeakCache.Request(path,0,48000));
-            await Task.Delay(WaveformPeakCache.RetryDelay(key)+TimeSpan.FromMilliseconds(75));
-            var tasks=Enumerable.Range(0,20).Select(_=>WaveformPeakCache.Request(path,0,48000)).ToArray();var values=await Task.WhenAll(tasks);
+            Assert.Null(await WaveformPeakCache.Request(path,0,48000,Now));
+            clock+=2000;
+            var tasks=Enumerable.Range(0,20).Select(_=>WaveformPeakCache.Request(path,0,48000,Now)).ToArray();var values=await Task.WhenAll(tasks);
             var data=values[0];Assert.NotNull(data);Assert.All(values,value=>Assert.Same(data,value));
             Assert.True(data!.TryGetRange(.011,.012,out var peak));Assert.InRange(peak.LeftMaximum,1.39f,1.41f);
             Assert.Equal(TimeSpan.Zero,WaveformPeakCache.RetryDelay(key));Assert.Same(data,await WaveformPeakCache.Request(path,0,48000));
