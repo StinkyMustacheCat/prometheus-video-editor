@@ -1220,7 +1220,7 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             "stream=codec_name,width,height,pix_fmt,alpha_mode,avg_frame_rate,r_frame_rate,color_space,color_transfer,color_primaries:stream_side_data=rotation:stream_tags=rotate,alpha_mode:format=format_name",
             "-of", "json", path })
             process.StartInfo.ArgumentList.Add(arg);
-        var result = ExternalProcess.RunAsync(process.StartInfo, TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        var result = ExternalProcess.RunAsync(process.StartInfo, TimeSpan.FromSeconds(30)).GetAwaiter().GetResult();
         if (result.ExitCode != 0)
             throw new InvalidOperationException("No se pudo leer la orientación del vídeo. " + result.Error.Trim());
         var output = result.Output;
