@@ -1,7 +1,7 @@
 """Package a reviewed release. Standard-library Python 3.11+; no upload operation.
 All binary ZIPs extract into the same versioned directory. Sources are separate.
 """
-import argparse,datetime,hashlib,json,pathlib,zipfile,concurrent.futures
+import argparse,datetime,hashlib,json,pathlib,shutil,zipfile,concurrent.futures
 
 def sha(path):
     with path.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
@@ -59,6 +59,7 @@ def main():
         directory=root/folder
         entries=source_files(directory) if folder=='GitHub' else files(directory)
         mapped=[(f,('Prometheus-'+args.version+'-Source/'+f.relative_to(directory).as_posix()) if folder=='GitHub' else ('Prometheus-'+args.version+'-Source/Dependencies/'+f.relative_to(directory).as_posix()) if folder=='Dependencies' else (folder+'/'+f.relative_to(directory).as_posix())) for f in entries]
+        if not mapped:continue
         if folder == 'ThirdPartySources':
             chunks=[];chunk=[];total=0
             for item in mapped:
@@ -69,7 +70,17 @@ def main():
             if chunk:chunks.append(chunk)
             for index,chunk in enumerate(chunks,1):archive(assets/(prefix+f'-{label}-{index:02d}.zip'),chunk)
         else:archive(assets/(prefix+'-'+label+'.zip'),mapped)
-    all_assets=sorted(assets.glob(prefix+'-*.zip'))
+    external=root/'ExternalAssets';external_assets=[]
+    if external.exists():
+        for source in sorted(external.iterdir()):
+            if not source.is_file():raise ValueError('ExternalAssets must contain files only: '+str(source))
+            if source.stat().st_size>=1_950_000_000:raise RuntimeError('External asset exceeds release asset limit: '+str(source))
+            target=assets/source.name
+            if target.exists():
+                if sha(target)!=sha(source):raise ValueError('External asset name collision: '+source.name)
+            else:shutil.copy2(source,target)
+            external_assets.append(target)
+    all_assets=sorted([*assets.glob(prefix+'-*.zip'),*external_assets])
     (assets/'SHA256SUMS.txt').write_text('\n'.join(sha(p)+'  '+p.name for p in all_assets)+'\n',encoding='ascii')
     (assets/'release-readiness.json').write_text(json.dumps(ready,ensure_ascii=False,indent=2),encoding='utf-8')
     print('COMPLETE',len(all_assets),'archives',flush=True)
