@@ -1,7 +1,7 @@
 """Non-destructive package checks. Does not open the main editor or user projects.
 Usage: python Verify-Portable.py PORTABLE_DIRECTORY [--gpu] [--ai] [--runtime VERSION]
 """
-import argparse,hashlib,json,os,pathlib,subprocess,tempfile
+import argparse,concurrent.futures,hashlib,json,os,pathlib,subprocess,tempfile
 
 def main():
     p=argparse.ArgumentParser()
@@ -23,10 +23,15 @@ def main():
     if args.manifest:
         manifest = json.loads((root/'FILES-SHA256.json').read_text(encoding='utf-8'))
         assert root.name == 'Prometheus-' + manifest['version'], manifest['version']
-        for entry in manifest['files']:
-            file = (root/entry['path']).resolve()
-            assert file.is_relative_to(root) and file.stat().st_size == entry['bytes'], entry['path']
-            assert sha(file) == entry['sha256'], entry['path']
+        def check(entry):
+            relative = pathlib.PurePosixPath(entry['path'])
+            assert not relative.is_absolute() and '..' not in relative.parts and ':' not in str(relative), relative
+            file = root/relative
+            assert file.stat().st_size == entry['bytes'] and sha(file) == entry['sha256'], relative
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            for index, _ in enumerate(pool.map(check, manifest['files']), 1):
+                if index % 5000 == 0:
+                    print(f'Verified {index}/{len(manifest["files"])} extracted files', flush=True)
         print(f"PASS SHA-256 of {len(manifest['files'])} extracted files", flush=True)
     checksums = dict((filename, checksum) for checksum, filename in
                      (line.split(maxsplit=1) for line in (root/'licenses/node/24.22.1/SHASUMS256.txt').read_text().splitlines() if line.strip()))

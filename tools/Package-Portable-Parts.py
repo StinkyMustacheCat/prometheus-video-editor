@@ -31,26 +31,32 @@ def package(portable, staging, publish):
     publish.mkdir(parents=True, exist_ok=True)
     root = extended(portable)
     files = []
-    for file in sorted(root.rglob('*')):
-        if file.is_symlink():
-            raise ValueError(f'Enlace inesperado en el portable: {file.name}')
-        if not file.is_file() or file == root / 'FILES-SHA256.json':
-            continue
-        relative = file.relative_to(root)
-        if file.suffix == '.pyc' or '__pycache__' in relative.parts:
-            continue
-        with file.open('rb') as stream:
-            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-        files.append({'path': relative.as_posix(), 'bytes': file.stat().st_size, 'sha256': digest})
-    manifest = {'version': version, 'files': files}
-    (root / 'FILES-SHA256.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    names = [entry['path'] for entry in files] + ['FILES-SHA256.json']
-    print(f'Comprimiendo {len(names)} archivos', flush=True)
+    paths = [file for file in sorted(root.rglob('*')) if not file.is_dir()]
+    print(f'Comprimiendo y verificando {len(paths)} entradas', flush=True)
     with zipfile.ZipFile(archive, 'x', compression=zipfile.ZIP_DEFLATED, compresslevel=3, allowZip64=True) as output:
-        for index, name in enumerate(names, 1):
-            output.write(root / name, f'{portable.name}/{name}')
-            if index % 10000 == 0:
-                print(f'{index}/{len(names)} archivos', flush=True)
+        for index, file in enumerate(paths, 1):
+            if file.is_symlink():
+                raise ValueError(f'Enlace inesperado en el portable: {file.name}')
+            if file == root / 'FILES-SHA256.json':
+                continue
+            relative = file.relative_to(root)
+            if file.suffix == '.pyc' or '__pycache__' in relative.parts:
+                continue
+            name = relative.as_posix()
+            digest = hashlib.sha256()
+            length = 0
+            # Fingerprint the exact bytes written to the archive, using a single disk pass.
+            with file.open('rb') as original, output.open(f'{portable.name}/{name}', 'w', force_zip64=True) as member:
+                while data := original.read(BUFFER_SIZE):
+                    digest.update(data)
+                    length += len(data)
+                    member.write(data)
+            files.append({'path': name, 'bytes': length, 'sha256': digest.hexdigest()})
+            if index % 5000 == 0:
+                print(f'{index}/{len(paths)} entradas', flush=True)
+        manifest = json.dumps({'version': version, 'files': files}, indent=2) + '\n'
+        output.writestr(f'{portable.name}/FILES-SHA256.json', manifest)
+        (root / 'FILES-SHA256.json').write_text(manifest, encoding='utf-8')
     print(f'ZIP único: {archive.stat().st_size} bytes', flush=True)
     archive_hash = hashlib.sha256()
     parts = []
