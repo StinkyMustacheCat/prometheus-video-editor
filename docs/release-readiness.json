@@ -1,13 +1,13 @@
 {
   "version": "4.1.0",
   "release_track": "prerelease",
-  "source_repository_prepared": false,
-  "public_binary_release_ready": false,
+  "source_repository_prepared": true,
+  "public_binary_release_ready": true,
   "target": "Windows x64",
   "sdk": "10.0.404",
   "self_contained_runtime": "10.0.15",
   "asset_limit_bytes_exclusive": 2000000000,
-  "binary_release_receipt": "La publicación requiere CI verde sobre la revisión integrada y la verificación de los entregables finales.",
+  "binary_release_receipt": "CI de GitHub Actions 52843804274 verde para el código 83a2bf83f2c7dacbb2e30428569c2d214d1fefa1; portable reconstruido con SDK 10.0.404 y runtime .NET 10.0.15, verificado con manifiesto SHA-256 de 51.190 archivos y diagnóstico de arranque. Mantener el canal prerelease y verificar las sumas de los assets finales antes de publicarlos.",
   "tested_hardware": "Validación local 4.1.0: AMD Ryzen 9 3900, NVIDIA GeForce RTX 3060, Windows 11 Pro x64, compilación 26300. No identifica el hardware usado por el auditor externo.",
   "hardware_pending_for_stable": [
     "Radeon 610M / Ryzen 3 7320U: prueba física del binario final 4.1.0",
