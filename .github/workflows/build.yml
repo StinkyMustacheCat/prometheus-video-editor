@@ -14,8 +14,18 @@ jobs:
         run: dotnet restore Prometheus.V2.sln --locked-mode -p:Configuration=Release
       - name: Compilar
         run: dotnet build Prometheus.V2.sln -c Release --no-restore
-      - name: Pruebas de lógica sin runtime multimedia ni IA
-        run: ./Test.ps1 -Filter 'FullyQualifiedName~Prometheus.UnitTests.RationalTests.|FullyQualifiedName~Prometheus.UnitTests.TimelineTimecodeTests.|FullyQualifiedName~Prometheus.UnitTests.TimelineTests.|FullyQualifiedName~Prometheus.UnitTests.TimelineLinkedEditingTests.|FullyQualifiedName~Prometheus.UnitTests.TimelineGestureIntegrityTests.|FullyQualifiedName~Prometheus.UnitTests.RollEditSafetyTests.|FullyQualifiedName~Prometheus.UnitTests.TrackDeletionTests.|FullyQualifiedName~Prometheus.UnitTests.SequenceTransferTests.|FullyQualifiedName~Prometheus.UnitTests.SequenceOperationsTests.|FullyQualifiedName~Prometheus.UnitTests.AssetRemovalTests.|FullyQualifiedName~Prometheus.UnitTests.EditGroupTests.|FullyQualifiedName~Prometheus.UnitTests.MediaFolderTests.|FullyQualifiedName~Prometheus.UnitTests.MediaPoolOperationsTests.|FullyQualifiedName~Prometheus.UnitTests.FitClipSpeedTests.|FullyQualifiedName~Prometheus.UnitTests.LayoutTreeTests.|FullyQualifiedName~Prometheus.UnitTests.DockingLogicTests.|FullyQualifiedName~Prometheus.UnitTests.ProjectHistoryTests.|FullyQualifiedName~Prometheus.UnitTests.ProjectClipLookupTests.|FullyQualifiedName~Prometheus.UnitTests.MediaLabelPaletteTests.|FullyQualifiedName~Prometheus.UnitTests.MarkerTests.|FullyQualifiedName~Prometheus.UnitTests.PlaceholderTests.|FullyQualifiedName~Prometheus.UnitTests.PersistenceTests.|FullyQualifiedName~Prometheus.UnitTests.KeyframeAnimationTests.|FullyQualifiedName~Prometheus.UnitTests.InspectorModelTests.'
+      - name: Instalar FFmpeg para las pruebas
+        run: |
+          choco install ffmpeg --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $ffmpeg = Join-Path $env:ChocolateyInstall 'bin\ffmpeg.exe'
+          $ffprobe = Join-Path $env:ChocolateyInstall 'bin\ffprobe.exe'
+          & $ffmpeg -version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "PROMETHEUS_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
+          "PROMETHEUS_FFPROBE=$ffprobe" >> $env:GITHUB_ENV
+      - name: Suite completa en Release
+        run: dotnet test tests/Prometheus.UnitTests/Prometheus.UnitTests.csproj -c Release --no-build --logger trx --results-directory TestResults --blame-hang-timeout 60s
       - name: Resultados
         if: always()
         uses: actions/upload-artifact@v7.0.2

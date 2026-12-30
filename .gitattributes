@@ -5,3 +5,4 @@ licenses/python/** -text -whitespace
 licenses/yt-dlp/2026.11.23/native/* -text -whitespace
 tools/Installer/Licenses/** -text -whitespace
 tools/Installer/LICENSE -text -whitespace
+licenses/node/24.22.1/LICENSE -text -whitespace

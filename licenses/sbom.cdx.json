@@ -6,7 +6,7 @@
     "component": {
       "type": "application",
       "name": "Prometheus",
-      "version": "4.0.0",
+      "version": "4.1.0",
       "licenses": [
         {
           "license": {
@@ -30487,6 +30487,50 @@
           "license": {
             "name": "PSF-2.0"
           }
+        }
+      ]
+    },
+    {
+      "type": "application",
+      "bom-ref": "pkg:generic/nodejs@24.22.1",
+      "name": "Node.js",
+      "version": "24.22.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT",
+            "url": "https://github.com/nodejs/node/blob/v24.22.1/LICENSE"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "website",
+          "url": "https://nodejs.org/"
+        },
+        {
+          "type": "distribution",
+          "url": "https://nodejs.org/dist/v24.22.1/win-x64/node.exe"
+        },
+        {
+          "type": "source-distribution",
+          "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1.tar.xz"
+        }
+      ],
+      "properties": [
+        {
+          "name": "prometheus:third-party-notices",
+          "value": "licenses/node/24.22.1/LICENSE"
+        },
+        {
+          "name": "prometheus:source-sha256",
+          "value": "4f5379796280cdaeb0c2f358fd04b6a16cc4fb7dfa83b5a8c91a9d963b435231"
         }
       ]
     }

@@ -31,7 +31,9 @@ public static class WebMediaService
         States[assetId] = new ImportState(stage, message, percent);
         Dispatcher.UIThread.Post(() => StateChanged?.Invoke(assetId));
     }
-    private static readonly HttpClient Client = new() { Timeout = TimeSpan.FromMinutes(10) };
+    private static readonly HttpClient Client = new(new HttpClientHandler { MaxAutomaticRedirections = 10 })
+        { Timeout = TimeSpan.FromMinutes(10) };
+    private static readonly WebHttpAdmission HttpAdmission = new();
     private static readonly ConcurrentDictionary<string, CancellationTokenSource> Running = new();
     private static readonly string[] DirectExtensions = { ".mp4", ".webm", ".mov", ".mp3", ".m4a", ".wav", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".avif" };
 
@@ -375,16 +377,23 @@ public static class WebMediaService
                 ? "Medio listo · archivo original (el enlace directo no ofrece variantes)"
                 : "Medio listo · " + WebDownloadSettings.QualityLabel(requestedQuality));
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             SetState(assetId, "cancelled", "Descarga cancelada"); controller.ReportStatus("Descarga cancelada");
         }
         catch (Exception ex)
         {
-            var message = ex is HttpRequestException { StatusCode: { } status }
-                ? $"HTTP {(int)status}: el servidor no permite acceder al medio"
-                : ex is InvalidDataException ? "El enlace no entregó un medio válido: " + ex.Message
-                : "No se pudo resolver el enlace: " + ex.Message;
+            var message = ex switch
+            {
+                WebDownloadFailure failure => failure.Message,
+                TimeoutException or OperationCanceledException => "La descarga superó el tiempo de espera.",
+                HttpRequestException { StatusCode: { } status } => $"HTTP {(int)status}: el servidor no entregó el medio.",
+                HttpRequestException => "No se pudo conectar al servidor.",
+                InvalidDataException => "El enlace no entregó un medio válido.",
+                FileNotFoundException missing when !string.IsNullOrEmpty(missing.FileName) =>
+                    $"Falta una dependencia o un archivo requerido: {Path.GetFileName(missing.FileName)}.",
+                _ => "No se pudo preparar el medio. Comprueba el formato y los permisos del directorio de descargas."
+            };
             SetState(assetId, ex is ManagedWebDownload.SourceChangedException ? "source_changed" : "failed", message);
             if (controller.CurrentProject.Id == projectId && controller.CurrentProject.LinkShelf.Any(x =>
                     string.Equals(x.Source, uri.ToString(), StringComparison.OrdinalIgnoreCase)))
@@ -448,7 +457,7 @@ public static class WebMediaService
             SetState(assetId, "verifying", "Comprobando la descarga anterior…");
             if (!WebDownloadSettings.IsYouTube(uri) && DirectExtensions.Contains(Path.GetExtension(uri.AbsolutePath).ToLowerInvariant()))
             {
-                using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, source.Token);
+                using var response = await HttpAdmission.GetAsync(Client, uri, source.Token);
                 response.EnsureSuccessStatusCode();
                 await using var input = await response.Content.ReadAsStreamAsync(source.Token);
                 await ManagedWebDownload.VerifyLegacyAsync(input, response.Content.Headers.ContentLength, path, owner,
@@ -493,7 +502,10 @@ public static class WebMediaService
     private static void DeleteDownloadFile(string path)
     {
         try { File.Delete(path); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Prometheus no pudo eliminar un archivo temporal de descarga.");
+        }
     }
 
     private static string Role(WebDownloadQuality quality) => quality == WebDownloadQuality.Light ? "preview" : "final";
@@ -515,7 +527,7 @@ public static class WebMediaService
             using var headerTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             if (!knownDirect) headerTimeout.CancelAfter(TimeSpan.FromSeconds(8));
             if (!youtube)
-                response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, headerTimeout.Token);
+                response = await HttpAdmission.GetAsync(Client, uri, headerTimeout.Token);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && !knownDirect) { }
         catch (HttpRequestException) when (!knownDirect) { }
@@ -580,7 +592,11 @@ public static class WebMediaService
                         File.Move(partial, path, true);
                         return (path, "final");
                     }
-                    catch { if (File.Exists(partial)) File.Delete(partial); throw; }
+                    catch
+                    {
+                        DeleteDownloadFile(partial);
+                        throw;
+                    }
                 }
             }
         }

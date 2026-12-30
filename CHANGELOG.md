@@ -1,5 +1,13 @@
 # Cambios
 
+## 4.1.0 — Candidato para auditoría
+
+- Raíz portable propia y arranque independiente de la carpeta de trabajo.
+- Guardado de enlaces sin consultas automáticas, cola de descargas y espera persistente para YouTube.
+- La descarga solicitada por MCP se completa antes de evaluar su colocación.
+- El corte por tramos separa los grupos de edición. Los huecos en subtítulos usan el rizo y protegen su vínculo con el audio.
+- La franja de preprocesado se oculta cuando no hay imagen. El modo automático prepara tramos pesados y Enter conserva el control manual.
+
 ## 4.0.0 — Prometheus 4
 
 - Reproducción: se evita repetir búsquedas de MediaEngine mientras la anterior sigue pendiente. En el perfil NVIDIA, el lector de respaldo recupera las fuentes de alta frecuencia que dejan de entregar imágenes tras una búsqueda.

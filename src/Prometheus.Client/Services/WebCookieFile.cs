@@ -29,6 +29,9 @@ internal sealed class WebCookieFile : IDisposable
     public void Dispose()
     {
         try { File.Delete(PathOnDisk); }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Prometheus no pudo eliminar una copia temporal de cookies. Revisa los permisos de la carpeta de autenticación.");
+        }
     }
 }

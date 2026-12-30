@@ -23,6 +23,20 @@ sealed class Program
         }
         if (args is [RecoverableExport.WorkerFlag, var folder, var mode])
             return RecoverableExport.WorkerEntry(folder, mode == "overwrite");
+        if (args is ["--portable-diagnostics"])
+        {
+            Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new
+            {
+                portable = Prometheus.Common.Persistence.PortablePaths.PortableDirectory,
+                profile = Prometheus.Common.Persistence.PortablePaths.ProfileRoot,
+                pipe = Prometheus.Common.Persistence.PortablePaths.McpPipeName,
+                runtime = RuntimeDependencies.Describe(),
+                temp = System.IO.Path.GetTempPath(),
+                recovery = Environment.GetEnvironmentVariable("PROMETHEUS_RECOVERY_ROOT"),
+                webSettings = Environment.GetEnvironmentVariable("PROMETHEUS_WEB_SETTINGS")
+            }));
+            return 0;
+        }
         if (args is ["--graphics-diagnostics", var report])
             return GraphicsDiagnostics.Write(report);
         HardwareOptimizationProfile.Apply();

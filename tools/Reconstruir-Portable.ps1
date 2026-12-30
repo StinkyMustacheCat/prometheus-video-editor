@@ -1,12 +1,17 @@
-param([string]$Destino = (Join-Path $PSScriptRoot 'Prometheus-4-Extraido'))
+param([string]$Destino = (Join-Path $PSScriptRoot 'Prometheus-Extraido'))
 $ErrorActionPreference = 'Stop'
 $manifest = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'MANIFIESTO-PARTES.json') -Raw | ConvertFrom-Json
-if ($manifest.version -ne '4.0.0' -or $manifest.archive -ne 'Prometheus-4-Portable.zip' -or $manifest.portable_directory -ne 'Prometheus-4') {
-    throw 'Manifiesto incompatible con Prometheus 4.'
+$version = [string]$manifest.version
+if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Versión no válida.' }
+$expected = "Prometheus-$version"
+# Conservar la lectura de la entrega 4.0.0 publicada.
+if ($version -eq '4.0.0' -and $manifest.portable_directory -eq 'Prometheus-4') { $expected = 'Prometheus-4' }
+if ($manifest.archive -cne "$expected-Portable.zip" -or $manifest.portable_directory -cne $expected) {
+    throw 'El nombre del ZIP o de la carpeta no corresponde a la versión del manifiesto.'
 }
 $target = [IO.Path]::GetFullPath($Destino)
 if (Test-Path -LiteralPath $target) { throw "El destino ya existe: $target" }
-if ($manifest.parts.Count -lt 2) { throw 'El manifiesto debe describir todas las partes.' }
+if ($manifest.parts.Count -lt 1) { throw 'El manifiesto debe describir todas las partes.' }
 $size = [long]0
 $index = 0
 foreach ($part in $manifest.parts) {
@@ -36,5 +41,5 @@ if ((Get-FileHash -LiteralPath $archive).Hash -ne $manifest.archive_sha256) { th
 if ($LASTEXITCODE -ne 0) { throw 'Falló la extracción del ZIP.' }
 $portable = Join-Path $target $manifest.portable_directory
 if (!(Test-Path -LiteralPath (Join-Path $portable 'Prometheus.Client.exe'))) { throw 'Falta el ejecutable extraído.' }
-Write-Host "Prometheus 4 extraído en $portable"
+Write-Host "Prometheus $version extraído en $portable"
 Write-Host 'Ejecuta Abrir Prometheus 4.cmd dentro de esa carpeta.'

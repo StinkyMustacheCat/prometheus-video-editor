@@ -33,8 +33,8 @@ public static class PortablePaths
         get
         {
             var configured = Environment.GetEnvironmentVariable("PROMETHEUS_MCP_PIPE_NAME");
-            if (!string.IsNullOrWhiteSpace(configured)) return configured;
-            if (PortableDirectory is not { } portable) return "PrometheusV32-Mcp-" + Environment.UserName;
+            if (PortableDirectory is not { } portable)
+                return !string.IsNullOrWhiteSpace(configured) ? configured : "PrometheusV32-Mcp-" + Environment.UserName;
             var normalized = Path.GetFullPath(portable).ToUpperInvariant();
             var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)));
             return "Prometheus-4-" + hash[..24];
@@ -47,7 +47,15 @@ public static class PortablePaths
         Directory.CreateDirectory(root);
         Environment.SetEnvironmentVariable("PROMETHEUS_PROFILE_ROOT", root);
         if (PortableDirectory is { } portable)
+        {
             Environment.SetEnvironmentVariable("PROMETHEUS_RUNTIME_ROOT", Path.Combine(portable, "Runtime"));
+            // Keep hardware switches, but never let inherited paths select executable code or another profile.
+            foreach (var name in new[] { "PROMETHEUS_SAM2_ROOT", "PROMETHEUS_SAM2_PYTHON", "PROMETHEUS_SAM2_SCRIPT",
+                         "PROMETHEUS_SAM2_TRACK_SCRIPT", "PROMETHEUS_WHISPER_ROOT", "PROMETHEUS_WHISPER_PYTHON",
+                         "PROMETHEUS_WHISPER_SCRIPT", "PROMETHEUS_FFMPEG", "PROMETHEUS_FFPROBE", "PROMETHEUS_YTDLP",
+                         "PROMETHEUS_MCP_PIPE_NAME", "PYTHONHOME", "PYTHONPATH", "NODE_OPTIONS", "NODE_PATH" })
+                Environment.SetEnvironmentVariable(name, null);
+        }
 
         foreach (var item in new (string Name, string Folder)[]
         {

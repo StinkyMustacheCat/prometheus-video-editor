@@ -17,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="../Prometheus.Client/Services/GpuTextureSync.cs" Link="GpuTextureSync.cs" />
+    <Compile Include="../Prometheus.Common/Persistence/PortablePaths.cs" Link="PortablePaths.cs" />
   </ItemGroup>
 </Project>

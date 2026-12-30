@@ -1,21 +1,21 @@
 {
-  "version": "4.0.0",
+  "version": "4.1.0",
   "release_track": "prerelease",
-  "source_repository_prepared": true,
+  "source_repository_prepared": false,
   "public_binary_release_ready": false,
   "target": "Windows x64",
   "sdk": "10.0.404",
   "self_contained_runtime": "10.0.15",
-  "asset_limit_bytes_exclusive": 2147483648,
-  "binary_release_receipt": "Binarios de la revisión 5365804af7d3e9b3b11cf2c1af78cc55433a6908; parche de auditoría cc74355d4dab5ca66df3357dddbf43a4d1ed1179b767239e57f1e97e6b8b98b5. Prerelease autorizada para pruebas el 2026-12-19; no implica aprobación estable.",
-  "tested_hardware": "Ryzen 9 3900 / RTX 3060 12 GiB / 32 GiB, Windows x64: portable 4.0.0 reconstruido y probado. Ryzen 3 7320U / Radeon 610M / 8 GiB: prueba de beta O6 previa; distinta compilación.",
+  "asset_limit_bytes_exclusive": 2000000000,
+  "binary_release_receipt": "Pendiente de la nueva auditoría y de verificar los paquetes definitivos.",
+  "tested_hardware": "La validación física de 4.0.0 y de la beta O6 es histórica. Los resultados propios de 4.1.0 se documentan en su informe de auditoría.",
   "hardware_pending_for_stable": [
-    "Radeon 610M / Ryzen 3 7320U: prueba física del binario final 4.0.0",
-    "Ryzen 5300U: prueba física del binario final 4.0.0",
-    "GPU híbrida: prueba física del binario final 4.0.0"
+    "Radeon 610M / Ryzen 3 7320U: prueba física del binario final 4.1.0",
+    "Ryzen 5300U: prueba física del binario final 4.1.0",
+    "GPU híbrida: prueba física del binario final 4.1.0"
   ],
   "distribution_requirements": [
-    "Mantener Prometheus 4.0.0 como prerelease mientras las pruebas de hardware para una versión estable sigan pendientes.",
+    "Mantener Prometheus 4.1.0 como prerelease mientras las pruebas de hardware para una versión estable sigan pendientes.",
     "Completar las pruebas físicas pendientes sobre el binario final antes de declarar una versión estable.",
     "Actualizar este archivo con evidencia nueva antes de cambiar public_binary_release_ready a true."
   ]

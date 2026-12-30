@@ -2,7 +2,7 @@
 
 Editor de vídeo no lineal para Windows, con cliente Avalonia, composición Direct3D 11, gráficos MGT en vivo y automatización local mediante MCP.
 
-El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. La versión del programa es 4.0.0.
+El nombre histórico `Prometheus.V2.sln` se conserva para compilar las fuentes. La versión de esta fuente es 4.1.0. El estado del candidato se registra en `docs/release-readiness.json`.
 
 ## Funciones
 

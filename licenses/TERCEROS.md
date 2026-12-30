@@ -1,4 +1,4 @@
-# Componentes de terceros de Prometheus 4 (4.0.0)
+# Componentes de terceros de Prometheus 4 (4.1.0)
 
 Prometheus usa GPL-3.0-or-later. Cada dependencia conserva sus condiciones, titulares y avisos originales; la licencia del editor no sustituye las de los componentes.
 
@@ -11,6 +11,7 @@ Prometheus usa GPL-3.0-or-later. Cada dependencia conserva sus condiciones, titu
 | Inter | OFL-1.1, `vendors/Inter-OFL.txt` |
 | .NET 10.0.15 autónomo | MIT y avisos originales, en `dotnet/microsoft.netcore.app.runtime.win-x64/10.0.15/` |
 | Visual C++ Redistributable x64 | Condiciones propias de Microsoft; instalador original firmado en `Prerequisitos/` y avisos en `vendors/` |
+| Node.js 24.22.1 | MIT del proyecto y avisos íntegros de componentes en `node/24.22.1/`; ejecutable y fuentes verificados con el manifiesto oficial |
 | FFmpeg / ffprobe `9.1-prometheus-3.19.9`, Rubber Band 4.0.0 | GPLv3 o posterior; fuentes, recetas y verificación de la base conservadas |
 | yt-dlp 2026.11.23 | Fuente Unlicense; ejecutable combinado GPLv3 o posterior y avisos adicionales |
 | Python 3.11 | PSF y avisos de sus bibliotecas, en `python/` |

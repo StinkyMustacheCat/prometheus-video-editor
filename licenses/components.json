@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "release": "4.0.0",
+  "release": "4.1.0",
   "components": [
     {
       "ecosystem": "NuGet",
@@ -5920,6 +5920,32 @@
         }
       ],
       "role": "self-contained-runtime / SDK implicit download"
+    },
+    {
+      "ecosystem": "upstream",
+      "id": "Node.js",
+      "version": "24.22.1",
+      "license": "MIT",
+      "license_type": "expression",
+      "project_url": "https://nodejs.org/",
+      "license_url": "https://github.com/nodejs/node/blob/v24.22.1/LICENSE",
+      "role": "JavaScript runtime for yt-dlp; combined executable includes third-party notices",
+      "artifact": {
+        "file": "Runtime/node/node.exe",
+        "sha256": "d702daa815eabbff763c7d3808e235cf031cf2ca70211b56847bc72f51e240e5",
+        "source_url": "https://nodejs.org/dist/v24.22.1/win-x64/node.exe"
+      },
+      "notices": [
+        {
+          "file": "licenses/node/24.22.1/LICENSE",
+          "sha256": "ed34dd8e3f0a78dbaf00d0444ce8e285b015b765379c2e17880455f70370f8e9"
+        }
+      ],
+      "source": {
+        "file": "Node-v24.22.1-Fuentes.tar.xz",
+        "sha256": "4f5379796280cdaeb0c2f358fd04b6a16cc4fb7dfa83b5a8c91a9d963b435231",
+        "url": "https://nodejs.org/dist/v24.22.1/node-v24.22.1.tar.xz"
+      }
     }
   ],
   "native_inventory": "native-components.json",

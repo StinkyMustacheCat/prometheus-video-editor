@@ -19,10 +19,17 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('staging',type=pathlib.Path);p.add_argument('--version');p.add_argument('--review-only',action='store_true');args=p.parse_args()
     root=args.staging.resolve();ready=json.loads((root/'release-readiness.json').read_text(encoding='utf-8'))
     args.version=args.version or ready['version']
+    if args.version != ready['version']:
+        raise ValueError('La versión solicitada debe coincidir con release-readiness.json.')
     if not ready.get('public_binary_release_ready') and not args.review_only:
         raise RuntimeError('Binary publication is pending. Read release-readiness.json; use --review-only for local review packages.')
     assets=root/'Release-assets';assets.mkdir(exist_ok=True)
     portable=root/'Portable'/('Prometheus-'+args.version)
+    if (portable/'Perfil').exists():
+        raise ValueError('Empaqueta una distribución limpia, sin Perfil.')
+    deps=json.loads((portable/'Prometheus.Client.deps.json').read_text(encoding='utf-8'))
+    if f'Prometheus.Client/{args.version}' not in deps['libraries']:
+        raise ValueError('El ejecutable del portable y los metadatos no corresponden a la misma versión.')
     def fingerprint(p):return {'path':p.relative_to(portable).as_posix(),'bytes':p.stat().st_size,'sha256':sha(p)}
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         fingerprints=list(pool.map(fingerprint,[p for p in files(portable) if p.name!='FILES-SHA256.json']))

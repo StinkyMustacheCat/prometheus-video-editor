@@ -27,3 +27,5 @@ Consulta el texto GPL incluido y las instrucciones de procedencia de [FFmpeg](ht
 ### Correspondencia comprobada en la auditoría
 
 Los ZIP conservan los nombres históricos para que sus huellas registradas y las referencias de procedencia sigan siendo identificables. Se verificaron CRC y SHA-256 de ambos ZIP, 747 referencias de medios de fuente del SBOM con sus hashes y la igualdad de los binarios de terceros con el manifiesto 3.24.0 de referencia. Los detalles y huellas por archivo están en CONTINUIDAD-FUENTES.json. Los 15 archivos runtime modificados pertenecen al propio proyecto.
+
+Node.js 24.22.1 se incorpora como ejecutable oficial independiente. Los avisos completos y las huellas de ejecutable y fuentes están en `licenses/node/24.22.1/`. El archivo `Node-v24.22.1-Fuentes.tar.xz` acompaña la nueva revisión; las fuentes históricas de los componentes previos mantienen su correspondencia original.

@@ -483,7 +483,8 @@ public sealed class GpuVideoSurface : IGpuFrameSource, IDisposable
             SourceFrameRate = videoMetadata?.Fps;
             if (still)
             {
-                using var codec = SKCodec.Create(path) ?? throw new InvalidOperationException("No se pudo abrir la imagen.");
+                using var imageStream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+                using var codec = SKCodec.Create(imageStream) ?? throw new InvalidOperationException("No se pudo abrir la imagen.");
                 using var decoded = SKBitmap.Decode(codec) ?? throw new InvalidOperationException("No se pudo decodificar la imagen.");
                 var origin = codec.EncodedOrigin;
                 var swapped = origin is SKEncodedOrigin.LeftTop or SKEncodedOrigin.RightTop or

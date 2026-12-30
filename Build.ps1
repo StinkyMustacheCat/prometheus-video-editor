@@ -24,7 +24,9 @@ try {
     foreach ($name in @('LICENSE','README.md','CHANGELOG.md','licenses','docs')) {
         Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $Output -Recurse -Force
     }
-    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'tools\Configure-Mcp.ps1') -Destination $Output -Force
+    foreach ($name in @('Configure-Mcp.ps1','Launch-Portable.ps1','Abrir Prometheus 4.cmd')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "tools\$name") -Destination $Output -Force
+    }
     if ($ToolsDirectory) {
         $multimedia = Join-Path $ToolsDirectory 'ffmpeg'
         if (-not (Test-Path -LiteralPath $multimedia -PathType Container)) { $multimedia = Join-Path $ToolsDirectory 'Runtime\ffmpeg' }
@@ -41,6 +43,9 @@ try {
     if ($RuntimeDirectory) {
         robocopy $RuntimeDirectory (Join-Path $Output 'Runtime') /E /XD __pycache__ .git /XF *.pyc /NFL /NDL /NJH /NJS /NP
         if ($LASTEXITCODE -ge 8) { throw 'No se copiaron los componentes de IA' }
+    }
+    if ($ToolsDirectory -and (-not (Test-Path -LiteralPath (Join-Path $Output 'Runtime\node\node.exe') -PathType Leaf))) {
+        throw 'Falta Runtime\node\node.exe. Indica el runtime fijado con -RuntimeDirectory.'
     }
     Copy-Item -Path (Join-Path $PSScriptRoot 'src\Prometheus.Client\Runtime\*.py') -Destination (Join-Path $Output 'Runtime') -Force
     Write-Host "CompilaciÃƒÂ³n preparada en $Output. Para redistribuir, comprueba docs/PUBLICACION.md y los paquetes de fuentes."

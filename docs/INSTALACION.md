@@ -1,6 +1,6 @@
 # Instalación y uso de Prometheus 4
 
-1. Descarga todas las partes numeradas `Prometheus-4-Portable.zip.001`, `.002` y sucesivas, junto con `Reconstruir-Portable.ps1` y el manifiesto de partes. Mantén los archivos en una misma carpeta.
+1. Descarga todas las partes numeradas `Prometheus-4.1.0-Portable.zip.001`, `.002` y sucesivas, junto con `Reconstruir-Portable.ps1` y el manifiesto de partes. Mantén los archivos en una misma carpeta.
 2. Ejecuta `Reconstruir-Portable.ps1` con PowerShell. El script comprueba el tamaño y SHA-256 de cada parte, reconstruye un ZIP único y verifica su huella. Extrae la carpeta `Prometheus-4`.
 3. Ejecuta `Abrir Prometheus 4.cmd` en la raíz extraída. La primera ejecución puede tardar mientras inicializa componentes locales. También puedes usar `Prometheus.Client.exe`.
 4. Si Windows requiere Visual C++ Redistributable x64, usa `Prerequisitos/vc_redist.x64.exe`, incluido con su firma original de Microsoft. La instalación de ese prerrequisito es opcional según el equipo.

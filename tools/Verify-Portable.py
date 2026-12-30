@@ -1,7 +1,7 @@
 """Non-destructive package checks. Does not open the main editor or user projects.
 Usage: python Verify-Portable.py PORTABLE_DIRECTORY [--gpu] [--ai] [--runtime VERSION]
 """
-import argparse,json,os,pathlib,subprocess,tempfile
+import argparse,hashlib,json,os,pathlib,subprocess,tempfile
 
 def main():
     p=argparse.ArgumentParser()
@@ -9,14 +9,65 @@ def main():
     p.add_argument('--gpu',action='store_true')
     p.add_argument('--ai',action='store_true')
     p.add_argument('--runtime', help='Expected Microsoft.NETCore.App version in each component')
+    p.add_argument('--manifest', action='store_true', help='Verify all listed archive files before startup')
     args=p.parse_args()
     root=args.directory.resolve();env=dict(os.environ)
-    for key in list(env):
-        if key.startswith('PROMETHEUS_') or key.startswith('DOTNET_'):env.pop(key)
     env['DOTNET_ROOT']=str(root/'not-installed');env['DOTNET_MULTILEVEL_LOOKUP']='0'
     for path in ('Prometheus.Client.exe','hostfxr.dll','hostpolicy.dll','coreclr.dll','Runtime/ffmpeg/ffmpeg.exe','Runtime/ffmpeg/ffprobe.exe','yt-dlp.exe',
-                 'McpBridge/Prometheus.McpBridge.exe','MgtLive/Prometheus.MgtLive.exe','MgtLive/libcef.dll','LICENSE','licenses/TERCEROS.md'):
+                 'Runtime/node/node.exe','Runtime/node/LICENSE','licenses/node/24.22.1/SHASUMS256.txt',
+                 'Launch-Portable.ps1','Abrir Prometheus 4.cmd','McpBridge/Prometheus.McpBridge.exe','MgtLive/Prometheus.MgtLive.exe','MgtLive/libcef.dll','LICENSE','licenses/TERCEROS.md'):
         if not (root/path).is_file():raise RuntimeError('Missing '+path)
+    def sha(path):
+        with path.open('rb') as file:
+            return hashlib.file_digest(file, 'sha256').hexdigest()
+    if args.manifest:
+        manifest = json.loads((root/'FILES-SHA256.json').read_text(encoding='utf-8'))
+        assert root.name == 'Prometheus-' + manifest['version'], manifest['version']
+        for entry in manifest['files']:
+            file = (root/entry['path']).resolve()
+            assert file.is_relative_to(root) and file.stat().st_size == entry['bytes'], entry['path']
+            assert sha(file) == entry['sha256'], entry['path']
+        print(f"PASS SHA-256 of {len(manifest['files'])} extracted files", flush=True)
+    checksums = dict((filename, checksum) for checksum, filename in
+                     (line.split(maxsplit=1) for line in (root/'licenses/node/24.22.1/SHASUMS256.txt').read_text().splitlines() if line.strip()))
+    assert sha(root/'Runtime/node/node.exe') == checksums['win-x64/node.exe']
+    assert sha(root/'Runtime/node/LICENSE') == sha(root/'licenses/node/24.22.1/LICENSE')
+    node_env = {k: v for k, v in env.items() if k.upper() not in ('NODE_OPTIONS', 'NODE_PATH')}
+    node = subprocess.run([str(root/'Runtime/node/node.exe'), '--version'], env=node_env, cwd=root.parent,
+                          text=True, capture_output=True, timeout=20, check=True)
+    assert node.stdout.strip() == 'v24.22.1', node
+    print('PASS Node.js v24.22.1 checksum, notices and startup')
+    with tempfile.TemporaryDirectory(prefix='cwd ajeno ', dir=root.parent) as folder:
+        foreign = pathlib.Path(folder)
+        poison = foreign/'perfil-no-permitido'
+        route_vars = ('PROMETHEUS_PROFILE_ROOT','PROMETHEUS_RUNTIME_ROOT','PROMETHEUS_SAM2_ROOT',
+                      'PROMETHEUS_SAM2_PYTHON','PROMETHEUS_WHISPER_ROOT','PROMETHEUS_WHISPER_PYTHON',
+                      'PROMETHEUS_SAM2_SCRIPT','PROMETHEUS_SAM2_TRACK_SCRIPT','PROMETHEUS_WHISPER_SCRIPT',
+                      'PROMETHEUS_FFMPEG','PROMETHEUS_FFPROBE','PROMETHEUS_WEB_SETTINGS',
+                      'PROMETHEUS_RECOVERY_ROOT','PROMETHEUS_MCP_PIPE_NAME','TEMP','TMP')
+        probe_env = {**env, **dict.fromkeys(route_vars, str(poison))}
+        direct = subprocess.run([str(root/'Prometheus.Client.exe'), '--portable-diagnostics'], cwd=foreign,
+                                env=probe_env, text=True, capture_output=True, timeout=30, check=True)
+        cmd = str(pathlib.Path(os.environ['SystemRoot'])/'System32/cmd.exe')
+        # cmd needs an extra pair of quotes around a command starting with a quoted executable.
+        command = f'{cmd} /d /s /c ""{root / "Abrir Prometheus 4.cmd"}" --portable-diagnostics"'
+        launcher = subprocess.run(command, cwd=foreign, env=probe_env, text=True, capture_output=True,
+                                  timeout=60, check=True)
+        actual = json.loads(direct.stdout)
+        assert actual == json.loads(launcher.stdout), (direct.stdout, launcher.stdout)
+        assert pathlib.Path(actual['portable']) == root
+        assert pathlib.Path(actual['profile']) == root/'Perfil'
+        assert pathlib.Path(actual['temp']) == root/'Perfil/Temp'
+        assert pathlib.Path(actual['recovery']) == root/'Perfil/Recuperacion'
+        assert pathlib.Path(actual['webSettings']) == root/'Perfil/web.json'
+        assert pathlib.Path(actual['runtime']['runtime_root']) == root/'Runtime'
+        for engine in ('sam','sam_tracking','whisper'):
+            for key in ('python','script','model'):
+                assert pathlib.Path(actual['runtime'][engine][key]).is_relative_to(root/'Runtime'), (engine,key)
+        assert pathlib.Path(actual['runtime']['ffmpeg']) == root/'Runtime/ffmpeg/ffmpeg.exe'
+        assert pathlib.Path(actual['runtime']['ffprobe']) == root/'Runtime/ffmpeg/ffprobe.exe'
+        assert str(poison) not in direct.stdout and not poison.exists()
+    print('PASS direct launch and CMD launcher with alternate cwd, spaces and inherited external paths')
     runtimes = {}
     for folder, assembly in (('', 'Prometheus.Client'), ('McpBridge', 'Prometheus.McpBridge'), ('MgtLive', 'Prometheus.MgtLive')):
         component = root / folder

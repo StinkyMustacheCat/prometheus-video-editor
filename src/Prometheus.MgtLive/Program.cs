@@ -16,7 +16,11 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        try { return Run(args); }
+        try
+        {
+            Prometheus.Common.Persistence.PortablePaths.Initialize();
+            return Run(args);
+        }
         catch (Exception error)
         {
             Console.Error.WriteLine(error);
@@ -254,8 +258,9 @@ internal static class Program
     private static int RunWithCef(Func<int> render)
     {
         // Each worker can coexist with other scenes and exports without Chromium forwarding its launch.
-        var drive = Path.GetPathRoot(AppContext.BaseDirectory)!;
-        using var profile = new MgtWorkerProfile(Path.Combine(drive, "Prometheus", "MgtLiveProfiles"));
+        var root = Prometheus.Common.Persistence.PortablePaths.ProfileRoot ??
+            Path.Combine(Path.GetPathRoot(AppContext.BaseDirectory)!, "Prometheus");
+        using var profile = new MgtWorkerProfile(Path.Combine(root, "MgtLiveProfiles"));
         var settings = new CefSettings
         {
             WindowlessRenderingEnabled = true,
