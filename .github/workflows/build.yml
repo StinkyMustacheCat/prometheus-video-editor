@@ -18,8 +18,10 @@ jobs:
         run: |
           choco install ffmpeg --yes --no-progress
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $ffmpeg = Join-Path $env:ChocolateyInstall 'bin\ffmpeg.exe'
-          $ffprobe = Join-Path $env:ChocolateyInstall 'bin\ffprobe.exe'
+          $package = Join-Path $env:ChocolateyInstall 'lib\ffmpeg'
+          $ffmpeg = Get-ChildItem $package -Filter 'ffmpeg.exe' -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          $ffprobe = Get-ChildItem $package -Filter 'ffprobe.exe' -File -Recurse | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $ffmpeg -or -not $ffprobe) { throw 'No se encontraron los ejecutables de FFmpeg instalados.' }
           & $ffmpeg -version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "PROMETHEUS_FFMPEG=$ffmpeg" >> $env:GITHUB_ENV
