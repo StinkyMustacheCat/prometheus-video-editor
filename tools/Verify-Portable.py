@@ -100,6 +100,10 @@ def main():
         assert result.returncode==0,result.stderr
         assert tool+' version 9.1-prometheus-3.19.9' in result.stdout,result.stdout
     print('PASS multimedia tool startup')
+    for origin in (root / 'Runtime').rglob('*.dist-info/direct_url.json'):
+        record = json.loads(origin.read_text(encoding='utf-8'))
+        assert not record.get('url', '').lower().startswith('file:'), origin.relative_to(root)
+    print('PASS Python package metadata contains no local wheel origins')
     if args.gpu:
         result=subprocess.run([str(root/'MgtLive/Prometheus.MgtLive.exe'),'--gpu-probe'],capture_output=True,text=True,timeout=60,env=env,cwd=root)
         assert result.returncode==0,(result.stdout,result.stderr)

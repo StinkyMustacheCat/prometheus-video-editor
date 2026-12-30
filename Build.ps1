@@ -43,6 +43,7 @@ try {
     if ($RuntimeDirectory) {
         robocopy $RuntimeDirectory (Join-Path $Output 'Runtime') /E /XD __pycache__ .git /XF *.pyc /NFL /NDL /NJH /NJS /NP
         if ($LASTEXITCODE -ge 8) { throw 'No se copiaron los componentes de IA' }
+        & (Join-Path $PSScriptRoot 'tools\Clear-PortablePythonOrigins.ps1') (Join-Path $Output 'Runtime')
     }
     if ($ToolsDirectory -and (-not (Test-Path -LiteralPath (Join-Path $Output 'Runtime\node\node.exe') -PathType Leaf))) {
         throw 'Falta Runtime\node\node.exe. Indica el runtime fijado con -RuntimeDirectory.'
