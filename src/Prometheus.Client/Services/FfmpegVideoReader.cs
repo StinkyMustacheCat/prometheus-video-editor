@@ -331,8 +331,8 @@ internal sealed class FfmpegVideoReader : IDisposable
 
     private static void Kill(Process process)
     {
-        // FFmpeg is launched directly and owns the redirected pipe.
-        try { if (!process.HasExited) process.Kill(); }
+        // Package-manager shims can leave the actual FFmpeg process alive.
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
         catch (InvalidOperationException) when (process.HasExited) { }
         catch (Win32Exception) when (process.HasExited) { }
     }
